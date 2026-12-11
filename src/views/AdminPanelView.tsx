@@ -6,6 +6,7 @@ import {
   Database,
   Dices,
   Lock,
+  Megaphone,
   Minus,
   Play,
   Plus,
@@ -20,6 +21,7 @@ import { MatchImpactSummary, Player } from '../types/league';
 import { USER_ROLE_LABELS } from '../types/infrastructure';
 import { useLeague } from '../context/LeagueContext';
 import { formatMoney } from '../utils/leagueEngine';
+import { AnnouncementsPanel } from '../components/AnnouncementsPanel';
 import { ClubCrest } from '../components/ClubCrest';
 import { DatabaseClusterPanel } from '../components/DatabaseClusterPanel';
 import { RbacManagerPanel } from '../components/RbacManagerPanel';
@@ -30,7 +32,7 @@ interface AdminPanelViewProps {
   onClearPreselectedMatch?: () => void;
 }
 
-type AdminSubTab = 'engine' | 'cluster' | 'rbac';
+type AdminSubTab = 'engine' | 'cluster' | 'rbac' | 'alerts';
 
 export function AdminPanelView({
   preselectedMatchId,
@@ -232,7 +234,7 @@ export function AdminPanelView({
       </div>
 
       {/* Console Section Switcher */}
-      <div className="nm-inset rounded-2xl p-1.5 grid grid-cols-3 gap-1.5 max-w-xl">
+      <div className="nm-inset rounded-2xl p-1.5 grid grid-cols-2 sm:grid-cols-4 gap-1.5 max-w-2xl">
         <button
           type="button"
           onClick={() => setSubTab('engine')}
@@ -269,10 +271,23 @@ export function AdminPanelView({
           <ShieldCheck className="w-3.5 h-3.5" />
           User Roles
         </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('alerts')}
+          className={`py-2.5 px-3 rounded-xl text-[10px] font-black uppercase tracking-widest inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            subTab === 'alerts'
+              ? 'bg-white dark:bg-gradient-to-r dark:from-[#ff7a45] dark:via-[#ec4899] dark:to-[#8b5cf6] text-indigo-600 dark:text-white shadow-sm'
+              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <Megaphone className="w-3.5 h-3.5" />
+          Alerts
+        </button>
       </div>
 
       {subTab === 'cluster' && <DatabaseClusterPanel />}
       {subTab === 'rbac' && <RbacManagerPanel />}
+      {subTab === 'alerts' && <AnnouncementsPanel />}
 
       {subTab === 'engine' && (
         <>

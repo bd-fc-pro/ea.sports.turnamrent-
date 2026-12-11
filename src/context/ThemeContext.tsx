@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 
 export type ThemeMode = 'dark' | 'light';
 
-const STORAGE_KEY = 'bd_fc_pro_theme_mode';
+const STORAGE_KEY = 'bd_fc_pro_theme_mode_v2';
 
 interface ThemeContextValue {
   theme: ThemeMode;
@@ -13,7 +13,7 @@ interface ThemeContextValue {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function readInitialTheme(): ThemeMode {
-  if (typeof window === 'undefined') return 'dark';
+  if (typeof window === 'undefined') return 'light';
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (saved === 'light' || saved === 'dark') {
@@ -22,7 +22,7 @@ function readInitialTheme(): ThemeMode {
   } catch {
     // Ignore storage read errors in restricted iframes
   }
-  return 'dark';
+  return 'light';
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {

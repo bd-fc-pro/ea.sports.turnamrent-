@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Award,
   Bell,
   Cloud,
   CloudOff,
@@ -12,14 +13,18 @@ import {
   Shield,
   SlidersHorizontal,
   Sun,
+  Swords,
+  UserCog,
   X,
 } from 'lucide-react';
 import { NavTab } from '../types/league';
 import { USER_ROLE_LABELS } from '../types/infrastructure';
 import { useLeague } from '../context/LeagueContext';
+import { useTournaments } from '../context/TournamentContext';
 import { useTheme } from '../context/ThemeContext';
 import { formatMoney, getClubSquadCount } from '../utils/leagueEngine';
 import { ClubCrest } from './ClubCrest';
+import { NotificationsDrawer } from './NotificationsDrawer';
 import { Button, StatusBadge } from './ui/Primitives';
 
 interface TopNavProps {
@@ -29,6 +34,8 @@ interface TopNavProps {
 
 const TAB_TITLES: Record<NavTab, string> = {
   arena: 'BD FC PRO · ARENA',
+  tournaments: 'ARENA CUPS & BRACKETS',
+  'my-matches': 'H2H MY MATCHES',
   standings: 'TABLE & FIXTURES',
   market: 'TRANSFER MARKET',
   'my-club': 'MY CLUB SQUAD',
@@ -40,17 +47,20 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
     state,
     userClub,
     authUser,
+    userProfile,
     userRole,
     activeShard,
     syncLoader,
     cloudSynced,
     cloudBusy,
-    signInWithGoogle,
+    setAuthModalOpen,
+    setProfileModalOpen,
     signOutAccount,
     saveLeagueToCloudNow,
     forceRefreshFromCloud,
     setUserClubId,
   } = useLeague();
+  const { unreadNotifCount } = useTournaments();
   const { theme, toggleTheme } = useTheme();
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -70,7 +80,7 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
   const pendingIncoming = state.offers.filter(
     (o) => o.toClubId === userClub.id && o.status === 'PENDING'
   );
-  const unreadCount = pendingIncoming.length;
+  const unreadCount = pendingIncoming.length + unreadNotifCount;
 
   return (
     <>
@@ -119,7 +129,7 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                 BD FC PRO
               </span>
               <span className="text-[9px] font-black uppercase tracking-widest text-indigo-600 dark:text-[#ff7a45] mt-0.5 tabular-nums">
-                {userClub.shortCode} · {formatMoney(userClub.budget)}
+                {userProfile?.inGameName || userClub.shortCode} · {formatMoney(userClub.budget)}
               </span>
             </div>
           </button>
@@ -158,83 +168,11 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                 )}
               </button>
 
-              <AnimatePresence>
-                {notifOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 10, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 8, scale: 0.96 }}
-                    transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-                    className="absolute right-0 mt-3 w-80 sm:w-96 solid-modal rounded-[2rem] p-5 z-50 space-y-4"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h3 className="text-sm font-black uppercase italic tracking-tight text-slate-900 dark:text-slate-50">
-                          Arena Alerts
-                        </h3>
-                        <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                          {userClub.name}
-                        </p>
-                      </div>
-                      <StatusBadge tone={unreadCount > 0 ? 'amber' : 'emerald'}>
-                        {unreadCount > 0 ? `${unreadCount} Pending` : 'All Clear'}
-                      </StatusBadge>
-                    </div>
-
-                    {pendingIncoming.length > 0 ? (
-                      <div className="space-y-2">
-                        {pendingIncoming.slice(0, 3).map((offer) => {
-                          const player = state.players.find((p) => p.id === offer.playerId);
-                          const fromClub = state.clubs.find((c) => c.id === offer.fromClubId);
-                          if (!player || !fromClub) return null;
-                          return (
-                            <div
-                              key={offer.id}
-                              className="p-3 rounded-2xl bg-slate-100/90 dark:bg-white/[0.05] border border-slate-200/80 dark:border-white/10 flex items-center justify-between gap-3"
-                            >
-                              <div className="min-w-0">
-                                <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                                  {fromClub.shortCode} bid for {player.shortName}
-                                </div>
-                                <div className="text-[11px] font-mono font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                                  {formatMoney(offer.offerAmount)}
-                                </div>
-                              </div>
-                              <Button
-                                size="xs"
-                                variant="primary"
-                                onClick={() => {
-                                  setNotifOpen(false);
-                                  onSelectTab('my-club');
-                                }}
-                              >
-                                Review
-                              </Button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        {state.news.slice(0, 3).map((item) => (
-                          <div
-                            key={item.id}
-                            className="p-3 rounded-2xl bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/8"
-                          >
-                            <div className="flex items-center justify-between text-[9px] font-black uppercase tracking-widest text-slate-400 mb-1">
-                              <span>{item.type}</span>
-                              <span>{item.timestamp}</span>
-                            </div>
-                            <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 leading-snug">
-                              {item.headline}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </motion.div>
-                )}
-              </AnimatePresence>
+              <NotificationsDrawer
+                open={notifOpen}
+                onClose={() => setNotifOpen(false)}
+                onNavigate={onSelectTab}
+              />
             </div>
 
             {/* Dual Theme Toggle Button */}
@@ -307,6 +245,47 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                 </button>
               </div>
 
+              {/* Quick Hub Navigation + Player Profile */}
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  size="sm"
+                  variant={activeTab === 'tournaments' ? 'primary' : 'secondary'}
+                  onClick={() => {
+                    onSelectTab('tournaments');
+                    setDrawerOpen(false);
+                  }}
+                >
+                  <Award className="w-3.5 h-3.5" />
+                  Arena Cups
+                </Button>
+                <Button
+                  size="sm"
+                  variant={activeTab === 'my-matches' ? 'primary' : 'secondary'}
+                  onClick={() => {
+                    onSelectTab('my-matches');
+                    setDrawerOpen(false);
+                  }}
+                >
+                  <Swords className="w-3.5 h-3.5" />
+                  My Matches
+                </Button>
+              </div>
+
+              {authUser && (
+                <Button
+                  fullWidth
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    setProfileModalOpen(true);
+                  }}
+                >
+                  <UserCog className="w-3.5 h-3.5" />
+                  {userProfile?.profileCompleted ? 'Edit Player / Host Profile' : 'Setup Player Profile'}
+                </Button>
+              )}
+
               {/* Admin Match Engine Quick Access */}
               <div className="p-4 rounded-[1.5rem] bg-indigo-50/80 dark:bg-white/[0.04] border border-indigo-200/70 dark:border-white/10 space-y-3">
                 <div className="flex items-center justify-between">
@@ -319,7 +298,7 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                   </StatusBadge>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Simulate Matchday {state.currentMatchday} fixtures, award prize payouts, and lock or open the Transfer Window.
+                  Simulate Matchday {state.currentMatchday} fixtures, manage multi-DB shards, RBAC roles, and platform alerts.
                 </p>
                 <Button
                   fullWidth
@@ -433,12 +412,12 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                     variant="primary"
                     disabled={cloudBusy}
                     onClick={() => {
-                      signInWithGoogle();
                       setDrawerOpen(false);
+                      setAuthModalOpen(true);
                     }}
                   >
                     <LogIn className="w-4 h-4" />
-                    Sign in with Google
+                    Sign In (Google / Email)
                   </Button>
                 )}
               </div>

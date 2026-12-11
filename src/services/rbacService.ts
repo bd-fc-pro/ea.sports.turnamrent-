@@ -130,10 +130,11 @@ export async function resolveAndSyncUserRole(
     }
   }
 
-  // 4. Upsert /users/{uid} with synchronized role
+  // 4. Upsert /users/{uid} with synchronized role & competitive profile
   const userPath = `users/${user.uid}`;
   const userRef = doc(db, 'users', user.uid);
   const effectiveClubId = assignedClubId || safeClubId;
+  let hydratedExtras: Partial<UserProfileRecord> = {};
 
   try {
     const snap = await getDoc(userRef);
@@ -146,9 +147,11 @@ export async function resolveAndSyncUserRole(
         role: resolvedRole,
         assignedClubId,
         selectedClubId: effectiveClubId,
+        profileCompleted: false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      hydratedExtras = { profileCompleted: false };
     } else {
       const existingRawRole = existingData.role as UserRole | undefined;
       const hasExistingRole = typeof existingRawRole === 'string' && existingRawRole.length > 0;
@@ -160,6 +163,21 @@ export async function resolveAndSyncUserRole(
       const finalAssignedClub = assignedClubId !== null ? assignedClubId : existingAssignedClub;
       resolvedRole = finalRole;
       assignedClubId = finalAssignedClub;
+
+      hydratedExtras = {
+        accountType: existingData.accountType || undefined,
+        inGameName: existingData.inGameName ? String(existingData.inGameName) : undefined,
+        inGameUID: existingData.inGameUID ? String(existingData.inGameUID) : undefined,
+        ovr: typeof existingData.ovr === 'number' ? existingData.ovr : undefined,
+        clubId: existingData.clubId ? String(existingData.clubId) : undefined,
+        fbUrl: existingData.fbUrl ? String(existingData.fbUrl) : undefined,
+        whatsappNumber: existingData.whatsappNumber ? String(existingData.whatsappNumber) : undefined,
+        leagueName: existingData.leagueName ? String(existingData.leagueName) : undefined,
+        leagueMessengerGroupLink: existingData.leagueMessengerGroupLink
+          ? String(existingData.leagueMessengerGroupLink)
+          : undefined,
+        profileCompleted: Boolean(existingData.profileCompleted),
+      };
 
       const updatePayload: Record<string, unknown> = {
         displayName,
@@ -187,9 +205,84 @@ export async function resolveAndSyncUserRole(
     role: resolvedRole,
     assignedClubId,
     selectedClubId: assignedClubId || safeClubId,
+    ...hydratedExtras,
   };
   setCachedUserProfileLocal(profile);
   return profile;
+}
+
+export async function updateUserCompetitiveProfile(
+  uid: string,
+  currentProfile: UserProfileRecord | null,
+  input: {
+    displayName?: string;
+    accountType: 'player' | 'publisher' | 'admin';
+    inGameName: string;
+    inGameUID: string;
+    ovr: number;
+    clubId: string;
+    fbUrl?: string;
+    whatsappNumber?: string;
+    leagueName?: string;
+    leagueMessengerGroupLink?: string;
+  }
+): Promise<UserProfileRecord> {
+  const safeUid = sanitizeId(uid, BLUEPRINT_LIMITS.ID_MAX);
+  const path = `users/${safeUid}`;
+  const cleanClubId = sanitizeId(input.clubId || 'dhaka-titans', BLUEPRINT_LIMITS.SHORT_ID_MAX);
+  const cleanDisplayName = truncateString(
+    input.displayName || input.inGameName || currentProfile?.displayName || 'Arena Player',
+    BLUEPRINT_LIMITS.DISPLAY_NAME_MAX
+  );
+  const cleanOvr = Math.max(50, Math.min(130, Math.round(Number(input.ovr) || 100)));
+  const cleanIgName = truncateString(input.inGameName, 50);
+  const cleanIgUid = truncateString(input.inGameUID.replace(/[^\dA-Za-z_-]/g, ''), 24);
+  const cleanFb = input.fbUrl ? truncateString(input.fbUrl, 240) : null;
+  const cleanWa = input.whatsappNumber ? truncateString(input.whatsappNumber, 24) : null;
+  const cleanLeagueName = input.leagueName ? truncateString(input.leagueName, 80) : null;
+  const cleanLeagueLink = input.leagueMessengerGroupLink
+    ? truncateString(input.leagueMessengerGroupLink, 240)
+    : null;
+
+  try {
+    await updateDoc(doc(db, 'users', safeUid), {
+      displayName: cleanDisplayName,
+      accountType: input.accountType,
+      inGameName: cleanIgName,
+      inGameUID: cleanIgUid,
+      ovr: cleanOvr,
+      clubId: cleanClubId,
+      fbUrl: cleanFb,
+      whatsappNumber: cleanWa,
+      leagueName: cleanLeagueName,
+      leagueMessengerGroupLink: cleanLeagueLink,
+      profileCompleted: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  const nextProfile: UserProfileRecord = {
+    uid: safeUid,
+    displayName: cleanDisplayName,
+    email: currentProfile?.email ?? null,
+    role: currentProfile?.role ?? 'CLUB_MANAGER',
+    assignedClubId: currentProfile?.assignedClubId ?? null,
+    selectedClubId: currentProfile?.selectedClubId ?? cleanClubId,
+    accountType: input.accountType,
+    inGameName: cleanIgName,
+    inGameUID: cleanIgUid,
+    ovr: cleanOvr,
+    clubId: cleanClubId,
+    fbUrl: cleanFb || undefined,
+    whatsappNumber: cleanWa || undefined,
+    leagueName: cleanLeagueName || undefined,
+    leagueMessengerGroupLink: cleanLeagueLink || undefined,
+    profileCompleted: true,
+  };
+  setCachedUserProfileLocal(nextProfile);
+  return nextProfile;
 }
 
 export async function assignRoleByEmail(

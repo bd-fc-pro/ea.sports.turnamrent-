@@ -1,17 +1,22 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowRight,
   Award,
+  Copy,
   Flame,
   Lock,
+  LogIn,
+  Search,
   SlidersHorizontal,
   TrendingUp,
   Trophy,
   Unlock,
+  UserCheck,
 } from 'lucide-react';
 import { NavTab } from '../types/league';
 import { useLeague } from '../context/LeagueContext';
+import { useTournaments } from '../context/TournamentContext';
 import {
   formatMoney,
   getClubSquadCount,
@@ -30,9 +35,32 @@ const HERO_IMG = '/src/assets/images/hero_esports_arena_1796960863541.jpg';
 const TROPHY_IMG = '/src/assets/images/trophy_champions_cup_1796960866401.jpg';
 
 export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
-  const { state, userClub } = useLeague();
+  const {
+    state,
+    userClub,
+    authUser,
+    needsProfileSetup,
+    setAuthModalOpen,
+    setProfileModalOpen,
+    pushToast,
+  } = useLeague();
+  const { allTournaments, openTournamentHub, setCreateModalOpen } = useTournaments();
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [trophyImgFailed, setTrophyImgFailed] = useState(false);
+  const [cupSearch, setCupSearch] = useState('');
+
+  const searchResults = useMemo(() => {
+    const q = cupSearch.trim().toLowerCase();
+    if (!q) return [];
+    return allTournaments
+      .filter(
+        (t) =>
+          t.title.toLowerCase().includes(q) ||
+          t.organizerName.toLowerCase().includes(q) ||
+          t.shortCode.toLowerCase().includes(q)
+      )
+      .slice(0, 5);
+  }, [allTournaments, cupSearch]);
 
   const standings = sortStandings(state.clubs);
   const topClub = standings[0];
@@ -57,6 +85,128 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
 
   return (
     <div className="space-y-7">
+      {/* Quick Search & Profile Onboarding Strip */}
+      <section className="space-y-3">
+        <div className="relative">
+          <div className="nm-flat rounded-[1.75rem] p-2.5 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={cupSearch}
+                onChange={(e) => setCupSearch(e.target.value)}
+                placeholder="Find your tournament by Title, Organizer, or ID (e.g. BDFP2026)..."
+                className="w-full h-11 pl-11 pr-4 rounded-2xl nm-input text-xs sm:text-sm font-semibold"
+              />
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button size="sm" variant="secondary" onClick={() => onNavigate('tournaments')}>
+                <Award className="w-3.5 h-3.5" />
+                All Cups ({allTournaments.length})
+              </Button>
+              <Button size="sm" variant="primary" onClick={() => setCreateModalOpen(true)}>
+                Host Cup
+              </Button>
+            </div>
+          </div>
+
+          {searchResults.length > 0 && (
+            <div className="absolute left-0 right-0 mt-2 solid-modal rounded-[1.75rem] p-3 z-30 space-y-2">
+              {searchResults.map((cup) => (
+                <div
+                  key={cup.id}
+                  className="p-3 rounded-2xl nm-inset flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(cup.shortCode).catch(() => {});
+                          pushToast('info', `Copied ID: ${cup.shortCode}`);
+                        }}
+                        className="inline-flex items-center gap-1 font-mono text-[10px] font-black text-indigo-600 dark:text-[#ff7a45] cursor-pointer"
+                      >
+                        ID: {cup.shortCode}
+                        <Copy className="w-2.5 h-2.5" />
+                      </button>
+                      <StatusBadge tone={cup.status === 'ACTIVE' ? 'emerald' : 'indigo'}>
+                        {cup.status}
+                      </StatusBadge>
+                      <StatusBadge tone={cup.entryType === 'invited' ? 'amber' : 'slate'}>
+                        {cup.entryType === 'invited' ? (
+                          <>
+                            <Lock className="w-2.5 h-2.5" /> INVITED
+                          </>
+                        ) : (
+                          'PUBLIC'
+                        )}
+                      </StatusBadge>
+                    </div>
+                    <div className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                      {cup.title}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      Organizer: {cup.organizerName}
+                    </div>
+                  </div>
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    onClick={() => {
+                      setCupSearch('');
+                      openTournamentHub(cup.id);
+                    }}
+                  >
+                    Enter
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Profile Onboarding / Auth CTA Banner */}
+        {!authUser ? (
+          <div className="nm-flat rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-indigo-400/30 dark:border-[#ff7a45]/30">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-indigo-500/15 dark:bg-[#ff7a45]/15 text-indigo-600 dark:text-[#ff7a45] flex items-center justify-center shrink-0">
+                <LogIn className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white">
+                  Sign In for Official Cups & Cloud Sync
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Use Google or Email/Password to join official H2H brackets, submit scores, and sync your club across devices.
+                </p>
+              </div>
+            </div>
+            <Button size="sm" variant="primary" onClick={() => setAuthModalOpen(true)}>
+              Sign In / Register
+            </Button>
+          </div>
+        ) : needsProfileSetup ? (
+          <div className="nm-flat rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-amber-400/45">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0">
+                <UserCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white">
+                  Setup Your Competitive Profile
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Add your FC Mobile In-Game Name, numeric UID, Team OVR, and WhatsApp/Messenger link before entering cups.
+                </p>
+              </div>
+            </div>
+            <Button size="sm" variant="premium" onClick={() => setProfileModalOpen(true)}>
+              Setup Profile
+            </Button>
+          </div>
+        ) : null}
+      </section>
       {/* Animated 9s RGB Border Shell wrapping the Hero Arena Banner */}
       <motion.div
         initial={{ opacity: 0, y: 14 }}

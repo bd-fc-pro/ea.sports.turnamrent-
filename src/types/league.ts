@@ -4,7 +4,14 @@ export type CardTier = 'ICON' | 'TOTY' | 'PRO';
 
 export type FormResult = 'W' | 'D' | 'L';
 
-export type NavTab = 'arena' | 'standings' | 'market' | 'my-club' | 'admin';
+export type NavTab =
+  | 'arena'
+  | 'tournaments'
+  | 'my-matches'
+  | 'standings'
+  | 'market'
+  | 'my-club'
+  | 'admin';
 
 export interface Player {
   id: string;

@@ -7,7 +7,15 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  User,
+} from 'firebase/auth';
 import { auth, getClientInstanceId, googleProvider } from '../lib/firebase';
 import { createInitialSeedState } from '../data/seedData';
 import {
@@ -62,7 +70,9 @@ import {
   canManageTransferWindow,
   getCachedUserProfileLocal,
   resolveAndSyncUserRole,
+  updateUserCompetitiveProfile,
 } from '../services/rbacService';
+import { Firestore } from 'firebase/firestore';
 import {
   bumpRevisions,
   diffChangedSubcollections,
@@ -105,10 +115,31 @@ interface LeagueContextValue {
   cloudBusy: boolean;
   shards: DatabaseShardRecord[];
   activeShard: DatabaseShardRecord;
+  activeDb: Firestore;
   syncLoader: SyncLoaderMetrics;
   toasts: ToastNotice[];
+  pushToast: (tone: ToastNotice['tone'], message: string) => void;
   dismissToast: (id: string) => void;
+  authModalOpen: boolean;
+  setAuthModalOpen: (open: boolean) => void;
+  profileModalOpen: boolean;
+  setProfileModalOpen: (open: boolean) => void;
+  needsProfileSetup: boolean;
   signInWithGoogle: () => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  signUpWithEmail: (email: string, password: string, displayName: string) => Promise<{ ok: boolean; error?: string }>;
+  saveCompetitiveProfile: (input: {
+    displayName?: string;
+    accountType: 'player' | 'publisher' | 'admin';
+    inGameName: string;
+    inGameUID: string;
+    ovr: number;
+    clubId: string;
+    fbUrl?: string;
+    whatsappNumber?: string;
+    leagueName?: string;
+    leagueMessengerGroupLink?: string;
+  }) => Promise<boolean>;
   signOutAccount: () => Promise<void>;
   saveLeagueToCloudNow: () => Promise<void>;
   forceRefreshFromCloud: () => Promise<void>;
@@ -184,6 +215,8 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
   const [shards, setShards] = useState<DatabaseShardRecord[]>(loadCachedShards);
   const [activeShardId, setActiveShardId] = useState<string>(getStoredActiveShardId);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
 
   const [syncLoader, setSyncLoader] = useState<SyncLoaderMetrics>({
     cacheSource: 'LOCAL_STORAGE',
@@ -462,53 +495,60 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
     return state.clubs.find((c) => c.id === preferredId) || state.clubs[0];
   }, [state.clubs, state.userClubId, userProfile?.assignedClubId]);
 
+  const hydrateAfterAuthUser = useCallback(
+    async (user: User) => {
+      const resolved = await resolveAndSyncUserRole(user, stateRef.current.userClubId);
+      setUserProfile(resolved);
+      const existing = await fetchCloudLeague(user.uid, activeDb);
+      const cacheKey = getCacheKey(user.uid);
+      if (existing) {
+        revisionsRef.current = existing.meta.revisions;
+        setState(existing.state);
+        setCloudSynced(true);
+        await writeCachedLeague({
+          cacheKey,
+          shardId: activeShard.shardId,
+          revisions: existing.meta.revisions,
+          updatedAt: Date.now(),
+          state: existing.state,
+        });
+        pushToast(
+          'success',
+          `Signed in as ${user.displayName || user.email} (${resolved.role.replace('_', ' ')}).`
+        );
+      } else {
+        const nextRev = await saveFullLeagueToCloud(
+          user.uid,
+          stateRef.current,
+          activeDb,
+          activeShard.shardId,
+          revisionsRef.current
+        );
+        revisionsRef.current = nextRev;
+        setCloudSynced(true);
+        await writeCachedLeague({
+          cacheKey,
+          shardId: activeShard.shardId,
+          revisions: nextRev,
+          updatedAt: Date.now(),
+          state: stateRef.current,
+        });
+        pushToast(
+          'success',
+          `Signed in (${resolved.role.replace('_', ' ')}) & synced league to ${activeShard.name}.`
+        );
+      }
+    },
+    [activeDb, activeShard.name, activeShard.shardId, getCacheKey, pushToast]
+  );
+
   const signInWithGoogle = useCallback(async () => {
     try {
       setCloudBusy(true);
       const cred = await signInWithPopup(auth, googleProvider);
       if (cred.user) {
-        const resolved = await resolveAndSyncUserRole(cred.user, stateRef.current.userClubId);
-        setUserProfile(resolved);
-
-        const existing = await fetchCloudLeague(cred.user.uid, activeDb);
-        const cacheKey = getCacheKey(cred.user.uid);
-        if (existing) {
-          revisionsRef.current = existing.meta.revisions;
-          setState(existing.state);
-          setCloudSynced(true);
-          await writeCachedLeague({
-            cacheKey,
-            shardId: activeShard.shardId,
-            revisions: existing.meta.revisions,
-            updatedAt: Date.now(),
-            state: existing.state,
-          });
-          pushToast(
-            'success',
-            `Signed in as ${cred.user.displayName || cred.user.email} (${resolved.role.replace('_', ' ')}).`
-          );
-        } else {
-          const nextRev = await saveFullLeagueToCloud(
-            cred.user.uid,
-            stateRef.current,
-            activeDb,
-            activeShard.shardId,
-            revisionsRef.current
-          );
-          revisionsRef.current = nextRev;
-          setCloudSynced(true);
-          await writeCachedLeague({
-            cacheKey,
-            shardId: activeShard.shardId,
-            revisions: nextRev,
-            updatedAt: Date.now(),
-            state: stateRef.current,
-          });
-          pushToast(
-            'success',
-            `Signed in (${resolved.role.replace('_', ' ')}) & synced league to ${activeShard.name}.`
-          );
-        }
+        await hydrateAfterAuthUser(cred.user);
+        setAuthModalOpen(false);
       }
     } catch (error) {
       console.error(error);
@@ -516,7 +556,113 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setCloudBusy(false);
     }
-  }, [activeDb, activeShard.name, activeShard.shardId, getCacheKey, pushToast]);
+  }, [hydrateAfterAuthUser, pushToast]);
+
+  const mapAuthError = (err: unknown): string => {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/operation-not-allowed') {
+      return 'Email/Password sign-in is not yet enabled in Firebase Console -> Authentication -> Sign-in method. Please enable it or use Google Sign-In.';
+    }
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+      return 'Invalid email or password.';
+    }
+    if (code === 'auth/email-already-in-use') {
+      return 'An account with this email already exists. Try signing in instead.';
+    }
+    if (code === 'auth/weak-password') {
+      return 'Password must be at least 6 characters.';
+    }
+    return err instanceof Error ? err.message : 'Authentication failed.';
+  };
+
+  const signInWithEmail = useCallback(
+    async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        setCloudBusy(true);
+        const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        if (cred.user) {
+          await hydrateAfterAuthUser(cred.user);
+          setAuthModalOpen(false);
+        }
+        return { ok: true };
+      } catch (err) {
+        const msg = mapAuthError(err);
+        pushToast('error', msg);
+        return { ok: false, error: msg };
+      } finally {
+        setCloudBusy(false);
+      }
+    },
+    [hydrateAfterAuthUser, pushToast]
+  );
+
+  const signUpWithEmail = useCallback(
+    async (
+      email: string,
+      password: string,
+      displayName: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        setCloudBusy(true);
+        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        if (cred.user) {
+          if (displayName.trim()) {
+            await updateProfile(cred.user, { displayName: displayName.trim() });
+          }
+          await hydrateAfterAuthUser(cred.user);
+          setAuthModalOpen(false);
+          setProfileModalOpen(true);
+        }
+        return { ok: true };
+      } catch (err) {
+        const msg = mapAuthError(err);
+        pushToast('error', msg);
+        return { ok: false, error: msg };
+      } finally {
+        setCloudBusy(false);
+      }
+    },
+    [hydrateAfterAuthUser, pushToast]
+  );
+
+  const saveCompetitiveProfile = useCallback(
+    async (input: {
+      displayName?: string;
+      accountType: 'player' | 'publisher' | 'admin';
+      inGameName: string;
+      inGameUID: string;
+      ovr: number;
+      clubId: string;
+      fbUrl?: string;
+      whatsappNumber?: string;
+      leagueName?: string;
+      leagueMessengerGroupLink?: string;
+    }): Promise<boolean> => {
+      if (!authUser) {
+        setAuthModalOpen(true);
+        return false;
+      }
+      try {
+        setCloudBusy(true);
+        const updated = await updateUserCompetitiveProfile(authUser.uid, userProfile, input);
+        setUserProfile(updated);
+        setProfileModalOpen(false);
+        pushToast('success', 'Competitive profile saved!');
+        return true;
+      } catch (err) {
+        console.error(err);
+        pushToast('error', 'Could not save competitive profile.');
+        return false;
+      } finally {
+        setCloudBusy(false);
+      }
+    },
+    [authUser, pushToast, userProfile]
+  );
+
+  const needsProfileSetup = Boolean(
+    authUser && (!userProfile || !userProfile.profileCompleted || !userProfile.inGameName || !userProfile.inGameUID)
+  );
 
   const signOutAccount = useCallback(async () => {
     try {
@@ -1495,10 +1641,20 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       cloudBusy,
       shards,
       activeShard,
+      activeDb,
       syncLoader,
       toasts,
+      pushToast,
       dismissToast,
+      authModalOpen,
+      setAuthModalOpen,
+      profileModalOpen,
+      setProfileModalOpen,
+      needsProfileSetup,
       signInWithGoogle,
+      signInWithEmail,
+      signUpWithEmail,
+      saveCompetitiveProfile,
       signOutAccount,
       saveLeagueToCloudNow,
       forceRefreshFromCloud,
@@ -1536,10 +1692,18 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       cloudBusy,
       shards,
       activeShard,
+      activeDb,
       syncLoader,
       toasts,
+      pushToast,
       dismissToast,
+      authModalOpen,
+      profileModalOpen,
+      needsProfileSetup,
       signInWithGoogle,
+      signInWithEmail,
+      signUpWithEmail,
+      saveCompetitiveProfile,
       signOutAccount,
       saveLeagueToCloudNow,
       forceRefreshFromCloud,

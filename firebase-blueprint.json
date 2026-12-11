@@ -184,6 +184,44 @@
           "maxLength": 64,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "accountType": {
+          "type": "string",
+          "enum": ["player", "publisher", "admin"]
+        },
+        "inGameName": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "inGameUID": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "ovr": {
+          "type": "integer"
+        },
+        "clubId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "fbUrl": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "leagueName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "leagueMessengerGroupLink": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "profileCompleted": {
+          "type": "boolean"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -626,6 +664,139 @@
         "timestamp",
         "createdAt"
       ]
+    },
+    "Tournament": {
+      "title": "Tournament",
+      "description": "Competitive FC Mobile H2H cup with Group+Knockout or Direct Knockout format.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shortCode": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 400 },
+        "organizerName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "creatorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "format": { "type": "string", "enum": ["group_knockout", "knockout"] },
+        "maxSlots": { "type": "integer" },
+        "entryType": { "type": "string", "enum": ["public", "invited"] },
+        "inviteKey": { "type": "string", "maxLength": 24 },
+        "prizePool": { "type": "string", "maxLength": 60 },
+        "rewardSplit": { "type": "string", "enum": ["winner_only", "top_3"] },
+        "status": { "type": "string", "enum": ["REGISTRATION", "ACTIVE", "COMPLETED"] },
+        "messengerLink": { "type": "string", "maxLength": 240 },
+        "whatsappLink": { "type": "string", "maxLength": 240 },
+        "discordLink": { "type": "string", "maxLength": 240 },
+        "telegramLink": { "type": "string", "maxLength": 240 },
+        "registeredCount": { "type": "integer" },
+        "groupsInitialized": { "type": "boolean" },
+        "knockoutInitialized": { "type": "boolean" },
+        "championUid": { "type": "string", "maxLength": 128 },
+        "championName": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "shortCode", "title", "organizerName", "creatorUid", "format",
+        "maxSlots", "entryType", "rewardSplit", "status", "registeredCount",
+        "groupsInitialized", "knockoutInitialized", "createdAt", "updatedAt"
+      ]
+    },
+    "TournamentRegistration": {
+      "title": "TournamentRegistration",
+      "description": "Player entry into a tournament with public in-game card & opponent contact links.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tournamentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inGameName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "inGameUID": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "ovr": { "type": "integer" },
+        "clubId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "fbUrl": { "type": "string", "maxLength": 240 },
+        "whatsappNumber": { "type": "string", "maxLength": 24 },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "groupName": { "type": "string", "maxLength": 8 },
+        "seedNumber": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "tournamentId", "uid", "inGameName", "inGameUID", "ovr",
+        "clubId", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "TournamentMatch": {
+      "title": "TournamentMatch",
+      "description": "H2H tournament fixture with player score reporting, proof summary, and dispute resolution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matchCode": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "tournamentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stage": { "type": "string", "enum": ["GROUP", "R32", "R16", "QTR", "SEMI", "FINAL", "3RD_PLACE"] },
+        "groupName": { "type": "string", "maxLength": 8 },
+        "roundOrder": { "type": "integer" },
+        "matchIndex": { "type": "integer" },
+        "homeUid": { "type": "string", "maxLength": 128 },
+        "awayUid": { "type": "string", "maxLength": 128 },
+        "homeName": { "type": "string", "maxLength": 60 },
+        "awayName": { "type": "string", "maxLength": 60 },
+        "homeClubId": { "type": "string", "maxLength": 64 },
+        "awayClubId": { "type": "string", "maxLength": 64 },
+        "homeOvr": { "type": "integer" },
+        "awayOvr": { "type": "integer" },
+        "homeScore": { "type": "integer" },
+        "awayScore": { "type": "integer" },
+        "penaltyWinnerUid": { "type": "string", "maxLength": 128 },
+        "winnerUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["scheduled", "reported", "disputed", "completed"] },
+        "reportedByUid": { "type": "string", "maxLength": 128 },
+        "disputedByUid": { "type": "string", "maxLength": 128 },
+        "disputeReason": { "type": "string", "maxLength": 240 },
+        "proofSummary": { "type": "string", "maxLength": 200 },
+        "scheduledAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "matchCode", "tournamentId", "stage", "roundOrder", "matchIndex",
+        "homeName", "awayName", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Real-time per-user tournament and H2H match notification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["MATCH_ASSIGNED", "SCORE_REPORTED", "DISPUTE", "TOURNAMENT_JOIN", "RESULT_CONFIRMED", "SYSTEM"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "tournamentId": { "type": "string", "maxLength": 128 },
+        "matchId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientUid", "senderUid", "type", "title", "message", "read", "createdAt"]
+    },
+    "AnnouncementItem": {
+      "title": "AnnouncementItem",
+      "description": "Platform-wide arena alert banner published by admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "tone": { "type": "string", "enum": ["info", "warning", "live", "trophy"] },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "body", "tone", "authorUid", "authorName", "active", "createdAt"]
     }
   },
   "firestore": {
@@ -668,6 +839,26 @@
     "/leagues/{leagueId}/news/{newsId}": {
       "schema": { "$ref": "#/entities/NewsItem" },
       "description": "Arena Home breaking transfer and match news feed."
+    },
+    "/tournaments/{tournamentId}": {
+      "schema": { "$ref": "#/entities/Tournament" },
+      "description": "Official H2H competitive tournaments."
+    },
+    "/tournaments/{tournamentId}/registrations/{regId}": {
+      "schema": { "$ref": "#/entities/TournamentRegistration" },
+      "description": "Player registrations and group seedings for a tournament."
+    },
+    "/tournaments/{tournamentId}/tMatches/{matchId}": {
+      "schema": { "$ref": "#/entities/TournamentMatch" },
+      "description": "Group and knockout H2H matches for a tournament."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Per-user real-time notifications."
+    },
+    "/announcements/{annId}": {
+      "schema": { "$ref": "#/entities/AnnouncementItem" },
+      "description": "Global platform announcements and live arena alerts."
     }
   }
 }

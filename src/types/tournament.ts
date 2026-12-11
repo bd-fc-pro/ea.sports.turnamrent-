@@ -1,0 +1,208 @@
+export type TournamentFormat = 'group_knockout' | 'knockout';
+export type TournamentEntryType = 'public' | 'invited';
+export type RewardSplit = 'winner_only' | 'top_3';
+export type TournamentStatus = 'REGISTRATION' | 'ACTIVE' | 'COMPLETED';
+
+export type RegistrationStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export type TournamentStage =
+  | 'GROUP'
+  | 'R32'
+  | 'R16'
+  | 'QTR'
+  | 'SEMI'
+  | 'FINAL'
+  | '3RD_PLACE';
+
+export type TournamentMatchStatus =
+  | 'scheduled'
+  | 'reported'
+  | 'disputed'
+  | 'completed';
+
+export interface TournamentRecord {
+  id: string;
+  shortCode: string;
+  title: string;
+  description?: string;
+  organizerName: string;
+  creatorUid: string;
+  format: TournamentFormat;
+  maxSlots: 8 | 16 | 32;
+  entryType: TournamentEntryType;
+  inviteKey?: string | null;
+  prizePool?: string;
+  rewardSplit: RewardSplit;
+  status: TournamentStatus;
+  messengerLink?: string | null;
+  whatsappLink?: string | null;
+  discordLink?: string | null;
+  telegramLink?: string | null;
+  registeredCount: number;
+  groupsInitialized: boolean;
+  knockoutInitialized: boolean;
+  championUid?: string | null;
+  championName?: string | null;
+  isSandbox?: boolean;
+  createdAtMs?: number;
+}
+
+export interface TournamentRegistrationRecord {
+  id: string;
+  tournamentId: string;
+  uid: string;
+  inGameName: string;
+  inGameUID: string;
+  ovr: number;
+  clubId: string;
+  fbUrl?: string | null;
+  whatsappNumber?: string | null;
+  status: RegistrationStatus;
+  groupName?: string | null;
+  seedNumber?: number | null;
+  createdAtMs?: number;
+}
+
+export interface TournamentMatchRecord {
+  id: string;
+  matchCode: string;
+  tournamentId: string;
+  tournamentTitle?: string;
+  stage: TournamentStage;
+  groupName?: string | null;
+  roundOrder: number;
+  matchIndex: number;
+  homeUid?: string | null;
+  awayUid?: string | null;
+  homeName: string;
+  awayName: string;
+  homeClubId?: string | null;
+  awayClubId?: string | null;
+  homeOvr?: number | null;
+  awayOvr?: number | null;
+  homeScore?: number | null;
+  awayScore?: number | null;
+  penaltyWinnerUid?: string | null;
+  winnerUid?: string | null;
+  status: TournamentMatchStatus;
+  reportedByUid?: string | null;
+  disputedByUid?: string | null;
+  disputeReason?: string | null;
+  proofSummary?: string | null;
+  scheduledAt?: string | null;
+  isSandbox?: boolean;
+}
+
+export interface GroupStandingRow {
+  uid: string;
+  inGameName: string;
+  clubId: string;
+  ovr: number;
+  groupName: string;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  gf: number;
+  ga: number;
+  gd: number;
+  points: number;
+}
+
+export type NotificationType =
+  | 'MATCH_ASSIGNED'
+  | 'SCORE_REPORTED'
+  | 'DISPUTE'
+  | 'TOURNAMENT_JOIN'
+  | 'RESULT_CONFIRMED'
+  | 'SYSTEM';
+
+export interface NotificationItemRecord {
+  id: string;
+  recipientUid: string;
+  senderUid: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  tournamentId?: string | null;
+  matchId?: string | null;
+  read: boolean;
+  createdAtMs: number;
+}
+
+export type AnnouncementTone = 'info' | 'warning' | 'live' | 'trophy';
+
+export interface AnnouncementItemRecord {
+  id: string;
+  title: string;
+  body: string;
+  tone: AnnouncementTone;
+  authorUid: string;
+  authorName: string;
+  active: boolean;
+  createdAtMs: number;
+}
+
+export interface ClubCrestPreset {
+  id: string;
+  name: string;
+  shortCode: string;
+  accentColor: string;
+}
+
+export const CLUB_CREST_PRESETS: ClubCrestPreset[] = [
+  { id: 'dhaka-titans', name: 'Dhaka Titans FC', shortCode: 'DHT', accentColor: '#00F0FF' },
+  { id: 'ctg-mariners', name: 'Chittagong Mariners', shortCode: 'CTM', accentColor: '#10B981' },
+  { id: 'sylhet-royals', name: 'Sylhet Royals', shortCode: 'SYR', accentColor: '#FFB800' },
+  { id: 'rajshahi-wolves', name: 'Rajshahi Wolves', shortCode: 'RJW', accentColor: '#F43F5E' },
+  { id: 'khulna-kings', name: 'Khulna Kings', shortCode: 'KHK', accentColor: '#A855F7' },
+  { id: 'barishal-blazers', name: 'Barishal Blazers', shortCode: 'BRB', accentColor: '#3B82F6' },
+  { id: 'real-madrid', name: 'Real Madrid CF', shortCode: 'RMA', accentColor: '#EAB308' },
+  { id: 'barcelona', name: 'FC Barcelona', shortCode: 'FCB', accentColor: '#2563EB' },
+  { id: 'man-city', name: 'Manchester City', shortCode: 'MCI', accentColor: '#38BDF8' },
+  { id: 'arsenal', name: 'Arsenal FC', shortCode: 'ARS', accentColor: '#EF4444' },
+  { id: 'bayern', name: 'Bayern Munich', shortCode: 'BAY', accentColor: '#DC2626' },
+  { id: 'psg', name: 'Paris Saint-Germain', shortCode: 'PSG', accentColor: '#4F46E5' },
+  { id: 'liverpool', name: 'Liverpool FC', shortCode: 'LIV', accentColor: '#B91C1C' },
+  { id: 'inter-milan', name: 'Inter Milan', shortCode: 'INT', accentColor: '#1D4ED8' },
+];
+
+export function getClubPreset(clubId?: string | null): ClubCrestPreset {
+  return (
+    CLUB_CREST_PRESETS.find((c) => c.id === clubId) ||
+    CLUB_CREST_PRESETS[0]
+  );
+}
+
+export function isValidFbOrMessengerUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return true;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'facebook.com' ||
+      host.endsWith('.facebook.com') ||
+      host === 'fb.com' ||
+      host.endsWith('.fb.com') ||
+      host === 'm.me' ||
+      host === 'messenger.com' ||
+      host.endsWith('.messenger.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function formatWhatsAppHref(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('https://wa.me/') || trimmed.startsWith('https://chat.whatsapp.com/')) {
+    return trimmed;
+  }
+  const digits = trimmed.replace(/[^\d]/g, '');
+  if (digits.length < 7) return null;
+  return `https://wa.me/${digits}`;
+}

@@ -23,6 +23,8 @@ export const USER_ROLE_DESCRIPTIONS: Record<UserRole, string> = {
   SPECTATOR: 'Read-only access to Arena standings, fixtures, live market prices, and transfer news.',
 };
 
+export type CompetitiveAccountType = 'player' | 'publisher' | 'admin';
+
 export interface UserProfileRecord {
   uid: string;
   displayName: string;
@@ -30,6 +32,16 @@ export interface UserProfileRecord {
   role: UserRole;
   assignedClubId?: string | null;
   selectedClubId: string;
+  accountType?: CompetitiveAccountType;
+  inGameName?: string;
+  inGameUID?: string;
+  ovr?: number;
+  clubId?: string;
+  fbUrl?: string;
+  whatsappNumber?: string;
+  leagueName?: string;
+  leagueMessengerGroupLink?: string;
+  profileCompleted?: boolean;
 }
 
 export interface RoleAssignmentRecord {

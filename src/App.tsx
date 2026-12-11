@@ -9,10 +9,18 @@ import { NavTab } from './types/league';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ThemeProvider } from './context/ThemeContext';
 import { LeagueProvider, useLeague } from './context/LeagueContext';
+import { TournamentProvider, useTournaments } from './context/TournamentContext';
 import { TopNav } from './components/TopNav';
 import { BottomDock } from './components/BottomDock';
 import { ToastStack } from './components/ToastStack';
+import { FloatingAlertBanner } from './components/FloatingAlertBanner';
+import { AuthModal } from './components/AuthModal';
+import { ProfileSetupModal } from './components/ProfileSetupModal';
+import { CreateTournamentModal } from './components/CreateTournamentModal';
+import { TournamentHubModal } from './components/TournamentHubModal';
 import { ArenaHomeView } from './views/ArenaHomeView';
+import { TournamentsView } from './views/TournamentsView';
+import { MyMatchesView } from './views/MyMatchesView';
 import { StandingsView } from './views/StandingsView';
 import { TransferMarketView } from './views/TransferMarketView';
 import { MyClubView } from './views/MyClubView';
@@ -20,11 +28,16 @@ import { AdminPanelView } from './views/AdminPanelView';
 
 function LeagueShell() {
   const { state, userClub } = useLeague();
+  const { myMatches } = useTournaments();
   const [activeTab, setActiveTab] = useState<NavTab>('arena');
   const [preselectedMatchId, setPreselectedMatchId] = useState<string | null>(null);
 
   const unreadOffersCount = state.offers.filter(
     (o) => o.toClubId === userClub.id && o.status === 'PENDING'
+  ).length;
+
+  const pendingMatchesCount = myMatches.filter(
+    (m) => m.status === 'scheduled' || m.status === 'reported' || m.status === 'disputed'
   ).length;
 
   const handleNavigate = (tab: NavTab, matchId?: string) => {
@@ -45,6 +58,8 @@ function LeagueShell() {
 
       {/* Main Content Container padded cleanly below floating header and above bottom dock */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-24 pb-28">
+        <FloatingAlertBanner />
+
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
@@ -54,6 +69,8 @@ function LeagueShell() {
             transition={{ type: 'spring', stiffness: 340, damping: 30 }}
           >
             {activeTab === 'arena' && <ArenaHomeView onNavigate={handleNavigate} />}
+            {activeTab === 'tournaments' && <TournamentsView />}
+            {activeTab === 'my-matches' && <MyMatchesView />}
             {activeTab === 'standings' && <StandingsView onNavigate={handleNavigate} />}
             {activeTab === 'market' && <TransferMarketView onNavigate={handleNavigate} />}
             {activeTab === 'my-club' && <MyClubView onNavigate={handleNavigate} />}
@@ -72,7 +89,14 @@ function LeagueShell() {
         activeTab={activeTab}
         onSelectTab={(tab) => handleNavigate(tab)}
         unreadOffersCount={unreadOffersCount}
+        pendingMatchesCount={pendingMatchesCount}
       />
+
+      {/* Modals & Drawers */}
+      <AuthModal />
+      <ProfileSetupModal />
+      <CreateTournamentModal />
+      <TournamentHubModal />
 
       {/* Opaque Dual-Mode Toast Notifications */}
       <ToastStack />
@@ -85,7 +109,9 @@ export default function App() {
     <ErrorBoundary>
       <ThemeProvider>
         <LeagueProvider>
-          <LeagueShell />
+          <TournamentProvider>
+            <LeagueShell />
+          </TournamentProvider>
         </LeagueProvider>
       </ThemeProvider>
     </ErrorBoundary>
