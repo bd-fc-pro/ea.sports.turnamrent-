@@ -1,0 +1,673 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Database-backed Super Admin authorization record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["SUPER_ADMIN"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "role", "createdAt"]
+    },
+    "RoleAssignment": {
+      "title": "RoleAssignment",
+      "description": "Pre-assigned or live RBAC role record keyed by SHA-256 hash of lowercase user email.",
+      "type": "object",
+      "properties": {
+        "emailHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["SUPER_ADMIN", "LEAGUE_ADMIN", "MODERATOR", "CLUB_MANAGER", "SPECTATOR"]
+        },
+        "assignedClubId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "assignedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["emailHash", "role", "assignedBy", "createdAt", "updatedAt"]
+    },
+    "DatabaseShard": {
+      "title": "DatabaseShard",
+      "description": "Multi-database Firestore shard configuration for cluster routing and offline-first sync.",
+      "type": "object",
+      "properties": {
+        "shardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "domain": {
+          "type": "string",
+          "enum": ["PRIMARY_CORE", "LEAGUES", "TRANSFERS", "MATCHES", "ARCHIVE", "CUSTOM"]
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["SAME_PROJECT_NAMED_DB", "EXTERNAL_PROJECT"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "READ_ONLY", "STANDBY"]
+        },
+        "databaseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "apiKey": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "authDomain": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "appId": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "priority": {
+          "type": "integer"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "shardId",
+        "name",
+        "domain",
+        "mode",
+        "status",
+        "databaseId",
+        "projectId",
+        "priority",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account metadata, database-backed RBAC role, and preferred club selection.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["SUPER_ADMIN", "LEAGUE_ADMIN", "MODERATOR", "CLUB_MANAGER", "SPECTATOR"]
+        },
+        "assignedClubId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "selectedClubId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "selectedClubId", "createdAt", "updatedAt"]
+    },
+    "League": {
+      "title": "League",
+      "description": "Root BD FC PRO esports league workspace state, shard pointer, and push-driven cache revision map.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seasonName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "currentMatchday": {
+          "type": "integer"
+        },
+        "transferWindowOpen": {
+          "type": "boolean"
+        },
+        "userClubId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "shardId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "lastClientId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "revisions": {
+          "type": "object",
+          "description": "Per-subcollection monotonic integer counters for push-driven offline cache invalidation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "seasonName",
+        "currentMatchday",
+        "transferWindowOpen",
+        "userClubId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Club": {
+      "title": "Club",
+      "description": "Esports club roster (5 active + 1 bench, 1 captain), budget, and league table stats.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "shortCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 4,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "managerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "accentColor": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "budget": {
+          "type": "number"
+        },
+        "activePlayerIds": {
+          "type": "array",
+          "description": "Up to 5 active matchday player IDs."
+        },
+        "benchPlayerId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "captainId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "played": {
+          "type": "integer"
+        },
+        "won": {
+          "type": "integer"
+        },
+        "drawn": {
+          "type": "integer"
+        },
+        "lost": {
+          "type": "integer"
+        },
+        "gf": {
+          "type": "integer"
+        },
+        "ga": {
+          "type": "integer"
+        },
+        "points": {
+          "type": "integer"
+        },
+        "form": {
+          "type": "array",
+          "description": "Last up to 5 match results (W, D, L)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "shortCode",
+        "city",
+        "managerName",
+        "accentColor",
+        "budget",
+        "activePlayerIds",
+        "benchPlayerId",
+        "captainId",
+        "played",
+        "won",
+        "drawn",
+        "lost",
+        "gf",
+        "ga",
+        "points",
+        "form",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Player": {
+      "title": "Player",
+      "description": "FC Mobile star player card with OVR rating, position, ownership, and dynamic market value.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "shortName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "ovr": {
+          "type": "integer"
+        },
+        "position": {
+          "type": "string",
+          "enum": ["ATT", "MID", "DEF", "GK"]
+        },
+        "nationality": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 4,
+          "pattern": "^[A-Z]+$"
+        },
+        "clubId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "baseValue": {
+          "type": "number"
+        },
+        "marketValue": {
+          "type": "number"
+        },
+        "listedForSale": {
+          "type": "boolean"
+        },
+        "askingPrice": {
+          "type": "number"
+        },
+        "goals": {
+          "type": "integer"
+        },
+        "matchesPlayed": {
+          "type": "integer"
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["ICON", "TOTY", "PRO"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "shortName",
+        "ovr",
+        "position",
+        "nationality",
+        "clubId",
+        "baseValue",
+        "marketValue",
+        "listedForSale",
+        "goals",
+        "matchesPlayed",
+        "tier",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Match": {
+      "title": "Match",
+      "description": "League fixture or completed match scorecard with goalscorers and prize payouts.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matchday": {
+          "type": "integer"
+        },
+        "homeClubId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "awayClubId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "homeScore": {
+          "type": "integer"
+        },
+        "awayScore": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["UPCOMING", "COMPLETED"]
+        },
+        "goalscorers": {
+          "type": "array",
+          "description": "List of goal events in the match (max 25)."
+        },
+        "playedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "homePrize": {
+          "type": "number"
+        },
+        "awayPrize": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "matchday",
+        "homeClubId",
+        "awayClubId",
+        "homeScore",
+        "awayScore",
+        "status",
+        "goalscorers",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TransferOffer": {
+      "title": "TransferOffer",
+      "description": "Club-to-club transfer bid for a rostered player.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromClubId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toClubId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "offerAmount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "ACCEPTED", "REJECTED"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "playerId",
+        "fromClubId",
+        "toClubId",
+        "offerAmount",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NewsItem": {
+      "title": "NewsItem",
+      "description": "Arena Home breaking transfer, match result, and market value news log entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["TRANSFER", "MATCH", "MARKET", "WINDOW"]
+        },
+        "headline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 280
+        },
+        "timestamp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "highlightValue": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "type",
+        "headline",
+        "detail",
+        "timestamp",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Database-backed Super Admin authorization documents."
+    },
+    "/roleAssignments/{emailHash}": {
+      "schema": { "$ref": "#/entities/RoleAssignment" },
+      "description": "Admin-managed user role assignments indexed by SHA-256 email hash."
+    },
+    "/dbShards/{shardId}": {
+      "schema": { "$ref": "#/entities/DatabaseShard" },
+      "description": "Registry of connected primary and secondary Firestore database shards."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private authenticated user profile, database-backed RBAC role, and active club preference."
+    },
+    "/leagues/{leagueId}": {
+      "schema": { "$ref": "#/entities/League" },
+      "description": "Root league configuration and push-driven cache revision metadata."
+    },
+    "/leagues/{leagueId}/clubs/{clubId}": {
+      "schema": { "$ref": "#/entities/Club" },
+      "description": "Clubs competing in the league with 6-player roster slots, budget, and standings."
+    },
+    "/leagues/{leagueId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/Player" },
+      "description": "All rostered and free agent FC Mobile star players in the league."
+    },
+    "/leagues/{leagueId}/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/Match" },
+      "description": "Upcoming fixtures and completed match scorecards."
+    },
+    "/leagues/{leagueId}/offers/{offerId}": {
+      "schema": { "$ref": "#/entities/TransferOffer" },
+      "description": "Club-to-club transfer bids and status history."
+    },
+    "/leagues/{leagueId}/news/{newsId}": {
+      "schema": { "$ref": "#/entities/NewsItem" },
+      "description": "Arena Home breaking transfer and match news feed."
+    }
+  }
+}

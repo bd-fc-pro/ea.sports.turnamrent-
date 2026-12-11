@@ -1,0 +1,6 @@
+{
+  "name": "BD FC PRO",
+  "description": "FC Mobile esports club league, 6-player squad tactical lineup manager, transfer market, and live match simulation platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

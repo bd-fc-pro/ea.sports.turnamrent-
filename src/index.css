@@ -1,0 +1,308 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-size: 13.5px;
+    background-color: #f0f1f5;
+    color: #0f172a;
+    scroll-behavior: smooth;
+  }
+
+  @media (min-width: 768px) {
+    html {
+      font-size: 14px;
+    }
+  }
+
+  html.dark {
+    background-color: #171828;
+    color: #f8fafc;
+  }
+
+  body {
+    min-height: 100vh;
+    background-color: transparent;
+    color: inherit;
+    overflow-x: hidden;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* =========================================================
+   DUAL-MODE AMBIENT BACKGROUND
+   ========================================================= */
+.app-ambient-bg {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(180deg, #f0f1f5 0%, #f8fafc 100%);
+  transition: background 280ms ease;
+}
+
+.dark .app-ambient-bg {
+  background:
+    radial-gradient(640px circle at 10% 8%, rgba(255, 122, 69, 0.16), transparent 62%),
+    radial-gradient(720px circle at 88% 18%, rgba(168, 85, 247, 0.20), transparent 64%),
+    radial-gradient(660px circle at 52% 94%, rgba(56, 189, 248, 0.15), transparent 64%),
+    linear-gradient(160deg, #171828 0%, #1d1f35 100%);
+}
+
+/* =========================================================
+   SOFT NEUMORPHISM (LIGHT) + RIM-LIT GLASSMORPHISM (DARK)
+   ========================================================= */
+.nm-flat {
+  background-color: #f0f0f3;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow:
+    10px 10px 20px #d1d1d6,
+    -10px -10px 20px #ffffff;
+  transition:
+    background-color 220ms ease,
+    border-color 220ms ease,
+    box-shadow 220ms ease,
+    transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dark .nm-flat {
+  background: linear-gradient(145deg, rgba(44, 48, 78, 0.72), rgba(28, 30, 52, 0.66));
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.16),
+    0 18px 40px -12px rgba(6, 7, 16, 0.78);
+}
+
+.nm-inset,
+.nm-pressed {
+  background-color: #f0f0f3;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  box-shadow:
+    inset 6px 6px 12px #d1d1d6,
+    inset -6px -6px 12px #ffffff;
+}
+
+.dark .nm-inset,
+.dark .nm-pressed {
+  background: rgba(14, 16, 30, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    inset 0 3px 10px rgba(4, 5, 12, 0.65),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Tactile small controls (icon buttons, score steppers) */
+.nm-chip-btn {
+  background-color: #f0f0f3;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  box-shadow:
+    5px 5px 10px #d1d1d6,
+    -5px -5px 10px #ffffff;
+  transition: all 160ms ease;
+}
+
+.nm-chip-btn:hover {
+  box-shadow:
+    3px 3px 8px #c8c8cf,
+    -3px -3px 8px #ffffff;
+}
+
+.nm-chip-btn:active {
+  box-shadow:
+    inset 4px 4px 8px #d1d1d6,
+    inset -4px -4px 8px #ffffff;
+}
+
+.dark .nm-chip-btn {
+  background: linear-gradient(145deg, rgba(50, 55, 90, 0.72), rgba(30, 33, 58, 0.72));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.16),
+    0 8px 18px -6px rgba(6, 7, 16, 0.75);
+}
+
+.dark .nm-chip-btn:hover {
+  border-color: rgba(255, 255, 255, 0.24);
+  background: linear-gradient(145deg, rgba(60, 66, 108, 0.8), rgba(36, 40, 68, 0.78));
+}
+
+/* Solid opaque modals / drawers (zero transparency bleed-through) */
+.solid-modal {
+  background-color: #ffffff;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  box-shadow: 0 28px 60px -16px rgba(15, 23, 42, 0.22);
+}
+
+.dark .solid-modal {
+  background-color: #1c1f35;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.14),
+    0 28px 64px -14px rgba(4, 5, 14, 0.92);
+}
+
+/* Pure white brand icon surface so dark emblems never blend in dark mode */
+.logo-white-surface {
+  background-color: #ffffff;
+  color: #0f172a;
+  box-shadow:
+    0 4px 12px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+/* Tall inset form input & select */
+.nm-input {
+  background-color: #f0f0f3;
+  color: #0f172a;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  box-shadow:
+    inset 5px 5px 10px #d1d1d6,
+    inset -5px -5px 10px #ffffff;
+  transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+
+.nm-input::placeholder {
+  color: #94a3b8;
+}
+
+.nm-input:focus {
+  outline: none;
+  border-color: #6366f1;
+  box-shadow:
+    inset 4px 4px 8px #d1d1d6,
+    inset -4px -4px 8px #ffffff,
+    0 0 0 3px rgba(99, 102, 241, 0.22);
+}
+
+.dark .nm-input {
+  background-color: #141628;
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 3px 10px rgba(4, 5, 12, 0.68),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.dark .nm-input::placeholder {
+  color: #64748b;
+}
+
+.dark .nm-input:focus {
+  outline: none;
+  border-color: #ff7a45;
+  box-shadow:
+    inset 0 3px 10px rgba(4, 5, 12, 0.68),
+    0 0 0 3px rgba(255, 122, 69, 0.24);
+}
+
+.dark select.nm-input option {
+  background-color: #1c1f35;
+  color: #f8fafc;
+}
+
+/* Captain elevated highlight card */
+.nm-captain-card {
+  background: linear-gradient(150deg, #fffbeb 0%, #f4efe0 55%, #f0f0f3 100%);
+  border: 1.5px solid rgba(245, 158, 11, 0.55);
+  box-shadow:
+    10px 10px 22px #d1cfc6,
+    -10px -10px 20px #ffffff,
+    0 0 24px -6px rgba(245, 158, 11, 0.28);
+}
+
+.dark .nm-captain-card {
+  background: linear-gradient(
+    145deg,
+    rgba(68, 52, 24, 0.78) 0%,
+    rgba(38, 36, 62, 0.76) 55%,
+    rgba(24, 26, 48, 0.74) 100%
+  );
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  border: 1.5px solid rgba(251, 191, 36, 0.55);
+  box-shadow:
+    inset 0 1px 1px rgba(254, 243, 199, 0.24),
+    0 18px 40px -10px rgba(6, 7, 16, 0.8),
+    0 0 26px -8px rgba(251, 191, 36, 0.35);
+}
+
+/* Animated 9-second multi-color RGB border shell for Hero card */
+@keyframes rgbBorderFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.rgb-border-shell {
+  padding: 2px;
+  border-radius: 2.5rem;
+  background: linear-gradient(
+    120deg,
+    #ff7a45,
+    #ec4899,
+    #8b5cf6,
+    #38bdf8,
+    #10b981,
+    #fbbf24,
+    #ff7a45
+  );
+  background-size: 300% 300%;
+  animation: rgbBorderFlow 9s ease-in-out infinite;
+  box-shadow: 0 22px 48px -18px rgba(79, 70, 229, 0.25);
+}
+
+.dark .rgb-border-shell {
+  box-shadow:
+    0 24px 56px -16px rgba(6, 7, 16, 0.85),
+    0 0 36px -12px rgba(236, 72, 153, 0.25);
+}
+
+/* Dual-theme scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(99, 102, 241, 0.55);
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 122, 69, 0.6);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

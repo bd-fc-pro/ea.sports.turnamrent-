@@ -1,0 +1,801 @@
+import {
+  collection,
+  doc,
+  Firestore,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  db as primaryDb,
+  getClientInstanceId,
+  handleFirestoreError,
+  OperationType,
+} from '../lib/firebase';
+import {
+  EMPTY_REVISIONS,
+  LeagueRevisions,
+  LeagueSubcollectionKey,
+} from '../types/infrastructure';
+import { Club, LeagueState, Match, NewsItem, Player, TransferOffer } from '../types/league';
+import { BLUEPRINT_LIMITS, clampMoney, roundMoney, sanitizeId, truncateString } from '../utils/validation';
+
+export interface CloudLeagueMeta {
+  seasonName: string;
+  currentMatchday: number;
+  transferWindowOpen: boolean;
+  userClubId: string;
+  shardId?: string | null;
+  lastClientId?: string | null;
+  revisions: LeagueRevisions;
+}
+
+export function getLeagueDocId(uid: string): string {
+  return sanitizeId(`league-${uid}`, BLUEPRINT_LIMITS.ID_MAX);
+}
+
+export function normalizeRevisions(raw: unknown): LeagueRevisions {
+  if (!raw || typeof raw !== 'object') {
+    return { ...EMPTY_REVISIONS };
+  }
+  const obj = raw as Record<string, unknown>;
+  const clampRev = (v: unknown) => {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0) return 0;
+    return Math.min(1000000, Math.floor(n));
+  };
+  return {
+    clubs: clampRev(obj.clubs),
+    players: clampRev(obj.players),
+    matches: clampRev(obj.matches),
+    offers: clampRev(obj.offers),
+    news: clampRev(obj.news),
+  };
+}
+
+export function bumpRevisions(
+  current: LeagueRevisions | undefined,
+  keys: LeagueSubcollectionKey[]
+): LeagueRevisions {
+  const next = normalizeRevisions(current);
+  for (const key of keys) {
+    next[key] = Math.min(1000000, next[key] + 1);
+  }
+  return next;
+}
+
+export function diffChangedSubcollections(
+  localRevs: LeagueRevisions,
+  remoteRevs: LeagueRevisions
+): LeagueSubcollectionKey[] {
+  const keys: LeagueSubcollectionKey[] = ['clubs', 'players', 'matches', 'offers', 'news'];
+  return keys.filter((k) => remoteRevs[k] !== localRevs[k]);
+}
+
+async function loadSubcollection<T>(
+  targetDb: Firestore,
+  leagueId: string,
+  uid: string,
+  sub: LeagueSubcollectionKey
+): Promise<T[]> {
+  const subPath = `leagues/${leagueId}/${sub}`;
+  try {
+    const q = query(
+      collection(targetDb, 'leagues', leagueId, sub),
+      where('ownerId', '==', uid),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() } as T));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, subPath);
+  }
+}
+
+export async function fetchCloudLeague(
+  uid: string,
+  targetDb: Firestore = primaryDb
+): Promise<{ state: LeagueState; meta: CloudLeagueMeta } | null> {
+  const leagueId = getLeagueDocId(uid);
+  const leaguePath = `leagues/${leagueId}`;
+
+  let leagueSnap;
+  try {
+    leagueSnap = await getDoc(doc(targetDb, 'leagues', leagueId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, leaguePath);
+  }
+
+  if (!leagueSnap.exists()) {
+    return null;
+  }
+
+  const leagueData = leagueSnap.data();
+  const [clubs, players, matches, offers, news] = await Promise.all([
+    loadSubcollection<Club>(targetDb, leagueId, uid, 'clubs'),
+    loadSubcollection<Player>(targetDb, leagueId, uid, 'players'),
+    loadSubcollection<Match>(targetDb, leagueId, uid, 'matches'),
+    loadSubcollection<TransferOffer>(targetDb, leagueId, uid, 'offers'),
+    loadSubcollection<NewsItem>(targetDb, leagueId, uid, 'news'),
+  ]);
+
+  if (clubs.length === 0 || players.length === 0) {
+    return null;
+  }
+
+  const state: LeagueState = {
+    seasonName: String(leagueData.seasonName || 'BD FC PRO Season 1'),
+    currentMatchday: Number(leagueData.currentMatchday || 1),
+    transferWindowOpen: Boolean(leagueData.transferWindowOpen),
+    userClubId: String(leagueData.userClubId || clubs[0].id),
+    clubs,
+    players,
+    matches: matches.sort((a, b) => a.matchday - b.matchday || a.id.localeCompare(b.id)),
+    offers,
+    news,
+  };
+
+  return {
+    state,
+    meta: {
+      seasonName: state.seasonName,
+      currentMatchday: state.currentMatchday,
+      transferWindowOpen: state.transferWindowOpen,
+      userClubId: state.userClubId,
+      shardId: leagueData.shardId ? String(leagueData.shardId) : null,
+      lastClientId: leagueData.lastClientId ? String(leagueData.lastClientId) : null,
+      revisions: normalizeRevisions(leagueData.revisions),
+    },
+  };
+}
+
+/**
+ * Fetches ONLY the subcollections whose revision changed, preserving untouched
+ * cached subcollections in memory/IndexedDB to minimize Firestore reads.
+ */
+export async function fetchLeagueSubcollectionsDelta(
+  uid: string,
+  targetDb: Firestore,
+  changedKeys: LeagueSubcollectionKey[],
+  meta: CloudLeagueMeta,
+  cachedState: LeagueState
+): Promise<LeagueState> {
+  const leagueId = getLeagueDocId(uid);
+
+  const [clubs, players, matches, offers, news] = await Promise.all([
+    changedKeys.includes('clubs')
+      ? loadSubcollection<Club>(targetDb, leagueId, uid, 'clubs')
+      : Promise.resolve(cachedState.clubs),
+    changedKeys.includes('players')
+      ? loadSubcollection<Player>(targetDb, leagueId, uid, 'players')
+      : Promise.resolve(cachedState.players),
+    changedKeys.includes('matches')
+      ? loadSubcollection<Match>(targetDb, leagueId, uid, 'matches')
+      : Promise.resolve(cachedState.matches),
+    changedKeys.includes('offers')
+      ? loadSubcollection<TransferOffer>(targetDb, leagueId, uid, 'offers')
+      : Promise.resolve(cachedState.offers),
+    changedKeys.includes('news')
+      ? loadSubcollection<NewsItem>(targetDb, leagueId, uid, 'news')
+      : Promise.resolve(cachedState.news),
+  ]);
+
+  return {
+    seasonName: meta.seasonName,
+    currentMatchday: meta.currentMatchday,
+    transferWindowOpen: meta.transferWindowOpen,
+    userClubId: meta.userClubId,
+    clubs: clubs.length > 0 ? clubs : cachedState.clubs,
+    players: players.length > 0 ? players : cachedState.players,
+    matches: [...matches].sort((a, b) => a.matchday - b.matchday || a.id.localeCompare(b.id)),
+    offers,
+    news,
+  };
+}
+
+/**
+ * Single lightweight push listener on the root `leagues/{leagueId}` document.
+ * Detects remote mutations without polling or re-reading subcollections unless
+ * a specific subcollection revision counter increased.
+ */
+export function subscribeLeaguePushMeta(
+  uid: string,
+  targetDb: Firestore,
+  onMeta: (meta: CloudLeagueMeta | null) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const leagueId = getLeagueDocId(uid);
+  const leaguePath = `leagues/${leagueId}`;
+  return onSnapshot(
+    doc(targetDb, 'leagues', leagueId),
+    (snap) => {
+      if (!snap.exists()) {
+        onMeta(null);
+        return;
+      }
+      const data = snap.data();
+      onMeta({
+        seasonName: String(data.seasonName || 'BD FC PRO Season 1'),
+        currentMatchday: Number(data.currentMatchday || 1),
+        transferWindowOpen: Boolean(data.transferWindowOpen),
+        userClubId: String(data.userClubId || 'dhaka-titans'),
+        shardId: data.shardId ? String(data.shardId) : null,
+        lastClientId: data.lastClientId ? String(data.lastClientId) : null,
+        revisions: normalizeRevisions(data.revisions),
+      });
+    },
+    (error) => {
+      if (onError) {
+        onError(error);
+      } else {
+        handleFirestoreError(error, OperationType.GET, leaguePath);
+      }
+    }
+  );
+}
+
+function buildClubPayload(uid: string, club: Club) {
+  const safeShortCode =
+    club.shortCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) || 'FC';
+  const normalizedShortCode = safeShortCode.length >= 2 ? safeShortCode : `${safeShortCode}FC`.slice(0, 3);
+  const safeActiveIds = club.activePlayerIds
+    .slice(0, BLUEPRINT_LIMITS.MAX_ACTIVE_PLAYERS)
+    .map((id) => sanitizeId(id));
+  const safeCaptain =
+    club.captainId && safeActiveIds.includes(sanitizeId(club.captainId))
+      ? sanitizeId(club.captainId)
+      : null;
+  const safeForm = club.form
+    .filter((f): f is 'W' | 'D' | 'L' => f === 'W' || f === 'D' || f === 'L')
+    .slice(-BLUEPRINT_LIMITS.MAX_FORM_ENTRIES);
+
+  return {
+    ownerId: uid,
+    name: truncateString(club.name, BLUEPRINT_LIMITS.CLUB_NAME_MAX) || 'Club',
+    shortCode: normalizedShortCode,
+    city: truncateString(club.city, BLUEPRINT_LIMITS.CITY_MAX) || 'Dhaka',
+    managerName: truncateString(club.managerName, BLUEPRINT_LIMITS.MANAGER_NAME_MAX) || 'Manager',
+    accentColor: BLUEPRINT_LIMITS.ACCENT_HEX_PATTERN.test(club.accentColor) ? club.accentColor : '#00F0FF',
+    budget: Math.max(0, Math.min(10000, roundMoney(club.budget))),
+    activePlayerIds: safeActiveIds,
+    benchPlayerId: club.benchPlayerId ? sanitizeId(club.benchPlayerId) : null,
+    captainId: safeCaptain,
+    played: Math.max(0, Math.min(200, Math.floor(club.played))),
+    won: Math.max(0, Math.min(200, Math.floor(club.won))),
+    drawn: Math.max(0, Math.min(200, Math.floor(club.drawn))),
+    lost: Math.max(0, Math.min(200, Math.floor(club.lost))),
+    gf: Math.max(0, Math.min(1000, Math.floor(club.gf))),
+    ga: Math.max(0, Math.min(1000, Math.floor(club.ga))),
+    points: Math.max(0, Math.min(600, Math.floor(club.points))),
+    form: safeForm,
+  };
+}
+
+function buildPlayerPayload(uid: string, player: Player) {
+  const safeNat = player.nationality.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+  const normalizedNat = safeNat.length >= 2 ? safeNat : 'INT';
+  return {
+    ownerId: uid,
+    name: truncateString(player.name, BLUEPRINT_LIMITS.PLAYER_NAME_MAX) || 'Player',
+    shortName: truncateString(player.shortName, BLUEPRINT_LIMITS.PLAYER_SHORT_NAME_MAX) || 'Player',
+    ovr: Math.max(50, Math.min(120, Math.floor(player.ovr))),
+    position: player.position,
+    nationality: normalizedNat,
+    clubId: player.clubId ? sanitizeId(player.clubId) : null,
+    baseValue: clampMoney(player.baseValue),
+    marketValue: clampMoney(player.marketValue),
+    listedForSale: Boolean(player.listedForSale),
+    askingPrice: player.askingPrice != null ? clampMoney(player.askingPrice) : null,
+    goals: Math.max(0, Math.min(500, Math.floor(player.goals))),
+    matchesPlayed: Math.max(0, Math.min(500, Math.floor(player.matchesPlayed))),
+    tier: player.tier,
+  };
+}
+
+function buildMatchPayload(uid: string, match: Match) {
+  return {
+    ownerId: uid,
+    matchday: Math.max(1, Math.min(50, Math.floor(match.matchday))),
+    homeClubId: sanitizeId(match.homeClubId),
+    awayClubId: sanitizeId(match.awayClubId),
+    homeScore: match.homeScore == null ? null : Math.max(0, Math.min(25, Math.floor(match.homeScore))),
+    awayScore: match.awayScore == null ? null : Math.max(0, Math.min(25, Math.floor(match.awayScore))),
+    status: match.status,
+    goalscorers: match.goalscorers.slice(0, BLUEPRINT_LIMITS.MAX_GOALSCORERS),
+    playedAt: match.playedAt ? truncateString(match.playedAt, BLUEPRINT_LIMITS.TIMESTAMP_MAX) : null,
+    homePrize: match.homePrize != null ? Math.max(0, Math.min(100, roundMoney(match.homePrize))) : null,
+    awayPrize: match.awayPrize != null ? Math.max(0, Math.min(100, roundMoney(match.awayPrize))) : null,
+  };
+}
+
+function buildOfferPayload(uid: string, offer: TransferOffer) {
+  return {
+    ownerId: uid,
+    playerId: sanitizeId(offer.playerId),
+    fromClubId: sanitizeId(offer.fromClubId),
+    toClubId: sanitizeId(offer.toClubId),
+    offerAmount: clampMoney(offer.offerAmount),
+    status: offer.status,
+  };
+}
+
+function buildNewsPayload(uid: string, item: NewsItem) {
+  return {
+    ownerId: uid,
+    type: item.type,
+    headline: truncateString(item.headline, BLUEPRINT_LIMITS.HEADLINE_MAX) || 'League update',
+    detail: truncateString(item.detail, BLUEPRINT_LIMITS.DETAIL_MAX) || 'BD FC PRO match update.',
+    timestamp: truncateString(item.timestamp, BLUEPRINT_LIMITS.TIMESTAMP_MAX) || 'Just now',
+    highlightValue: item.highlightValue ? truncateString(item.highlightValue, BLUEPRINT_LIMITS.HIGHLIGHT_MAX) : null,
+  };
+}
+
+async function commitChunked(
+  targetDb: Firestore,
+  ops: Array<(batch: ReturnType<typeof writeBatch>) => void>,
+  chunkSize = 5
+): Promise<void> {
+  for (let i = 0; i < ops.length; i += chunkSize) {
+    const batch = writeBatch(targetDb);
+    const slice = ops.slice(i, i + chunkSize);
+    slice.forEach((op) => op(batch));
+    await batch.commit();
+  }
+}
+
+export async function saveFullLeagueToCloud(
+  uid: string,
+  state: LeagueState,
+  targetDb: Firestore = primaryDb,
+  shardId = 'primary-core',
+  currentRevisions?: LeagueRevisions
+): Promise<LeagueRevisions> {
+  const leagueId = getLeagueDocId(uid);
+  const leagueRef = doc(targetDb, 'leagues', leagueId);
+  const seasonName = truncateString(state.seasonName, BLUEPRINT_LIMITS.SEASON_NAME_MAX) || 'BD FC PRO Season 1';
+  const currentMatchday = Math.max(1, Math.min(50, Math.floor(state.currentMatchday)));
+  const transferWindowOpen = Boolean(state.transferWindowOpen);
+  const userClubId = sanitizeId(state.userClubId || state.clubs[0]?.id || 'dhaka-titans');
+  const nextRevisions = bumpRevisions(currentRevisions, ['clubs', 'players', 'matches', 'offers', 'news']);
+  const clientId = getClientInstanceId();
+
+  try {
+    const existingLeague = await getDoc(leagueRef);
+    if (!existingLeague.exists()) {
+      await setDoc(leagueRef, {
+        ownerId: uid,
+        seasonName,
+        currentMatchday,
+        transferWindowOpen,
+        userClubId,
+        shardId: sanitizeId(shardId),
+        lastClientId: clientId,
+        revisions: nextRevisions,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(leagueRef, {
+        seasonName,
+        currentMatchday,
+        transferWindowOpen,
+        userClubId,
+        shardId: sanitizeId(shardId),
+        lastClientId: clientId,
+        revisions: nextRevisions,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `leagues/${leagueId}`);
+  }
+
+  const subcollections: LeagueSubcollectionKey[] = ['clubs', 'players', 'matches', 'offers', 'news'];
+  for (const sub of subcollections) {
+    const subPath = `leagues/${leagueId}/${sub}`;
+    try {
+      while (true) {
+        const q = query(
+          collection(targetDb, 'leagues', leagueId, sub),
+          where('ownerId', '==', uid),
+          limit(50)
+        );
+        const snap = await getDocs(q);
+        if (snap.empty) break;
+        const deleteOps = snap.docs.map((d) => (batch: ReturnType<typeof writeBatch>) => {
+          batch.delete(d.ref);
+        });
+        await commitChunked(targetDb, deleteOps, 5);
+        if (snap.size < 50) break;
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, subPath);
+    }
+  }
+
+  const runSubWrite = async (
+    sub: LeagueSubcollectionKey,
+    ops: Array<(batch: ReturnType<typeof writeBatch>) => void>
+  ) => {
+    try {
+      await commitChunked(targetDb, ops, 5);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `leagues/${leagueId}/${sub}`);
+    }
+  };
+
+  await runSubWrite(
+    'clubs',
+    state.clubs.map((club) => (batch) =>
+      batch.set(doc(targetDb, 'leagues', leagueId, 'clubs', sanitizeId(club.id)), {
+        ...buildClubPayload(uid, club),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    )
+  );
+
+  await runSubWrite(
+    'players',
+    state.players.map((player) => (batch) =>
+      batch.set(doc(targetDb, 'leagues', leagueId, 'players', sanitizeId(player.id)), {
+        ...buildPlayerPayload(uid, player),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    )
+  );
+
+  await runSubWrite(
+    'matches',
+    state.matches
+      .filter((m) => sanitizeId(m.homeClubId) !== sanitizeId(m.awayClubId))
+      .map((match) => (batch) =>
+        batch.set(doc(targetDb, 'leagues', leagueId, 'matches', sanitizeId(match.id)), {
+          ...buildMatchPayload(uid, match),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      )
+  );
+
+  await runSubWrite(
+    'offers',
+    state.offers
+      .filter((o) => sanitizeId(o.fromClubId) !== sanitizeId(o.toClubId))
+      .map((offer) => (batch) =>
+        batch.set(doc(targetDb, 'leagues', leagueId, 'offers', sanitizeId(offer.id)), {
+          ...buildOfferPayload(uid, offer),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      )
+  );
+
+  await runSubWrite(
+    'news',
+    state.news.slice(0, 15).map((item) => (batch) =>
+      batch.set(doc(targetDb, 'leagues', leagueId, 'news', sanitizeId(item.id)), {
+        ...buildNewsPayload(uid, item),
+        createdAt: serverTimestamp(),
+      })
+    )
+  );
+
+  return nextRevisions;
+}
+
+export async function syncLeagueSettings(
+  uid: string,
+  fields: Partial<Pick<LeagueState, 'transferWindowOpen' | 'userClubId' | 'currentMatchday'>>,
+  targetDb: Firestore = primaryDb
+): Promise<void> {
+  const leagueId = getLeagueDocId(uid);
+  const path = `leagues/${leagueId}`;
+  try {
+    await updateDoc(doc(targetDb, 'leagues', leagueId), {
+      ...fields,
+      lastClientId: getClientInstanceId(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function syncClubLineup(
+  uid: string,
+  club: Club,
+  nextRevisions: LeagueRevisions,
+  targetDb: Firestore = primaryDb
+): Promise<void> {
+  const leagueId = getLeagueDocId(uid);
+  const clubId = sanitizeId(club.id);
+  const path = `leagues/${leagueId}/clubs/${clubId}`;
+  try {
+    const batch = writeBatch(targetDb);
+    batch.update(doc(targetDb, 'leagues', leagueId, 'clubs', clubId), {
+      activePlayerIds: club.activePlayerIds.slice(0, BLUEPRINT_LIMITS.MAX_ACTIVE_PLAYERS),
+      benchPlayerId: club.benchPlayerId ? sanitizeId(club.benchPlayerId) : null,
+      captainId: club.captainId && club.activePlayerIds.includes(club.captainId) ? sanitizeId(club.captainId) : null,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(targetDb, 'leagues', leagueId), {
+      revisions: nextRevisions,
+      lastClientId: getClientInstanceId(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function syncPlayerListing(
+  uid: string,
+  player: Player,
+  nextRevisions: LeagueRevisions,
+  targetDb: Firestore = primaryDb
+): Promise<void> {
+  const leagueId = getLeagueDocId(uid);
+  const playerId = sanitizeId(player.id);
+  const path = `leagues/${leagueId}/players/${playerId}`;
+  try {
+    const batch = writeBatch(targetDb);
+    batch.update(doc(targetDb, 'leagues', leagueId, 'players', playerId), {
+      listedForSale: Boolean(player.listedForSale),
+      askingPrice: player.askingPrice != null ? clampMoney(player.askingPrice) : null,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(targetDb, 'leagues', leagueId), {
+      revisions: nextRevisions,
+      lastClientId: getClientInstanceId(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function syncTransferExecution(
+  uid: string,
+  params: {
+    clubs: Club[];
+    player: Player;
+    updatedOffers?: TransferOffer[];
+    newsItem?: NewsItem;
+    nextRevisions: LeagueRevisions;
+  },
+  targetDb: Firestore = primaryDb
+): Promise<void> {
+  const leagueId = getLeagueDocId(uid);
+  try {
+    const batch = writeBatch(targetDb);
+    params.clubs.forEach((club) => {
+      batch.update(doc(targetDb, 'leagues', leagueId, 'clubs', sanitizeId(club.id)), {
+        budget: Math.max(0, roundMoney(club.budget)),
+        activePlayerIds: club.activePlayerIds.slice(0, BLUEPRINT_LIMITS.MAX_ACTIVE_PLAYERS),
+        benchPlayerId: club.benchPlayerId ? sanitizeId(club.benchPlayerId) : null,
+        captainId: club.captainId && club.activePlayerIds.includes(club.captainId) ? sanitizeId(club.captainId) : null,
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    batch.update(doc(targetDb, 'leagues', leagueId, 'players', sanitizeId(params.player.id)), {
+      clubId: params.player.clubId ? sanitizeId(params.player.clubId) : null,
+      listedForSale: Boolean(params.player.listedForSale),
+      askingPrice: params.player.askingPrice != null ? clampMoney(params.player.askingPrice) : null,
+      updatedAt: serverTimestamp(),
+    });
+
+    params.updatedOffers?.forEach((offer) => {
+      batch.update(doc(targetDb, 'leagues', leagueId, 'offers', sanitizeId(offer.id)), {
+        status: offer.status,
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    if (params.newsItem) {
+      batch.set(doc(targetDb, 'leagues', leagueId, 'news', sanitizeId(params.newsItem.id)), {
+        ...buildNewsPayload(uid, params.newsItem),
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    batch.update(doc(targetDb, 'leagues', leagueId), {
+      revisions: params.nextRevisions,
+      lastClientId: getClientInstanceId(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `leagues/${leagueId}`);
+  }
+}
+
+export async function syncNewOffer(
+  uid: string,
+  offer: TransferOffer,
+  nextRevisions: LeagueRevisions,
+  newsItem?: NewsItem,
+  targetDb: Firestore = primaryDb
+): Promise<void> {
+  const leagueId = getLeagueDocId(uid);
+  const offerId = sanitizeId(offer.id);
+  try {
+    const batch = writeBatch(targetDb);
+    batch.set(doc(targetDb, 'leagues', leagueId, 'offers', offerId), {
+      ...buildOfferPayload(uid, offer),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    if (newsItem) {
+      batch.set(doc(targetDb, 'leagues', leagueId, 'news', sanitizeId(newsItem.id)), {
+        ...buildNewsPayload(uid, newsItem),
+        createdAt: serverTimestamp(),
+      });
+    }
+    batch.update(doc(targetDb, 'leagues', leagueId), {
+      revisions: nextRevisions,
+      lastClientId: getClientInstanceId(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `leagues/${leagueId}/offers/${offerId}`);
+  }
+}
+
+export async function syncOfferRejection(
+  uid: string,
+  offerId: string,
+  nextRevisions: LeagueRevisions,
+  targetDb: Firestore = primaryDb
+): Promise<void> {
+  const leagueId = getLeagueDocId(uid);
+  const safeId = sanitizeId(offerId);
+  try {
+    const batch = writeBatch(targetDb);
+    batch.update(doc(targetDb, 'leagues', leagueId, 'offers', safeId), {
+      status: 'REJECTED',
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(targetDb, 'leagues', leagueId), {
+      revisions: nextRevisions,
+      lastClientId: getClientInstanceId(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `leagues/${leagueId}/offers/${safeId}`);
+  }
+}
+
+export async function syncMatchResult(
+  uid: string,
+  params: {
+    leagueMeta: Pick<LeagueState, 'currentMatchday' | 'transferWindowOpen' | 'userClubId' | 'seasonName'>;
+    clubs: Club[];
+    players: Player[];
+    match: Match;
+    isNewMatch: boolean;
+    newsItem: NewsItem;
+    nextRevisions: LeagueRevisions;
+  },
+  targetDb: Firestore = primaryDb
+): Promise<void> {
+  const leagueId = getLeagueDocId(uid);
+  try {
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+    ops.push((batch) =>
+      batch.update(doc(targetDb, 'leagues', leagueId), {
+        currentMatchday: params.leagueMeta.currentMatchday,
+        transferWindowOpen: params.leagueMeta.transferWindowOpen,
+        userClubId: sanitizeId(params.leagueMeta.userClubId),
+        seasonName: truncateString(params.leagueMeta.seasonName, BLUEPRINT_LIMITS.SEASON_NAME_MAX),
+        revisions: params.nextRevisions,
+        lastClientId: getClientInstanceId(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    params.clubs.forEach((club) => {
+      ops.push((batch) =>
+        batch.update(doc(targetDb, 'leagues', leagueId, 'clubs', sanitizeId(club.id)), {
+          budget: Math.max(0, roundMoney(club.budget)),
+          played: club.played,
+          won: club.won,
+          drawn: club.drawn,
+          lost: club.lost,
+          gf: club.gf,
+          ga: club.ga,
+          points: club.points,
+          form: club.form.slice(-BLUEPRINT_LIMITS.MAX_FORM_ENTRIES),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    });
+
+    params.players.forEach((player) => {
+      ops.push((batch) =>
+        batch.update(doc(targetDb, 'leagues', leagueId, 'players', sanitizeId(player.id)), {
+          marketValue: clampMoney(player.marketValue),
+          goals: player.goals,
+          matchesPlayed: player.matchesPlayed,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    });
+
+    const matchRef = doc(targetDb, 'leagues', leagueId, 'matches', sanitizeId(params.match.id));
+    if (params.isNewMatch) {
+      ops.push((batch) =>
+        batch.set(matchRef, {
+          ...buildMatchPayload(uid, params.match),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else {
+      ops.push((batch) =>
+        batch.update(matchRef, {
+          homeScore: params.match.homeScore,
+          awayScore: params.match.awayScore,
+          status: params.match.status,
+          goalscorers: params.match.goalscorers.slice(0, BLUEPRINT_LIMITS.MAX_GOALSCORERS),
+          playedAt: params.match.playedAt ?? null,
+          homePrize: params.match.homePrize ?? null,
+          awayPrize: params.match.awayPrize ?? null,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+
+    ops.push((batch) =>
+      batch.set(doc(targetDb, 'leagues', leagueId, 'news', sanitizeId(params.newsItem.id)), {
+        ...buildNewsPayload(uid, params.newsItem),
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    await commitChunked(targetDb, ops, 5);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `leagues/${leagueId}/matches/${params.match.id}`);
+  }
+}
+
+export async function syncWindowNews(
+  uid: string,
+  open: boolean,
+  newsItem: NewsItem,
+  nextRevisions: LeagueRevisions,
+  targetDb: Firestore = primaryDb
+): Promise<void> {
+  const leagueId = getLeagueDocId(uid);
+  try {
+    const batch = writeBatch(targetDb);
+    batch.update(doc(targetDb, 'leagues', leagueId), {
+      transferWindowOpen: open,
+      revisions: nextRevisions,
+      lastClientId: getClientInstanceId(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(targetDb, 'leagues', leagueId, 'news', sanitizeId(newsItem.id)), {
+      ...buildNewsPayload(uid, newsItem),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `leagues/${leagueId}`);
+  }
+}
