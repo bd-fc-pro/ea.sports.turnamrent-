@@ -28,7 +28,7 @@ import { AdminPanelView } from './views/AdminPanelView';
 
 function LeagueShell() {
   const { state, userClub } = useLeague();
-  const { myMatches } = useTournaments();
+  const { myMatches, allClubTies, tieBoardsById } = useTournaments();
   const [activeTab, setActiveTab] = useState<NavTab>('arena');
   const [preselectedMatchId, setPreselectedMatchId] = useState<string | null>(null);
 
@@ -36,9 +36,20 @@ function LeagueShell() {
     (o) => o.toClubId === userClub.id && o.status === 'PENDING'
   ).length;
 
-  const pendingMatchesCount = myMatches.filter(
-    (m) => m.status === 'scheduled' || m.status === 'reported' || m.status === 'disputed'
-  ).length;
+  const pendingBoardCount = allClubTies.reduce((sum, tie) => {
+    const boards = tieBoardsById[tie.id] || [];
+    return (
+      sum +
+      boards.filter(
+        (b) => b.status === 'scheduled' || b.status === 'reported' || b.status === 'disputed'
+      ).length
+    );
+  }, 0);
+
+  const pendingMatchesCount =
+    myMatches.filter(
+      (m) => m.status === 'scheduled' || m.status === 'reported' || m.status === 'disputed'
+    ).length + pendingBoardCount;
 
   const handleNavigate = (tab: NavTab, matchId?: string) => {
     if (matchId) {

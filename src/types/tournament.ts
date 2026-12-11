@@ -143,6 +143,65 @@ export interface AnnouncementItemRecord {
   createdAtMs: number;
 }
 
+export type ClubTieStatus = 'LINEUP_OPEN' | 'DEPLOYED' | 'COMPLETED';
+export type ClubTieBoardStatus = 'scheduled' | 'reported' | 'disputed' | 'completed';
+
+export interface ClubTieBoardRecord {
+  id: string;
+  tieId: string;
+  boardNumber: 1 | 2 | 3 | 4 | 5;
+  homePlayerId: string;
+  homePlayerName: string;
+  homePlayerUid?: string | null;
+  awayPlayerId: string;
+  awayPlayerName: string;
+  awayPlayerUid?: string | null;
+  homeScore?: number | null;
+  awayScore?: number | null;
+  status: ClubTieBoardStatus;
+  reportedByUid?: string | null;
+  disputedByUid?: string | null;
+  disputeReason?: string | null;
+  proofSummary?: string | null;
+  resolvedByUid?: string | null;
+  winnerSide?: 'home' | 'away' | 'draw' | null;
+  isSandbox?: boolean;
+}
+
+export interface ClubTieRecord {
+  id: string;
+  tieCode: string;
+  title: string;
+  matchday: number;
+  tournamentId?: string | null;
+  creatorUid: string;
+  homeClubId: string;
+  homeClubName: string;
+  homeShortCode: string;
+  homeManagerUid?: string | null;
+  homeCaptainUid?: string | null;
+  homeCaptainName: string;
+  awayClubId: string;
+  awayClubName: string;
+  awayShortCode: string;
+  awayManagerUid?: string | null;
+  awayCaptainUid?: string | null;
+  awayCaptainName: string;
+  homeActiveIds: string[];
+  homeBenchId?: string | null;
+  homeDeployed: boolean;
+  awayActiveIds: string[];
+  awayBenchId?: string | null;
+  awayDeployed: boolean;
+  pairingOrderAwayIds: string[]; // 5 opponent player IDs matched sequentially against homeActiveIds[0..4]
+  status: ClubTieStatus;
+  homeWins: number;
+  awayWins: number;
+  winnerClubId?: string | null;
+  isSandbox?: boolean;
+  createdAtMs: number;
+}
+
 export interface ClubCrestPreset {
   id: string;
   name: string;

@@ -1,12 +1,16 @@
 import React, { useState } from 'react';
 import {
   ArrowLeftRight,
+  Building2,
   Check,
   Crown,
   Inbox,
   Send,
+  ShieldCheck,
+  Swords,
   Tag,
   Trash2,
+  UserCog,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -35,6 +39,11 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
   const {
     state,
     userClub,
+    authUser,
+    canManageClubOps,
+    canDeployLineups,
+    buyOrClaimClub,
+    delegateClubCaptain,
     setCaptain,
     swapBenchWithActive,
     promoteBenchToActive,
@@ -50,6 +59,13 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
   const [releaseCandidate, setReleaseCandidate] = useState<Player | null>(null);
   const [listingCandidate, setListingCandidate] = useState<Player | null>(null);
   const [listingPrice, setListingPrice] = useState<string>('');
+  const [claimModalOpen, setClaimModalOpen] = useState(false);
+  const [captainModeInput, setCaptainModeInput] = useState<'MANAGER' | 'SQUAD_PLAYER'>(
+    userClub.captainMode || 'SQUAD_PLAYER'
+  );
+  const [captainPlayerInput, setCaptainPlayerInput] = useState<string>(
+    userClub.captainId || userClub.activePlayerIds[0] || ''
+  );
 
   const activePlayers = userClub.activePlayerIds
     .map((id) => state.players.find((p) => p.id === id))
@@ -114,47 +130,137 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
   return (
     <div className="space-y-7">
       {/* Club Header & Financial KPIs */}
-      <SurfaceCard className="p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-        <div className="flex items-center gap-4">
-          <ClubCrest
-            shortCode={userClub.shortCode}
-            accentColor={userClub.accentColor}
-            size="lg"
-          />
-          <div>
-            <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-[#ff7a45]">
-              Manager: {userClub.managerName} · {userClub.city}
-            </span>
-            <h1 className="text-2xl sm:text-4xl font-black uppercase italic tracking-tighter text-slate-900 dark:text-slate-50 leading-tight mt-0.5">
-              {userClub.name}
-            </h1>
+      <SurfaceCard className="p-6 space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div className="flex items-center gap-4">
+            <ClubCrest
+              shortCode={userClub.shortCode}
+              accentColor={userClub.accentColor}
+              size="lg"
+            />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-[#ff7a45]">
+                  Manager: {userClub.managerName} · {userClub.city}
+                </span>
+                {userClub.ownerUid && (
+                  <StatusBadge tone="emerald">
+                    <ShieldCheck className="w-3 h-3" />
+                    {authUser && userClub.ownerUid === authUser.uid ? 'Owned By You' : 'Managed Club'}
+                  </StatusBadge>
+                )}
+              </div>
+              <h1 className="text-2xl sm:text-4xl font-black uppercase italic tracking-tighter text-slate-900 dark:text-slate-50 leading-tight mt-0.5">
+                {userClub.name}
+              </h1>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3 sm:gap-4">
+            <div className="nm-inset rounded-2xl px-4 py-3 text-center">
+              <div className="text-[9px] font-black uppercase tracking-widest text-slate-400">
+                Budget
+              </div>
+              <div className="font-mono text-base sm:text-xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
+                {formatMoney(userClub.budget)}
+              </div>
+            </div>
+            <div className="nm-inset rounded-2xl px-4 py-3 text-center">
+              <div className="text-[9px] font-black uppercase tracking-widest text-slate-400">
+                Roster
+              </div>
+              <div className="font-mono text-base sm:text-xl font-black text-slate-900 dark:text-white tabular-nums mt-0.5">
+                {squadCount}/{MAX_SQUAD_SIZE}
+              </div>
+            </div>
+            <div className="nm-inset rounded-2xl px-4 py-3 text-center">
+              <div className="text-[9px] font-black uppercase tracking-widest text-slate-400">
+                Squad Value
+              </div>
+              <div className="font-mono text-base sm:text-xl font-black text-indigo-600 dark:text-sky-300 tabular-nums mt-0.5">
+                {formatMoney(totalSquadValue)}
+              </div>
+            </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-3 sm:gap-4">
-          <div className="nm-inset rounded-2xl px-4 py-3 text-center">
-            <div className="text-[9px] font-black uppercase tracking-widest text-slate-400">
-              Budget
-            </div>
-            <div className="font-mono text-base sm:text-xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
-              {formatMoney(userClub.budget)}
-            </div>
+        {/* Club Acquisition + Captaincy Delegation Bar */}
+        <div className="pt-4 border-t border-slate-200/80 dark:border-white/10 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+          <div className="lg:col-span-5 flex flex-wrap items-center gap-2.5">
+            {canManageClubOps && (
+              <Button size="sm" variant="secondary" onClick={() => setClaimModalOpen(true)}>
+                <Building2 className="w-3.5 h-3.5" />
+                Buy / Claim Club
+              </Button>
+            )}
+            {canDeployLineups && (
+              <Button size="sm" variant="primary" onClick={() => onNavigate('my-matches')}>
+                <Swords className="w-3.5 h-3.5" />
+                Deploy 5v5 Tie Lineup
+              </Button>
+            )}
           </div>
-          <div className="nm-inset rounded-2xl px-4 py-3 text-center">
-            <div className="text-[9px] font-black uppercase tracking-widest text-slate-400">
-              Roster
+
+          <div className="lg:col-span-7 nm-inset rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <UserCog className="w-4 h-4 text-amber-500 shrink-0" />
+              <div className="text-[11px] leading-tight">
+                <div className="font-black uppercase tracking-wider text-slate-800 dark:text-white">
+                  Club Captain Governance
+                </div>
+                <div className="text-slate-500 dark:text-slate-400">
+                  {userClub.captainMode === 'MANAGER'
+                    ? 'Manager is playing & leading as Captain'
+                    : 'Delegated to Squad Player Captain (Manager stays non-playing)'}
+                </div>
+              </div>
             </div>
-            <div className="font-mono text-base sm:text-xl font-black text-slate-900 dark:text-white tabular-nums mt-0.5">
-              {squadCount}/{MAX_SQUAD_SIZE}
-            </div>
-          </div>
-          <div className="nm-inset rounded-2xl px-4 py-3 text-center">
-            <div className="text-[9px] font-black uppercase tracking-widest text-slate-400">
-              Squad Value
-            </div>
-            <div className="font-mono text-base sm:text-xl font-black text-indigo-600 dark:text-sky-300 tabular-nums mt-0.5">
-              {formatMoney(totalSquadValue)}
-            </div>
+
+            {canManageClubOps && (
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <select
+                  value={captainModeInput}
+                  onChange={(e) => setCaptainModeInput(e.target.value as 'MANAGER' | 'SQUAD_PLAYER')}
+                  aria-label="Captain delegation mode"
+                  className="h-9 px-2.5 rounded-xl nm-input text-[10px] font-black uppercase cursor-pointer"
+                >
+                  <option value="MANAGER">Manager Plays [C]</option>
+                  <option value="SQUAD_PLAYER">Squad Player [C]</option>
+                </select>
+                <select
+                  value={
+                    captainPlayerInput &&
+                    [...activePlayers, ...(benchPlayer ? [benchPlayer] : [])].some(
+                      (p) => p.id === captainPlayerInput
+                    )
+                      ? captainPlayerInput
+                      : activePlayers[0]?.id || benchPlayer?.id || ''
+                  }
+                  onChange={(e) => setCaptainPlayerInput(e.target.value)}
+                  aria-label="Select squad player as Captain"
+                  className="h-9 px-2.5 rounded-xl nm-input text-[10px] font-bold cursor-pointer max-w-[140px]"
+                >
+                  {[...activePlayers, ...(benchPlayer ? [benchPlayer] : [])].map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.shortName} ({p.ovr})
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  size="xs"
+                  variant="premium"
+                  onClick={() => {
+                    const targetId = captainPlayerInput || activePlayers[0]?.id || benchPlayer?.id;
+                    if (targetId) {
+                      delegateClubCaptain(userClub.id, captainModeInput, targetId);
+                    }
+                  }}
+                >
+                  <Crown className="w-3 h-3" />
+                  Set
+                </Button>
+              </div>
+            )}
           </div>
         </div>
       </SurfaceCard>
@@ -634,6 +740,63 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
             </div>
           </div>
         )}
+      </ModalShell>
+
+      {/* Buy / Claim Club Modal (Club Manager Ownership) */}
+      <ModalShell
+        open={claimModalOpen}
+        onClose={() => setClaimModalOpen(false)}
+        title="Club Acquisition & Ownership"
+        subtitle="Club Managers can acquire a club ($5.0M franchise fee) to manage transfers and appoint Captains."
+        maxWidthClass="max-w-xl"
+      >
+        <div className="space-y-3 max-h-[65vh] overflow-y-auto pr-1">
+          {state.clubs.map((club) => {
+            const isCurrent = club.id === userClub.id;
+            const rosterCount = getClubSquadCount(club);
+            const takeoverFee = club.ownerUid ? 0 : 5;
+            return (
+              <div
+                key={club.id}
+                className={`nm-inset rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  isCurrent ? 'ring-2 ring-indigo-500/50 dark:ring-[#ff7a45]/60' : ''
+                }`}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <ClubCrest
+                    shortCode={club.shortCode}
+                    accentColor={club.accentColor}
+                    size="sm"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-sm font-black uppercase italic text-slate-900 dark:text-white truncate">
+                      {club.name} ({club.shortCode})
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      Budget: {formatMoney(club.budget)} · Squad: {rosterCount}/6 · Mgr: {club.managerName}
+                    </div>
+                  </div>
+                </div>
+                <Button
+                  size="xs"
+                  variant={isCurrent && club.ownerUid ? 'secondary' : 'primary'}
+                  onClick={() => {
+                    const res = buyOrClaimClub(club.id, takeoverFee);
+                    if (res.ok) {
+                      setClaimModalOpen(false);
+                    }
+                  }}
+                >
+                  {isCurrent && club.ownerUid
+                    ? 'Active Owned'
+                    : takeoverFee > 0
+                    ? `Buy (${formatMoney(takeoverFee)})`
+                    : 'Manage Club'}
+                </Button>
+              </div>
+            );
+          })}
+        </div>
       </ModalShell>
     </div>
   );

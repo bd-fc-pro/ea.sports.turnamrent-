@@ -406,12 +406,29 @@ export function canAccessAdminMatchEngine(role: UserRole): boolean {
   return role === 'SUPER_ADMIN' || role === 'LEAGUE_ADMIN';
 }
 
+export function canManageTournamentsAndPlayers(role: UserRole): boolean {
+  return role === 'SUPER_ADMIN' || role === 'LEAGUE_ADMIN';
+}
+
 export function canManageTransferWindow(role: UserRole): boolean {
   return role === 'SUPER_ADMIN' || role === 'LEAGUE_ADMIN' || role === 'MODERATOR';
 }
 
 export function canManageClubsAndTransfers(role: UserRole): boolean {
-  return role !== 'SPECTATOR';
+  return role === 'SUPER_ADMIN' || role === 'LEAGUE_ADMIN' || role === 'CLUB_MANAGER';
+}
+
+export function canDeployClubLineup(role: UserRole): boolean {
+  return (
+    role === 'SUPER_ADMIN' ||
+    role === 'LEAGUE_ADMIN' ||
+    role === 'CLUB_MANAGER' ||
+    role === 'CAPTAIN'
+  );
+}
+
+export function canActAsReferee(role: UserRole): boolean {
+  return role === 'SUPER_ADMIN' || role === 'LEAGUE_ADMIN' || role === 'REFEREE';
 }
 
 export function canManageClusterAndRbac(role: UserRole): boolean {

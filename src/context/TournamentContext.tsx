@@ -9,6 +9,8 @@ import React, {
 import {
   AnnouncementItemRecord,
   AnnouncementTone,
+  ClubTieBoardRecord,
+  ClubTieRecord,
   NotificationItemRecord,
   RegistrationStatus,
   RewardSplit,
@@ -18,6 +20,17 @@ import {
   TournamentRecord,
   TournamentRegistrationRecord,
 } from '../types/tournament';
+import { Club } from '../types/league';
+import {
+  confirmOrDisputeClubTieBoard,
+  createClubTieRecord,
+  deployCaptainTieLineup,
+  fetchClubTieBoards,
+  loadLocalTieStore,
+  reportClubTieBoardScore,
+  resolveClubTieBoardAsReferee,
+  subscribeCloudClubTies,
+} from '../services/clubTieService';
 import {
   adminResolveTournamentMatch,
   assignKnockoutSlot,
@@ -117,16 +130,67 @@ interface TournamentContextValue {
   postAnnouncement: (title: string, body: string, tone: AnnouncementTone) => Promise<void>;
   toggleAnnouncement: (annId: string, active: boolean) => Promise<void>;
   refreshAllDetails: () => Promise<void>;
+  allClubTies: ClubTieRecord[];
+  tieBoardsById: Record<string, ClubTieBoardRecord[]>;
+  createClubTie: (params: {
+    title: string;
+    matchday: number;
+    homeClub: Club;
+    awayClub: Club;
+    isSandbox?: boolean;
+  }) => Promise<ClubTieRecord | null>;
+  deployClubTieLineup: (
+    tie: ClubTieRecord,
+    side: 'home' | 'away',
+    input: {
+      activePlayerIds: string[];
+      benchPlayerId: string | null;
+      pairingOrderAwayIds: string[];
+    }
+  ) => Promise<void>;
+  reportTieBoard: (
+    tie: ClubTieRecord,
+    board: ClubTieBoardRecord,
+    homeScore: number,
+    awayScore: number,
+    proofSummary: string | null
+  ) => Promise<void>;
+  confirmOrDisputeTieBoard: (
+    tie: ClubTieRecord,
+    board: ClubTieBoardRecord,
+    action: 'confirm' | 'dispute',
+    reason?: string
+  ) => Promise<void>;
+  resolveTieBoardAsReferee: (
+    tie: ClubTieRecord,
+    board: ClubTieBoardRecord,
+    homeScore: number,
+    awayScore: number
+  ) => Promise<void>;
 }
 
 const TournamentContext = createContext<TournamentContextValue | null>(null);
 
 export function TournamentProvider({ children }: { children: React.ReactNode }) {
-  const { authUser, userProfile, activeDb, canManageSystem, pushToast, setAuthModalOpen, setProfileModalOpen } =
-    useLeague();
+  const {
+    state: leagueState,
+    authUser,
+    userProfile,
+    activeDb,
+    canManageSystem,
+    canManageTournaments,
+    canActAsReferee,
+    canDeployLineups,
+    pushToast,
+    setAuthModalOpen,
+    setProfileModalOpen,
+  } = useLeague();
 
   const [cloudTournaments, setCloudTournaments] = useState<TournamentRecord[]>(readCachedCloudTournaments);
   const [sandboxStoreTick, setSandboxStoreTick] = useState(0);
+  const [localTieTick, setLocalTieTick] = useState(0);
+  const [cloudClubTies, setCloudClubTies] = useState<ClubTieRecord[]>([]);
+  const [tieBoardsById, setTieBoardsById] = useState<Record<string, ClubTieBoardRecord[]>>({});
   const [selectedTournamentId, setSelectedTournamentId] = useState<string | null>(null);
   const [selectedRegistrations, setSelectedRegistrations] = useState<TournamentRegistrationRecord[]>([]);
   const [selectedMatches, setSelectedMatches] = useState<TournamentMatchRecord[]>([]);
@@ -148,6 +212,19 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
 
   const sandboxTournaments = sandboxStore.tournaments;
 
+  const localTieStore = useMemo(() => {
+    void localTieTick;
+    return loadLocalTieStore();
+  }, [localTieTick]);
+
+  const allClubTies = useMemo(
+    () =>
+      [...cloudClubTies, ...localTieStore.ties].sort(
+        (a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)
+      ),
+    [cloudClubTies, localTieStore.ties]
+  );
+
   const allTournaments = useMemo(
     () =>
       [...cloudTournaments, ...sandboxTournaments].sort(
@@ -161,19 +238,22 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
     [allTournaments, selectedTournamentId]
   );
 
-  // Subscribe to Official Cloud Tournaments & Global Announcements when signed in
+  // Subscribe to Official Cloud Tournaments, Club Ties & Global Announcements when signed in
   useEffect(() => {
     if (!authUser) {
       setCloudTournaments([]);
+      setCloudClubTies([]);
       setNotifications([]);
       setAnnouncements([]);
       return;
     }
     const unsubCups = subscribeCloudTournaments(activeDb, setCloudTournaments);
+    const unsubTies = subscribeCloudClubTies(activeDb, setCloudClubTies);
     const unsubNotifs = subscribeUserNotifications(authUser.uid, setNotifications);
     const unsubAnns = subscribeGlobalAnnouncements(setAnnouncements);
     return () => {
       unsubCups();
+      unsubTies();
       unsubNotifs();
       unsubAnns();
     };
@@ -220,7 +300,27 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
 
     setAllMatchesIndex(collectedMatches);
     setAllRegsIndex(collectedPending);
-  }, [activeDb, authUser, cloudTournaments, sandboxTournaments]);
+
+    // Load Club Tie boards (local + cloud)
+    const boardMap: Record<string, ClubTieBoardRecord[]> = {};
+    localTieStore.ties.forEach((tie) => {
+      boardMap[tie.id] = [...(localTieStore.boards[tie.id] || [])].sort(
+        (a, b) => a.boardNumber - b.boardNumber
+      );
+    });
+    if (authUser && cloudClubTies.length > 0) {
+      await Promise.all(
+        cloudClubTies.slice(0, 12).map(async (tie) => {
+          try {
+            boardMap[tie.id] = await fetchClubTieBoards(activeDb, tie.id, false);
+          } catch {
+            boardMap[tie.id] = [];
+          }
+        })
+      );
+    }
+    setTieBoardsById(boardMap);
+  }, [activeDb, authUser, cloudClubTies, cloudTournaments, localTieStore.boards, localTieStore.ties, sandboxTournaments]);
 
   useEffect(() => {
     refreshAllDetails();
@@ -673,6 +773,199 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
     [canManageSystem, pushToast]
   );
 
+  const createClubTie = useCallback(
+    async (params: {
+      title: string;
+      matchday: number;
+      homeClub: Club;
+      awayClub: Club;
+      isSandbox?: boolean;
+    }): Promise<ClubTieRecord | null> => {
+      const useSandbox = Boolean(params.isSandbox || !authUser);
+      try {
+        const tie = await createClubTieRecord(activeDb, authUser?.uid || 'local-admin', {
+          title: params.title,
+          matchday: params.matchday,
+          homeClub: params.homeClub,
+          awayClub: params.awayClub,
+          allPlayers: leagueState.players,
+          isSandbox: useSandbox,
+        });
+        if (useSandbox) {
+          setLocalTieTick((v) => v + 1);
+        } else {
+          await refreshAllDetails();
+        }
+        pushToast('success', `5v5 Tie scheduled: ${tie.homeShortCode} vs ${tie.awayShortCode} (${tie.tieCode})`);
+        return tie;
+      } catch (err) {
+        console.error(err);
+        pushToast('error', 'Could not create Club Tie.');
+        return null;
+      }
+    },
+    [activeDb, authUser, leagueState.players, pushToast, refreshAllDetails]
+  );
+
+  const deployClubTieLineup = useCallback(
+    async (
+      tie: ClubTieRecord,
+      side: 'home' | 'away',
+      input: {
+        activePlayerIds: string[];
+        benchPlayerId: string | null;
+        pairingOrderAwayIds: string[];
+      }
+    ) => {
+      if (!canDeployLineups && !tie.isSandbox) {
+        pushToast('error', 'Only Club Captains, Managers, or Admins can deploy match lineups.');
+        return;
+      }
+      try {
+        const { boards } = await deployCaptainTieLineup(
+          activeDb,
+          tie,
+          side,
+          input,
+          leagueState.players
+        );
+        if (tie.isSandbox) {
+          setLocalTieTick((v) => v + 1);
+        } else {
+          await refreshAllDetails();
+        }
+        if (authUser && !tie.isSandbox) {
+          boards.forEach((b) => {
+            if (b.homePlayerUid && b.homePlayerUid !== authUser.uid) {
+              sendUserNotification({
+                recipientUid: b.homePlayerUid,
+                senderUid: authUser.uid,
+                type: 'MATCH_ASSIGNED',
+                title: `Board ${b.boardNumber} Deployed (${tie.tieCode})`,
+                message: `Captain deployed you vs ${b.awayPlayerName}. Play and report your H2H score.`,
+              }).catch(() => {});
+            }
+            if (b.awayPlayerUid && b.awayPlayerUid !== authUser.uid) {
+              sendUserNotification({
+                recipientUid: b.awayPlayerUid,
+                senderUid: authUser.uid,
+                type: 'MATCH_ASSIGNED',
+                title: `Board ${b.boardNumber} Deployed (${tie.tieCode})`,
+                message: `Matchup vs ${b.homePlayerName} is live. Report your H2H result in My Matches.`,
+              }).catch(() => {});
+            }
+          });
+        }
+        pushToast('success', `Lineup & 5v5 H2H boards deployed for ${tie.tieCode}!`);
+      } catch (err) {
+        console.error(err);
+        pushToast('error', 'Could not deploy match lineup.');
+      }
+    },
+    [activeDb, authUser, canDeployLineups, leagueState.players, pushToast, refreshAllDetails]
+  );
+
+  const reportTieBoard = useCallback(
+    async (
+      tie: ClubTieRecord,
+      board: ClubTieBoardRecord,
+      homeScore: number,
+      awayScore: number,
+      proofSummary: string | null
+    ) => {
+      try {
+        await reportClubTieBoardScore(
+          activeDb,
+          tie,
+          board,
+          homeScore,
+          awayScore,
+          proofSummary,
+          authUser?.uid || 'local-player'
+        );
+        if (tie.isSandbox) {
+          setLocalTieTick((v) => v + 1);
+        } else {
+          await refreshAllDetails();
+        }
+        pushToast('success', `Board ${board.boardNumber} score reported (${homeScore}-${awayScore}).`);
+      } catch (err) {
+        console.error(err);
+        pushToast('error', 'Failed to report board score.');
+      }
+    },
+    [activeDb, authUser?.uid, pushToast, refreshAllDetails]
+  );
+
+  const confirmOrDisputeTieBoard = useCallback(
+    async (
+      tie: ClubTieRecord,
+      board: ClubTieBoardRecord,
+      action: 'confirm' | 'dispute',
+      reason?: string
+    ) => {
+      try {
+        await confirmOrDisputeClubTieBoard(
+          activeDb,
+          tie,
+          board,
+          action,
+          authUser?.uid || 'local-opponent',
+          reason
+        );
+        if (tie.isSandbox) {
+          setLocalTieTick((v) => v + 1);
+        } else {
+          await refreshAllDetails();
+        }
+        pushToast(
+          action === 'confirm' ? 'success' : 'info',
+          action === 'confirm'
+            ? `Board ${board.boardNumber} confirmed!`
+            : `Board ${board.boardNumber} sent to Referee Desk.`
+        );
+      } catch (err) {
+        console.error(err);
+        pushToast('error', 'Could not update board status.');
+      }
+    },
+    [activeDb, authUser?.uid, pushToast, refreshAllDetails]
+  );
+
+  const resolveTieBoardAsReferee = useCallback(
+    async (
+      tie: ClubTieRecord,
+      board: ClubTieBoardRecord,
+      homeScore: number,
+      awayScore: number
+    ) => {
+      if (!canActAsReferee && !tie.isSandbox) {
+        pushToast('error', 'Only Referees or Admins can finalize disputed board scores.');
+        return;
+      }
+      try {
+        await resolveClubTieBoardAsReferee(
+          activeDb,
+          tie,
+          board,
+          homeScore,
+          awayScore,
+          authUser?.uid || 'local-referee'
+        );
+        if (tie.isSandbox) {
+          setLocalTieTick((v) => v + 1);
+        } else {
+          await refreshAllDetails();
+        }
+        pushToast('success', `Referee locked Board ${board.boardNumber}: ${homeScore}-${awayScore}.`);
+      } catch (err) {
+        console.error(err);
+        pushToast('error', 'Referee score lock failed.');
+      }
+    },
+    [activeDb, authUser?.uid, canActAsReferee, pushToast, refreshAllDetails]
+  );
+
   const myMatches = useMemo(() => {
     if (!authUser) {
       return allMatchesIndex;
@@ -686,18 +979,18 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
   const disputedMatchesQueue = useMemo(() => {
     return allMatchesIndex.filter((m) => {
       if (m.status !== 'disputed' && m.status !== 'reported') return false;
-      if (canManageSystem || !authUser) return true;
+      if (canActAsReferee || canManageTournaments || canManageSystem || !authUser) return true;
       const cup = allTournaments.find((t) => t.id === m.tournamentId);
       return cup?.creatorUid === authUser.uid;
     });
-  }, [allMatchesIndex, allTournaments, authUser, canManageSystem]);
+  }, [allMatchesIndex, allTournaments, authUser, canActAsReferee, canManageSystem, canManageTournaments]);
 
   const pendingApprovalsQueue = useMemo(() => {
     return allRegsIndex.filter(({ tournament }) => {
-      if (canManageSystem || !authUser) return true;
+      if (canManageTournaments || canManageSystem || !authUser) return true;
       return tournament.creatorUid === authUser.uid;
     });
-  }, [allRegsIndex, authUser, canManageSystem]);
+  }, [allRegsIndex, authUser, canManageSystem, canManageTournaments]);
 
   const unreadNotifCount = useMemo(
     () => notifications.filter((n) => !n.read).length,
@@ -747,6 +1040,13 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       postAnnouncement,
       toggleAnnouncement,
       refreshAllDetails,
+      allClubTies,
+      tieBoardsById,
+      createClubTie,
+      deployClubTieLineup,
+      reportTieBoard,
+      confirmOrDisputeTieBoard,
+      resolveTieBoardAsReferee,
     }),
     [
       cloudTournaments,
@@ -784,6 +1084,13 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       postAnnouncement,
       toggleAnnouncement,
       refreshAllDetails,
+      allClubTies,
+      tieBoardsById,
+      createClubTie,
+      deployClubTieLineup,
+      reportTieBoard,
+      confirmOrDisputeTieBoard,
+      resolveTieBoardAsReferee,
     ]
   );
 

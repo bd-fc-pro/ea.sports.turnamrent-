@@ -3,25 +3,49 @@ import { LeagueState } from './league';
 export type UserRole =
   | 'SUPER_ADMIN'
   | 'LEAGUE_ADMIN'
-  | 'MODERATOR'
   | 'CLUB_MANAGER'
+  | 'REFEREE'
+  | 'CAPTAIN'
+  | 'PLAYER'
+  | 'MODERATOR'
   | 'SPECTATOR';
 
 export const USER_ROLE_LABELS: Record<UserRole, string> = {
-  SUPER_ADMIN: 'Super Admin',
-  LEAGUE_ADMIN: 'League Admin',
-  MODERATOR: 'Moderator',
+  SUPER_ADMIN: 'Master Admin',
+  LEAGUE_ADMIN: 'Admin',
   CLUB_MANAGER: 'Club Manager',
+  REFEREE: 'Referee',
+  CAPTAIN: 'Captain',
+  PLAYER: 'Player',
+  MODERATOR: 'Moderator',
   SPECTATOR: 'Spectator',
 };
 
 export const USER_ROLE_DESCRIPTIONS: Record<UserRole, string> = {
-  SUPER_ADMIN: 'Full platform access: RBAC roles, multi-database shards, match engine, and transfer window.',
-  LEAGUE_ADMIN: 'Run Match Engine simulations, open/close Transfer Window, and manage standings.',
+  SUPER_ADMIN:
+    'Master Admin: full system panel access (RBAC roles, Multi-DB shards, Global Alerts, tournaments, clubs & overrides).',
+  LEAGUE_ADMIN:
+    'Admin: create and manage tournaments, manage player pool & transfers, schedule Club Ties, and run Match Engine.',
+  CLUB_MANAGER:
+    'Club Manager: acquire/manage a club, sign/add squad players (max 6), and appoint or serve as Club Captain.',
+  REFEREE:
+    'Referee: verify H2H screenshot proofs, resolve reported or disputed matches, and lock official scores.',
+  CAPTAIN:
+    'Captain: select Active 5 + 1 Sub for club ties, map 1v1 opponent pairings, and deploy matchday fixtures.',
+  PLAYER:
+    'Player: compete in deployed 1v1 H2H fixtures, submit match scores with proof, and confirm/dispute results.',
   MODERATOR: 'Oversee transfer window operations and review match & market activity.',
-  CLUB_MANAGER: 'Manage Active 5 lineup, Captain [C], Bench swaps, transfer bids, and player listings.',
   SPECTATOR: 'Read-only access to Arena standings, fixtures, live market prices, and transfer news.',
 };
+
+export const PRIMARY_ROLE_HIERARCHY: UserRole[] = [
+  'SUPER_ADMIN',
+  'LEAGUE_ADMIN',
+  'CLUB_MANAGER',
+  'REFEREE',
+  'CAPTAIN',
+  'PLAYER',
+];
 
 export type CompetitiveAccountType = 'player' | 'publisher' | 'admin';
 

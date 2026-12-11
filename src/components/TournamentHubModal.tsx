@@ -35,7 +35,7 @@ type HubTab = 'groups' | 'knockout' | 'participants';
 const KO_STAGES: TournamentStage[] = ['R32', 'R16', 'QTR', 'SEMI', 'FINAL', '3RD_PLACE'];
 
 export function TournamentHubModal() {
-  const { authUser, canManageSystem, pushToast } = useLeague();
+  const { authUser, canManageSystem, canManageTournaments, canActAsReferee, pushToast } = useLeague();
   const {
     selectedTournament,
     selectedRegistrations,
@@ -103,9 +103,11 @@ export function TournamentHubModal() {
 
   const isHostOrAdmin = Boolean(
     canManageSystem ||
+      canManageTournaments ||
       selectedTournament.isSandbox ||
       (authUser && selectedTournament.creatorUid === authUser.uid)
   );
+  const canResolveMatch = Boolean(isHostOrAdmin || canActAsReferee);
 
   const myRegistration = authUser
     ? selectedRegistrations.find((r) => r.uid === authUser.uid)
@@ -301,14 +303,14 @@ export function TournamentHubModal() {
                 </Button>
               </>
             )}
-            {isHostOrAdmin && (m.status === 'disputed' || m.status === 'reported') && (
+            {canResolveMatch && (m.status === 'disputed' || m.status === 'reported') && (
               <Button
                 size="xs"
                 variant="premium"
                 onClick={() => setReportTarget({ match: m, mode: 'admin_resolve' })}
               >
                 <Shield className="w-3 h-3" />
-                Resolve
+                Referee Resolve
               </Button>
             )}
           </div>

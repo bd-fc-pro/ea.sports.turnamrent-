@@ -49,6 +49,9 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
     authUser,
     userProfile,
     userRole,
+    canManageSystem,
+    canManageTournaments,
+    canActAsReferee,
     activeShard,
     syncLoader,
     cloudSynced,
@@ -286,19 +289,23 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                 </Button>
               )}
 
-              {/* Admin Match Engine Quick Access */}
+              {/* Admin & Master Admin Console Quick Access */}
               <div className="p-4 rounded-[1.5rem] bg-indigo-50/80 dark:bg-white/[0.04] border border-indigo-200/70 dark:border-white/10 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-indigo-700 dark:text-[#ff7a45]">
                     <SlidersHorizontal className="w-3.5 h-3.5" />
-                    League Admin Hub
+                    {canManageSystem ? 'Master Admin Panel' : canManageTournaments ? 'Admin Operations' : 'Control Console'}
                   </span>
                   <StatusBadge tone={state.transferWindowOpen ? 'emerald' : 'rose'}>
                     Window {state.transferWindowOpen ? 'Open' : 'Closed'}
                   </StatusBadge>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Simulate Matchday {state.currentMatchday} fixtures, manage multi-DB shards, RBAC roles, and platform alerts.
+                  {canManageSystem
+                    ? `Full Master Admin access: Match Engine, Player Pool, Multi-DB shards, RBAC roles, and alerts.`
+                    : canActAsReferee
+                    ? `Match Official tools & league Matchday ${state.currentMatchday} fixture engine.`
+                    : `Simulate Matchday ${state.currentMatchday} fixtures, inspect Player Pool, and manage league operations.`}
                 </p>
                 <Button
                   fullWidth
@@ -310,7 +317,7 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                   }}
                 >
                   <Shield className="w-3.5 h-3.5" />
-                  Open Admin Panel
+                  {canManageSystem ? 'Open Master Admin Panel' : 'Open Admin Panel'}
                 </Button>
               </div>
 
@@ -360,8 +367,18 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <StatusBadge tone={userRole === 'SUPER_ADMIN' ? 'amber' : 'indigo'}>
-                    {authUser ? USER_ROLE_LABELS[userRole] : 'Local Manager'}
+                  <StatusBadge
+                    tone={
+                      userRole === 'SUPER_ADMIN'
+                        ? 'amber'
+                        : userRole === 'REFEREE'
+                        ? 'emerald'
+                        : userRole === 'CAPTAIN'
+                        ? 'violet'
+                        : 'indigo'
+                    }
+                  >
+                    {authUser ? USER_ROLE_LABELS[userRole] : 'Local Demo'}
                   </StatusBadge>
                   <StatusBadge tone="slate">{activeShard.name}</StatusBadge>
                 </div>

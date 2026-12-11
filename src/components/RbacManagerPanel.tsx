@@ -9,6 +9,7 @@ import {
   updateUserProfileRole,
 } from '../services/rbacService';
 import {
+  PRIMARY_ROLE_HIERARCHY,
   RoleAssignmentRecord,
   USER_ROLE_DESCRIPTIONS,
   USER_ROLE_LABELS,
@@ -17,13 +18,7 @@ import {
 } from '../types/infrastructure';
 import { Button, StatusBadge, SurfaceCard } from './ui/Primitives';
 
-const ALL_ROLES: UserRole[] = [
-  'SUPER_ADMIN',
-  'LEAGUE_ADMIN',
-  'MODERATOR',
-  'CLUB_MANAGER',
-  'SPECTATOR',
-];
+const ALL_ROLES: UserRole[] = PRIMARY_ROLE_HIERARCHY;
 
 export function RbacManagerPanel() {
   const { authUser, canManageSystem, state } = useLeague();
@@ -61,10 +56,10 @@ export function RbacManagerPanel() {
       <SurfaceCard className="p-6 text-center space-y-2">
         <ShieldCheck className="w-8 h-8 text-slate-400 mx-auto" />
         <h3 className="text-lg font-black uppercase italic text-slate-900 dark:text-white">
-          Super Admin Access Required
+          Master Admin Access Required
         </h3>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Role assignments and user permissions are managed strictly in Firestore by verified Super Admins.
+          Role assignments and permissions are managed strictly in Firestore by verified Master Admins.
         </p>
       </SurfaceCard>
     );
@@ -98,9 +93,10 @@ export function RbacManagerPanel() {
   const roleTone = (role: UserRole) => {
     if (role === 'SUPER_ADMIN') return 'amber';
     if (role === 'LEAGUE_ADMIN') return 'indigo';
-    if (role === 'MODERATOR') return 'emerald';
+    if (role === 'REFEREE' || role === 'MODERATOR') return 'emerald';
+    if (role === 'CAPTAIN') return 'violet';
     if (role === 'CLUB_MANAGER') return 'slate';
-    return 'rose';
+    return 'slate';
   };
 
   return (

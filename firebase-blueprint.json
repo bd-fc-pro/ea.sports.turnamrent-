@@ -35,7 +35,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["SUPER_ADMIN", "LEAGUE_ADMIN", "MODERATOR", "CLUB_MANAGER", "SPECTATOR"]
+          "enum": ["SUPER_ADMIN", "LEAGUE_ADMIN", "CLUB_MANAGER", "REFEREE", "CAPTAIN", "PLAYER", "MODERATOR", "SPECTATOR"]
         },
         "assignedClubId": {
           "type": "string",
@@ -172,7 +172,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["SUPER_ADMIN", "LEAGUE_ADMIN", "MODERATOR", "CLUB_MANAGER", "SPECTATOR"]
+          "enum": ["SUPER_ADMIN", "LEAGUE_ADMIN", "CLUB_MANAGER", "REFEREE", "CAPTAIN", "PLAYER", "MODERATOR", "SPECTATOR"]
         },
         "assignedClubId": {
           "type": "string",
@@ -345,6 +345,18 @@
           "type": "string",
           "maxLength": 64
         },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "captainUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "captainMode": {
+          "type": "string",
+          "enum": ["MANAGER", "SQUAD_PLAYER"]
+        },
         "played": {
           "type": "integer"
         },
@@ -461,6 +473,10 @@
         "tier": {
           "type": "string",
           "enum": ["ICON", "TOTY", "PRO"]
+        },
+        "linkedUid": {
+          "type": "string",
+          "maxLength": 128
         },
         "createdAt": {
           "type": "string",
@@ -797,6 +813,82 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "title", "body", "tone", "authorUid", "authorName", "active", "createdAt"]
+    },
+    "ClubTie": {
+      "title": "ClubTie",
+      "description": "Club-vs-Club 5v5 H2H tie where Captains select Active 5 + 1 Sub and deploy board matchups.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tieCode": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "matchday": { "type": "integer" },
+        "tournamentId": { "type": "string", "maxLength": 128 },
+        "creatorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "homeClubId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "homeClubName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "homeShortCode": { "type": "string", "minLength": 2, "maxLength": 4 },
+        "homeManagerUid": { "type": "string", "maxLength": 128 },
+        "homeCaptainUid": { "type": "string", "maxLength": 128 },
+        "homeCaptainName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "awayClubId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "awayClubName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "awayShortCode": { "type": "string", "minLength": 2, "maxLength": 4 },
+        "awayManagerUid": { "type": "string", "maxLength": 128 },
+        "awayCaptainUid": { "type": "string", "maxLength": 128 },
+        "awayCaptainName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "homeActiveIds": { "type": "array" },
+        "homeBenchId": { "type": "string", "maxLength": 64 },
+        "homeDeployed": { "type": "boolean" },
+        "awayActiveIds": { "type": "array" },
+        "awayBenchId": { "type": "string", "maxLength": 64 },
+        "awayDeployed": { "type": "boolean" },
+        "pairingOrderAwayIds": { "type": "array" },
+        "status": { "type": "string", "enum": ["LINEUP_OPEN", "DEPLOYED", "COMPLETED"] },
+        "homeWins": { "type": "integer" },
+        "awayWins": { "type": "integer" },
+        "winnerClubId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "tieCode", "title", "matchday", "creatorUid",
+        "homeClubId", "homeClubName", "homeShortCode", "homeCaptainName",
+        "awayClubId", "awayClubName", "awayShortCode", "awayCaptainName",
+        "homeActiveIds", "homeDeployed", "awayActiveIds", "awayDeployed",
+        "pairingOrderAwayIds", "status", "homeWins", "awayWins", "createdAt", "updatedAt"
+      ]
+    },
+    "ClubTieBoard": {
+      "title": "ClubTieBoard",
+      "description": "Individual 1v1 H2H sub-match deployed within a Club-vs-Club 5v5 tie.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tieId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "boardNumber": { "type": "integer" },
+        "homePlayerId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "homePlayerName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "homePlayerUid": { "type": "string", "maxLength": 128 },
+        "awayPlayerId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "awayPlayerName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "awayPlayerUid": { "type": "string", "maxLength": 128 },
+        "homeScore": { "type": "integer" },
+        "awayScore": { "type": "integer" },
+        "status": { "type": "string", "enum": ["scheduled", "reported", "disputed", "completed"] },
+        "reportedByUid": { "type": "string", "maxLength": 128 },
+        "disputedByUid": { "type": "string", "maxLength": 128 },
+        "disputeReason": { "type": "string", "maxLength": 240 },
+        "proofSummary": { "type": "string", "maxLength": 200 },
+        "resolvedByUid": { "type": "string", "maxLength": 128 },
+        "winnerSide": { "type": "string", "enum": ["home", "away", "draw"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "tieId", "boardNumber", "homePlayerId", "homePlayerName",
+        "awayPlayerId", "awayPlayerName", "status", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -859,6 +951,14 @@
     "/announcements/{annId}": {
       "schema": { "$ref": "#/entities/AnnouncementItem" },
       "description": "Global platform announcements and live arena alerts."
+    },
+    "/clubTies/{tieId}": {
+      "schema": { "$ref": "#/entities/ClubTie" },
+      "description": "Club-vs-Club 5v5 H2H matchday ties and captain lineup deployments."
+    },
+    "/clubTies/{tieId}/boards/{boardId}": {
+      "schema": { "$ref": "#/entities/ClubTieBoard" },
+      "description": "Individual 1v1 H2H board matchups deployed within a ClubTie."
     }
   }
 }

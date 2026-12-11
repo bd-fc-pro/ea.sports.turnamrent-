@@ -267,6 +267,9 @@ function buildClubPayload(uid: string, club: Club) {
     activePlayerIds: safeActiveIds,
     benchPlayerId: club.benchPlayerId ? sanitizeId(club.benchPlayerId) : null,
     captainId: safeCaptain,
+    ownerUid: club.ownerUid ? truncateString(club.ownerUid, 128) : null,
+    captainUid: club.captainUid ? truncateString(club.captainUid, 128) : null,
+    captainMode: club.captainMode || 'SQUAD_PLAYER',
     played: Math.max(0, Math.min(200, Math.floor(club.played))),
     won: Math.max(0, Math.min(200, Math.floor(club.won))),
     drawn: Math.max(0, Math.min(200, Math.floor(club.drawn))),
@@ -285,7 +288,7 @@ function buildPlayerPayload(uid: string, player: Player) {
     ownerId: uid,
     name: truncateString(player.name, BLUEPRINT_LIMITS.PLAYER_NAME_MAX) || 'Player',
     shortName: truncateString(player.shortName, BLUEPRINT_LIMITS.PLAYER_SHORT_NAME_MAX) || 'Player',
-    ovr: Math.max(50, Math.min(120, Math.floor(player.ovr))),
+    ovr: Math.max(50, Math.min(130, Math.floor(player.ovr))),
     position: player.position,
     nationality: normalizedNat,
     clubId: player.clubId ? sanitizeId(player.clubId) : null,
@@ -296,6 +299,7 @@ function buildPlayerPayload(uid: string, player: Player) {
     goals: Math.max(0, Math.min(500, Math.floor(player.goals))),
     matchesPlayed: Math.max(0, Math.min(500, Math.floor(player.matchesPlayed))),
     tier: player.tier,
+    linkedUid: player.linkedUid ? truncateString(player.linkedUid, 128) : null,
   };
 }
 
@@ -525,6 +529,8 @@ export async function syncClubLineup(
       activePlayerIds: club.activePlayerIds.slice(0, BLUEPRINT_LIMITS.MAX_ACTIVE_PLAYERS),
       benchPlayerId: club.benchPlayerId ? sanitizeId(club.benchPlayerId) : null,
       captainId: club.captainId && club.activePlayerIds.includes(club.captainId) ? sanitizeId(club.captainId) : null,
+      captainUid: club.captainUid ? truncateString(club.captainUid, 128) : null,
+      captainMode: club.captainMode || 'SQUAD_PLAYER',
       updatedAt: serverTimestamp(),
     });
     batch.update(doc(targetDb, 'leagues', leagueId), {
@@ -535,6 +541,74 @@ export async function syncClubLineup(
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function syncClubOwnershipUpdate(
+  uid: string,
+  club: Club,
+  nextRevisions: LeagueRevisions,
+  targetDb: Firestore = primaryDb
+): Promise<void> {
+  const leagueId = getLeagueDocId(uid);
+  const clubId = sanitizeId(club.id);
+  const path = `leagues/${leagueId}/clubs/${clubId}`;
+  try {
+    const batch = writeBatch(targetDb);
+    batch.update(doc(targetDb, 'leagues', leagueId, 'clubs', clubId), {
+      budget: Math.max(0, roundMoney(club.budget)),
+      managerName: truncateString(club.managerName, BLUEPRINT_LIMITS.MANAGER_NAME_MAX) || 'Manager',
+      ownerUid: club.ownerUid ? truncateString(club.ownerUid, 128) : null,
+      captainUid: club.captainUid ? truncateString(club.captainUid, 128) : null,
+      captainMode: club.captainMode || 'SQUAD_PLAYER',
+      captainId: club.captainId && club.activePlayerIds.includes(club.captainId) ? sanitizeId(club.captainId) : null,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(targetDb, 'leagues', leagueId), {
+      revisions: nextRevisions,
+      lastClientId: getClientInstanceId(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function syncAdminPlayerCreate(
+  uid: string,
+  player: Player,
+  updatedClub: Club | null,
+  nextRevisions: LeagueRevisions,
+  targetDb: Firestore = primaryDb
+): Promise<void> {
+  const leagueId = getLeagueDocId(uid);
+  const playerId = sanitizeId(player.id);
+  try {
+    const batch = writeBatch(targetDb);
+    batch.set(doc(targetDb, 'leagues', leagueId, 'players', playerId), {
+      ...buildPlayerPayload(uid, player),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    if (updatedClub) {
+      batch.update(doc(targetDb, 'leagues', leagueId, 'clubs', sanitizeId(updatedClub.id)), {
+        activePlayerIds: updatedClub.activePlayerIds.slice(0, BLUEPRINT_LIMITS.MAX_ACTIVE_PLAYERS),
+        benchPlayerId: updatedClub.benchPlayerId ? sanitizeId(updatedClub.benchPlayerId) : null,
+        captainId: updatedClub.captainId && updatedClub.activePlayerIds.includes(updatedClub.captainId)
+          ? sanitizeId(updatedClub.captainId)
+          : null,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    batch.update(doc(targetDb, 'leagues', leagueId), {
+      revisions: nextRevisions,
+      lastClientId: getClientInstanceId(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `leagues/${leagueId}/players/${playerId}`);
   }
 }
 

@@ -28,6 +28,7 @@ export interface Player {
   goals: number;
   matchesPlayed: number;
   tier: CardTier;
+  linkedUid?: string | null;
 }
 
 export interface Club {
@@ -41,6 +42,9 @@ export interface Club {
   activePlayerIds: string[]; // Max 5 active matchday players
   benchPlayerId: string | null; // Max 1 bench player
   captainId: string | null; // Must be one of activePlayerIds
+  ownerUid?: string | null;
+  captainUid?: string | null;
+  captainMode?: 'MANAGER' | 'SQUAD_PLAYER';
   played: number;
   won: number;
   drawn: number;

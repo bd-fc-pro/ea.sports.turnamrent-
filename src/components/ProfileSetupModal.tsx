@@ -78,8 +78,8 @@ export function ProfileSetupModal() {
     <ModalShell
       open={profileModalOpen}
       onClose={() => setProfileModalOpen(false)}
-      title="Competitive Player & Host Profile"
-      subtitle="Setup your FC Mobile card so opponents and tournament hosts can verify and contact you."
+      title="Competitive Player, Captain & Host Profile"
+      subtitle="Setup your FC Mobile card so Captains, Referees, and Admins can verify and pair you in matches."
       maxWidthClass="max-w-xl"
     >
       <form onSubmit={handleSubmit} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
