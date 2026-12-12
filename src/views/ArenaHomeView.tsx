@@ -26,13 +26,12 @@ import {
 } from '../utils/leagueEngine';
 import { ClubCrest } from '../components/ClubCrest';
 import { BadgeTone, Button, StatusBadge, SurfaceCard } from '../components/ui/Primitives';
+import HERO_IMG from '../assets/images/hero_esports_arena_1796960863541.jpg';
+import TROPHY_IMG from '../assets/images/trophy_champions_cup_1796960866401.jpg';
 
 interface ArenaHomeViewProps {
   onNavigate: (tab: NavTab, matchId?: string) => void;
 }
-
-const HERO_IMG = '/src/assets/images/hero_esports_arena_1796960863541.jpg';
-const TROPHY_IMG = '/src/assets/images/trophy_champions_cup_1796960866401.jpg';
 
 export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
   const {

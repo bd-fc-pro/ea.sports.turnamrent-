@@ -28,12 +28,11 @@ import { roundMoney } from '../utils/validation';
 import { PlayerCard } from '../components/PlayerCard';
 import { ClubCrest } from '../components/ClubCrest';
 import { Button, ModalShell, StatusBadge, SurfaceCard } from '../components/ui/Primitives';
+import PITCH_IMG from '../assets/images/tactical_pitch_bg_1796960864719.jpg';
 
 interface MyClubViewProps {
   onNavigate: (tab: NavTab) => void;
 }
-
-const PITCH_IMG = '/src/assets/images/tactical_pitch_bg_1796960864719.jpg';
 
 export function MyClubView({ onNavigate }: MyClubViewProps) {
   const {
