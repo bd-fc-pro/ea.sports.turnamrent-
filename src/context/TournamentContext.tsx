@@ -53,6 +53,7 @@ import {
   subscribeUserNotifications,
   updateRegistrationDecision,
 } from '../services/tournamentService';
+import { db as primaryDb } from '../lib/firebase';
 import { useLeague } from './LeagueContext';
 
 interface TournamentContextValue {
@@ -176,7 +177,6 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
     state: leagueState,
     authUser,
     userProfile,
-    activeDb,
     canManageSystem,
     canManageTournaments,
     canActAsReferee,
@@ -247,8 +247,8 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       setAnnouncements([]);
       return;
     }
-    const unsubCups = subscribeCloudTournaments(activeDb, setCloudTournaments);
-    const unsubTies = subscribeCloudClubTies(activeDb, setCloudClubTies);
+    const unsubCups = subscribeCloudTournaments(primaryDb, setCloudTournaments);
+    const unsubTies = subscribeCloudClubTies(primaryDb, setCloudClubTies);
     const unsubNotifs = subscribeUserNotifications(authUser.uid, setNotifications);
     const unsubAnns = subscribeGlobalAnnouncements(setAnnouncements);
     return () => {
@@ -257,7 +257,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       unsubNotifs();
       unsubAnns();
     };
-  }, [activeDb, authUser]);
+  }, [primaryDb, authUser]);
 
   // Build cross-tournament match & pending approval feed
   const refreshAllDetails = useCallback(async () => {
@@ -284,7 +284,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       await Promise.all(
         cloudTournaments.slice(0, 12).map(async (t) => {
           try {
-            const det = await fetchTournamentDetails(activeDb, t.id, false);
+            const det = await fetchTournamentDetails(primaryDb, t.id, false);
             det.matches.forEach((m) =>
               collectedMatches.push({ ...m, tournamentTitle: t.title, isSandbox: false })
             );
@@ -312,7 +312,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       await Promise.all(
         cloudClubTies.slice(0, 12).map(async (tie) => {
           try {
-            boardMap[tie.id] = await fetchClubTieBoards(activeDb, tie.id, false);
+            boardMap[tie.id] = await fetchClubTieBoards(primaryDb, tie.id, false);
           } catch {
             boardMap[tie.id] = [];
           }
@@ -320,7 +320,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       );
     }
     setTieBoardsById(boardMap);
-  }, [activeDb, authUser, cloudClubTies, cloudTournaments, localTieStore.boards, localTieStore.ties, sandboxTournaments]);
+  }, [primaryDb, authUser, cloudClubTies, cloudTournaments, localTieStore.boards, localTieStore.ties, sandboxTournaments]);
 
   useEffect(() => {
     refreshAllDetails();
@@ -336,7 +336,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       if (!target) return;
       try {
         setDetailLoading(true);
-        const det = await fetchTournamentDetails(activeDb, target.id, target.isSandbox);
+        const det = await fetchTournamentDetails(primaryDb, target.id, target.isSandbox);
         setSelectedRegistrations(det.registrations);
         setSelectedMatches(det.matches);
       } catch (err) {
@@ -346,7 +346,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         setDetailLoading(false);
       }
     },
-    [activeDb, allTournaments, pushToast]
+    [primaryDb, allTournaments, pushToast]
   );
 
   const closeTournamentHub = useCallback(() => {
@@ -375,7 +375,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       const useSandbox = Boolean(input.isSandbox || !authUser);
       const creatorUid = authUser?.uid || 'sandbox-host';
       try {
-        const created = await createTournamentRecord(activeDb, creatorUid, {
+        const created = await createTournamentRecord(primaryDb, creatorUid, {
           ...input,
           isSandbox: useSandbox,
         });
@@ -395,7 +395,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         return null;
       }
     },
-    [activeDb, authUser, openTournamentHub, pushToast]
+    [primaryDb, authUser, openTournamentHub, pushToast]
   );
 
   const joinTournament = useCallback(
@@ -422,12 +422,12 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
 
       const playerUid = authUser?.uid || `guest-${Date.now().toString(36)}`;
       try {
-        await registerPlayerInTournament(activeDb, tournament, {
+        await registerPlayerInTournament(primaryDb, tournament, {
           uid: playerUid,
           inGameName: userProfile?.inGameName || authUser?.displayName || 'GuestManager',
           inGameUID: userProfile?.inGameUID || '99001122',
           ovr: userProfile?.ovr || 105,
-          clubId: userProfile?.clubId || userProfile?.selectedClubId || 'dhaka-titans',
+          clubId: userProfile?.clubId || userProfile?.selectedClubId || 'manchester-united',
           fbUrl: userProfile?.fbUrl,
           whatsappNumber: userProfile?.whatsappNumber,
         });
@@ -459,7 +459,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       }
     },
     [
-      activeDb,
+      primaryDb,
       authUser,
       openTournamentHub,
       pushToast,
@@ -477,13 +477,13 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       decision: RegistrationStatus
     ) => {
       try {
-        const det = await fetchTournamentDetails(activeDb, tournament.id, tournament.isSandbox);
+        const det = await fetchTournamentDetails(primaryDb, tournament.id, tournament.isSandbox);
         const approvedOthers = det.registrations.filter(
           (r) => r.id !== reg.id && r.status === 'APPROVED'
         ).length;
         const nextCount = approvedOthers + (decision === 'APPROVED' ? 1 : 0);
 
-        await updateRegistrationDecision(activeDb, tournament, reg.id, decision, nextCount);
+        await updateRegistrationDecision(primaryDb, tournament, reg.id, decision, nextCount);
         if (tournament.isSandbox) {
           setSandboxStoreTick((n) => n + 1);
         } else if (authUser) {
@@ -506,19 +506,19 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         pushToast('error', 'Failed to update registration.');
       }
     },
-    [activeDb, authUser, openTournamentHub, pushToast, refreshAllDetails, selectedTournamentId]
+    [primaryDb, authUser, openTournamentHub, pushToast, refreshAllDetails, selectedTournamentId]
   );
 
   const startGroupStage = useCallback(
     async (tournament: TournamentRecord) => {
       try {
-        const det = await fetchTournamentDetails(activeDb, tournament.id, tournament.isSandbox);
+        const det = await fetchTournamentDetails(primaryDb, tournament.id, tournament.isSandbox);
         const approved = det.registrations.filter((r) => r.status === 'APPROVED');
         if (approved.length < 4) {
           pushToast('error', 'Need at least 4 approved players to launch Group Stage.');
           return;
         }
-        await generateGroupStageFixtures(activeDb, tournament, approved);
+        await generateGroupStageFixtures(primaryDb, tournament, approved);
         if (tournament.isSandbox) setSandboxStoreTick((n) => n + 1);
         await openTournamentHub(tournament.id);
         await refreshAllDetails();
@@ -528,19 +528,19 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         pushToast('error', 'Could not generate Group Stage.');
       }
     },
-    [activeDb, openTournamentHub, pushToast, refreshAllDetails]
+    [primaryDb, openTournamentHub, pushToast, refreshAllDetails]
   );
 
   const startKnockoutStage = useCallback(
     async (tournament: TournamentRecord) => {
       try {
-        const det = await fetchTournamentDetails(activeDb, tournament.id, tournament.isSandbox);
+        const det = await fetchTournamentDetails(primaryDb, tournament.id, tournament.isSandbox);
         const approved = det.registrations.filter((r) => r.status === 'APPROVED');
         if (approved.length < 2) {
           pushToast('error', 'Need at least 2 approved players to seed Knockout Bracket.');
           return;
         }
-        await generateKnockoutBracketMatches(activeDb, tournament, approved, det.matches);
+        await generateKnockoutBracketMatches(primaryDb, tournament, approved, det.matches);
         if (tournament.isSandbox) setSandboxStoreTick((n) => n + 1);
         await openTournamentHub(tournament.id);
         await refreshAllDetails();
@@ -550,7 +550,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         pushToast('error', 'Could not initialize Knockout Bracket.');
       }
     },
-    [activeDb, openTournamentHub, pushToast, refreshAllDetails]
+    [primaryDb, openTournamentHub, pushToast, refreshAllDetails]
   );
 
   const assignPlayerToBracketSlot = useCallback(
@@ -561,7 +561,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       reg: TournamentRegistrationRecord
     ) => {
       try {
-        await assignKnockoutSlot(activeDb, tournament, matchId, side, reg);
+        await assignKnockoutSlot(primaryDb, tournament, matchId, side, reg);
         if (tournament.isSandbox) setSandboxStoreTick((n) => n + 1);
         await openTournamentHub(tournament.id);
         await refreshAllDetails();
@@ -571,7 +571,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         pushToast('error', 'Could not assign bracket slot.');
       }
     },
-    [activeDb, openTournamentHub, pushToast, refreshAllDetails]
+    [primaryDb, openTournamentHub, pushToast, refreshAllDetails]
   );
 
   const submitMatchReport = useCallback(
@@ -585,7 +585,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       const reporterUid = authUser?.uid || 'guest-player';
       try {
         await reportTournamentMatchScore(
-          activeDb,
+          primaryDb,
           match,
           reporterUid,
           homeScore,
@@ -620,7 +620,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         return false;
       }
     },
-    [activeDb, authUser, openTournamentHub, pushToast, refreshAllDetails, selectedTournamentId]
+    [primaryDb, authUser, openTournamentHub, pushToast, refreshAllDetails, selectedTournamentId]
   );
 
   const confirmOrDisputeMatch = useCallback(
@@ -631,7 +631,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
     ): Promise<boolean> => {
       const actingUid = authUser?.uid || 'guest-player';
       try {
-        await confirmOrDisputeTournamentMatch(activeDb, match, actingUid, action, reason);
+        await confirmOrDisputeTournamentMatch(primaryDb, match, actingUid, action, reason);
         if (match.isSandbox) setSandboxStoreTick((n) => n + 1);
         if (!match.isSandbox && authUser) {
           const otherUid = match.homeUid === authUser.uid ? match.awayUid : match.homeUid;
@@ -667,7 +667,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         return false;
       }
     },
-    [activeDb, authUser, openTournamentHub, pushToast, refreshAllDetails, selectedTournamentId]
+    [primaryDb, authUser, openTournamentHub, pushToast, refreshAllDetails, selectedTournamentId]
   );
 
   const resolveDisputeAsHost = useCallback(
@@ -678,7 +678,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       penaltyWinnerUid: string | null
     ): Promise<boolean> => {
       try {
-        await adminResolveTournamentMatch(activeDb, match, homeScore, awayScore, penaltyWinnerUid);
+        await adminResolveTournamentMatch(primaryDb, match, homeScore, awayScore, penaltyWinnerUid);
         if (match.isSandbox) setSandboxStoreTick((n) => n + 1);
         if (!match.isSandbox && authUser) {
           const targets = [match.homeUid, match.awayUid].filter(Boolean) as string[];
@@ -708,13 +708,13 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         return false;
       }
     },
-    [activeDb, authUser, openTournamentHub, pushToast, refreshAllDetails, selectedTournamentId]
+    [primaryDb, authUser, openTournamentHub, pushToast, refreshAllDetails, selectedTournamentId]
   );
 
   const removeTournament = useCallback(
     async (tournament: TournamentRecord) => {
       try {
-        await deleteTournamentRecord(activeDb, tournament);
+        await deleteTournamentRecord(primaryDb, tournament);
         if (tournament.isSandbox) setSandboxStoreTick((n) => n + 1);
         if (selectedTournamentId === tournament.id) setSelectedTournamentId(null);
         await refreshAllDetails();
@@ -724,7 +724,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         pushToast('error', 'Failed to delete tournament.');
       }
     },
-    [activeDb, pushToast, refreshAllDetails, selectedTournamentId]
+    [primaryDb, pushToast, refreshAllDetails, selectedTournamentId]
   );
 
   const markNotificationRead = useCallback(async (notifId: string) => {
@@ -783,7 +783,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
     }): Promise<ClubTieRecord | null> => {
       const useSandbox = Boolean(params.isSandbox || !authUser);
       try {
-        const tie = await createClubTieRecord(activeDb, authUser?.uid || 'local-admin', {
+        const tie = await createClubTieRecord(primaryDb, authUser?.uid || 'local-admin', {
           title: params.title,
           matchday: params.matchday,
           homeClub: params.homeClub,
@@ -804,7 +804,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         return null;
       }
     },
-    [activeDb, authUser, leagueState.players, pushToast, refreshAllDetails]
+    [primaryDb, authUser, leagueState.players, pushToast, refreshAllDetails]
   );
 
   const deployClubTieLineup = useCallback(
@@ -823,7 +823,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       }
       try {
         const { boards } = await deployCaptainTieLineup(
-          activeDb,
+          primaryDb,
           tie,
           side,
           input,
@@ -862,7 +862,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         pushToast('error', 'Could not deploy match lineup.');
       }
     },
-    [activeDb, authUser, canDeployLineups, leagueState.players, pushToast, refreshAllDetails]
+    [primaryDb, authUser, canDeployLineups, leagueState.players, pushToast, refreshAllDetails]
   );
 
   const reportTieBoard = useCallback(
@@ -875,7 +875,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
     ) => {
       try {
         await reportClubTieBoardScore(
-          activeDb,
+          primaryDb,
           tie,
           board,
           homeScore,
@@ -894,7 +894,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         pushToast('error', 'Failed to report board score.');
       }
     },
-    [activeDb, authUser?.uid, pushToast, refreshAllDetails]
+    [primaryDb, authUser?.uid, pushToast, refreshAllDetails]
   );
 
   const confirmOrDisputeTieBoard = useCallback(
@@ -906,7 +906,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
     ) => {
       try {
         await confirmOrDisputeClubTieBoard(
-          activeDb,
+          primaryDb,
           tie,
           board,
           action,
@@ -929,7 +929,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         pushToast('error', 'Could not update board status.');
       }
     },
-    [activeDb, authUser?.uid, pushToast, refreshAllDetails]
+    [primaryDb, authUser?.uid, pushToast, refreshAllDetails]
   );
 
   const resolveTieBoardAsReferee = useCallback(
@@ -945,7 +945,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       }
       try {
         await resolveClubTieBoardAsReferee(
-          activeDb,
+          primaryDb,
           tie,
           board,
           homeScore,
@@ -963,7 +963,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         pushToast('error', 'Referee score lock failed.');
       }
     },
-    [activeDb, authUser?.uid, canActAsReferee, pushToast, refreshAllDetails]
+    [primaryDb, authUser?.uid, canActAsReferee, pushToast, refreshAllDetails]
   );
 
   const myMatches = useMemo(() => {

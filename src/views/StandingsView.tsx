@@ -72,7 +72,7 @@ export function StandingsView({ onNavigate }: StandingsViewProps) {
             League Table
           </h2>
           <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-            6 Clubs · #1 Claims Champions Cup
+            {standings.length} Clubs · #1 Claims Champions Cup
           </span>
         </div>
 
@@ -132,6 +132,7 @@ export function StandingsView({ onNavigate }: StandingsViewProps) {
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
                             {club.managerName} · {formatMoney(club.budget)}
+                            {club.databaseProjectId ? ` · DB:${club.databaseProjectId}` : ''}
                           </div>
                         </div>
                       </div>

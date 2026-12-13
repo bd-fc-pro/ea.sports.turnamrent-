@@ -51,6 +51,7 @@ import { roundMoney } from '../utils/validation';
 import {
   getFirestoreForShard,
   getStoredActiveShardId,
+  isWorkspaceRoutableShard,
   loadCachedShards,
   pingDatabaseShard,
   PRIMARY_SHARD,
@@ -97,8 +98,24 @@ import {
   syncTransferExecution,
   syncWindowNews,
 } from '../services/firestoreSync';
+import {
+  ClubPodSyncResult,
+  syncAllClubsAcross4Shards,
+  syncSingleClubToAssignedShard,
+} from '../services/clubShardSync';
 
-const STORAGE_KEY = 'bd_fc_pro_league_state_v1';
+const STORAGE_KEY = 'bd_fc_pro_league_state_v3_16clubs_clean';
+
+function isValid16ClubLeague(s: LeagueState | null | undefined): s is LeagueState {
+  return Boolean(
+    s &&
+      Array.isArray(s.clubs) &&
+      s.clubs.length === 16 &&
+      s.clubs.some((c) => c.id === 'manchester-united') &&
+      s.clubs.some((c) => c.id === 'psg') &&
+      Array.isArray(s.players)
+  );
+}
 
 export interface ToastNotice {
   id: string;
@@ -124,6 +141,8 @@ interface LeagueContextValue {
   activeShard: DatabaseShardRecord;
   activeDb: Firestore;
   syncLoader: SyncLoaderMetrics;
+  podSyncResults: ClubPodSyncResult[];
+  syncAllPodsNow: () => Promise<ClubPodSyncResult[]>;
   toasts: ToastNotice[];
   pushToast: (tone: ToastNotice['tone'], message: string) => void;
   dismissToast: (id: string) => void;
@@ -225,7 +244,7 @@ function loadLocalState(): LeagueState {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialSeedState();
     const parsed = JSON.parse(raw) as LeagueState;
-    if (!parsed || !Array.isArray(parsed.clubs) || !Array.isArray(parsed.players) || parsed.clubs.length === 0) {
+    if (!isValid16ClubLeague(parsed)) {
       return createInitialSeedState();
     }
     return parsed;
@@ -238,11 +257,13 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<LeagueState>(loadLocalState);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [roleReady, setRoleReady] = useState(false);
   const [userProfile, setUserProfile] = useState<UserProfileRecord | null>(null);
   const [cloudSynced, setCloudSynced] = useState(false);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [shards, setShards] = useState<DatabaseShardRecord[]>(loadCachedShards);
   const [activeShardId, setActiveShardId] = useState<string>(getStoredActiveShardId);
+  const [podSyncResults, setPodSyncResults] = useState<ClubPodSyncResult[]>([]);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -260,9 +281,16 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
   const stateRef = useRef(state);
   stateRef.current = state;
   const revisionsRef = useRef<LeagueRevisions>({ ...EMPTY_REVISIONS });
+  const saveInFlightRef = useRef(false);
 
   const activeShard = useMemo(
-    () => shards.find((s) => s.shardId === activeShardId && s.status !== 'STANDBY') || PRIMARY_SHARD,
+    () =>
+      shards.find(
+        (s) =>
+          s.shardId === activeShardId &&
+          s.status !== 'STANDBY' &&
+          isWorkspaceRoutableShard(s)
+      ) || PRIMARY_SHARD,
     [activeShardId, shards]
   );
 
@@ -296,7 +324,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
   const getCacheKey = useCallback(
     (uid?: string | null) => {
       const scope = uid ? getLeagueDocId(uid) : 'guest-local';
-      return `${activeShard.shardId}:${scope}`;
+      return `v3:${activeShard.shardId}:${scope}`;
     },
     [activeShard.shardId]
   );
@@ -306,7 +334,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     const key = getCacheKey(authUser?.uid);
     readCachedLeague(key).then((cached) => {
-      if (cancelled || !cached) return;
+      if (cancelled || !cached || !isValid16ClubLeague(cached.state)) return;
       setState(cached.state);
       revisionsRef.current = cached.revisions;
       setSyncLoader((prev) => ({
@@ -341,11 +369,13 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
 
       if (!user) {
         setUserProfile(null);
+        setRoleReady(false);
         setCloudSynced(false);
         setSyncLoader((prev) => ({ ...prev, listenerActive: false }));
         return;
       }
 
+      setRoleReady(false);
       const cachedProf = getCachedUserProfileLocal(user.uid);
       if (cachedProf) {
         setUserProfile(cachedProf);
@@ -359,16 +389,20 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         }
       } catch (err) {
         console.error(err);
+      } finally {
+        setRoleReady(true);
       }
     });
     return unsubscribe;
   }, []);
 
-  // Subscribe to multi-database shard registry (when authenticated)
+  // Subscribe to multi-database shard registry (only after server role is verified)
   useEffect(() => {
-    if (!authReady || !authUser) return;
-    const isAdmin = userProfile?.role === 'SUPER_ADMIN';
-    const unsubscribe = subscribeDatabaseShards(isAdmin, (nextShards) => {
+    if (!authReady || !authUser || !roleReady) return;
+    const isVerifiedAdmin = Boolean(
+      userProfile?.role === 'SUPER_ADMIN' && authUser.emailVerified
+    );
+    const unsubscribe = subscribeDatabaseShards(isVerifiedAdmin, (nextShards) => {
       setShards(nextShards);
       setSyncLoader((prev) => ({
         ...prev,
@@ -376,7 +410,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       }));
     });
     return unsubscribe;
-  }, [authReady, authUser, userProfile?.role]);
+  }, [authReady, authUser, roleReady, userProfile?.role]);
 
   // Single push-driven listener on root `leagues/{leagueId}` doc:
   // Zero polling, zero repeated full-collection queries — only fetches changed subcollections!
@@ -392,7 +426,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       uid,
       activeDb,
       async (meta) => {
-        if (cancelled) return;
+        if (cancelled || saveInFlightRef.current) return;
         setSyncLoader((prev) => ({
           ...prev,
           listenerActive: true,
@@ -421,13 +455,13 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         const cachedSnap = await readCachedLeague(cacheKey);
         if (cancelled) return;
 
-        // If no local IndexedDB cache yet, perform single full fetch and seed cache
-        if (!cachedSnap) {
+        // If no valid 16-club local IndexedDB cache yet, perform single full fetch and seed cache
+        if (!cachedSnap || !isValid16ClubLeague(cachedSnap.state)) {
           try {
             setCloudBusy(true);
             const cloud = await fetchCloudLeague(uid, activeDb);
             if (cancelled) return;
-            if (cloud) {
+            if (cloud && isValid16ClubLeague(cloud.state)) {
               revisionsRef.current = cloud.meta.revisions;
               setState(cloud.state);
               setCloudSynced(true);
@@ -531,9 +565,10 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
     async (user: User) => {
       const resolved = await resolveAndSyncUserRole(user, stateRef.current.userClubId);
       setUserProfile(resolved);
+      setRoleReady(true);
       const existing = await fetchCloudLeague(user.uid, activeDb);
       const cacheKey = getCacheKey(user.uid);
-      if (existing) {
+      if (existing && isValid16ClubLeague(existing.state)) {
         revisionsRef.current = existing.meta.revisions;
         setState(existing.state);
         setCloudSynced(true);
@@ -549,29 +584,41 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
           `Signed in as ${user.displayName || user.email} (${resolved.role.replace('_', ' ')}).`
         );
       } else {
-        const nextRev = await saveFullLeagueToCloud(
-          user.uid,
-          stateRef.current,
-          activeDb,
-          activeShard.shardId,
-          revisionsRef.current
-        );
-        revisionsRef.current = nextRev;
-        setCloudSynced(true);
-        await writeCachedLeague({
-          cacheKey,
-          shardId: activeShard.shardId,
-          revisions: nextRev,
-          updatedAt: Date.now(),
-          state: stateRef.current,
-        });
+        const seedOrCurrent = isValid16ClubLeague(stateRef.current)
+          ? stateRef.current
+          : createInitialSeedState();
+        setState(seedOrCurrent);
+        saveInFlightRef.current = true;
+        try {
+          const nextRev = await saveFullLeagueToCloud(
+            user.uid,
+            seedOrCurrent,
+            activeDb,
+            activeShard.shardId,
+            revisionsRef.current
+          );
+          revisionsRef.current = nextRev;
+          setCloudSynced(true);
+          await writeCachedLeague({
+            cacheKey,
+            shardId: activeShard.shardId,
+            revisions: nextRev,
+            updatedAt: Date.now(),
+            state: seedOrCurrent,
+          });
+        } finally {
+          saveInFlightRef.current = false;
+        }
+        syncAllClubsAcross4Shards(seedOrCurrent.clubs, seedOrCurrent.players, shards, user.uid)
+          .then(setPodSyncResults)
+          .catch(() => {});
         pushToast(
           'success',
-          `Signed in (${resolved.role.replace('_', ' ')}) & synced league to ${activeShard.name}.`
+          `Signed in (${resolved.role.replace('_', ' ')}) & synced 16 clubs across cluster.`
         );
       }
     },
-    [activeDb, activeShard.name, activeShard.shardId, getCacheKey, pushToast]
+    [activeDb, activeShard.shardId, getCacheKey, pushToast, shards]
   );
 
   const signInWithGoogle = useCallback(async () => {
@@ -707,6 +754,48 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
     }
   }, [pushToast]);
 
+  const syncAllPodsNow = useCallback(async (): Promise<ClubPodSyncResult[]> => {
+    setCloudBusy(true);
+    try {
+      const results = await syncAllClubsAcross4Shards(
+        stateRef.current.clubs,
+        stateRef.current.players,
+        shards,
+        authUser?.uid
+      );
+      setPodSyncResults(results);
+      const okCount = results.filter((r) => r.ok).length;
+      if (okCount === results.length) {
+        pushToast('success', `All ${okCount}/4 club Firestore pod DBs synced (${stateRef.current.clubs.length} clubs).`);
+      } else {
+        pushToast('info', `Pod sync finished: ${okCount}/${results.length} external Firestore DBs writable.`);
+      }
+      return results;
+    } finally {
+      setCloudBusy(false);
+    }
+  }, [authUser?.uid, pushToast, shards]);
+
+  const syncTouchedClubsToPods = useCallback(
+    (clubsToSync: Club[], playersSnapshot: Player[]) => {
+      if (clubsToSync.length === 0) return;
+      Promise.all(
+        clubsToSync.map((c) => syncSingleClubToAssignedShard(c, playersSnapshot, authUser?.uid))
+      )
+        .then((results) => {
+          setPodSyncResults((prev) => {
+            const byId = new Map(prev.map((r) => [r.shardId, r]));
+            for (const r of results) {
+              byId.set(r.shardId, r);
+            }
+            return Array.from(byId.values());
+          });
+        })
+        .catch(() => {});
+    },
+    [authUser?.uid]
+  );
+
   const saveLeagueToCloudNow = useCallback(async () => {
     if (!authUser) {
       await signInWithGoogle();
@@ -716,6 +805,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       pushToast('error', `${activeShard.name} is set to READ-ONLY.`);
       return;
     }
+    saveInFlightRef.current = true;
     try {
       setCloudBusy(true);
       const nextRev = await saveFullLeagueToCloud(
@@ -740,14 +830,23 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         revisions: nextRev,
         lastPushAt: Date.now(),
       }));
-      pushToast('success', `League synced to ${activeShard.name}.`);
+      syncAllClubsAcross4Shards(
+        stateRef.current.clubs,
+        stateRef.current.players,
+        shards,
+        authUser.uid
+      )
+        .then(setPodSyncResults)
+        .catch(() => {});
+      pushToast('success', `League synced to ${activeShard.name} + 4 Club Pod DBs.`);
     } catch (error) {
       console.error(error);
       pushToast('error', 'Failed to sync league to Cloud Firestore.');
     } finally {
+      saveInFlightRef.current = false;
       setCloudBusy(false);
     }
-  }, [activeDb, activeShard.name, activeShard.shardId, activeShard.status, authUser, getCacheKey, pushToast, signInWithGoogle]);
+  }, [activeDb, activeShard.name, activeShard.shardId, activeShard.status, authUser, getCacheKey, pushToast, shards, signInWithGoogle]);
 
   const forceRefreshFromCloud = useCallback(async () => {
     if (!authUser) {
@@ -757,7 +856,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
     try {
       setCloudBusy(true);
       const cloud = await fetchCloudLeague(authUser.uid, activeDb);
-      if (cloud) {
+      if (cloud && isValid16ClubLeague(cloud.state)) {
         revisionsRef.current = cloud.meta.revisions;
         setState(cloud.state);
         setCloudSynced(true);
@@ -776,7 +875,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         }));
         pushToast('success', `Refreshed local cache from ${activeShard.name}.`);
       } else {
-        pushToast('info', `No cloud workspace yet on ${activeShard.name}.`);
+        pushToast('info', `No 16-club cloud workspace yet on ${activeShard.name}.`);
       }
     } catch (error) {
       console.error(error);
@@ -790,6 +889,13 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
     async (shardId: string) => {
       const target = shards.find((s) => s.shardId === shardId);
       if (!target) return;
+      if (!isWorkspaceRoutableShard(target)) {
+        pushToast(
+          'info',
+          `${target.name} is a dedicated 4-Club Storage Pod. Core auth workspace stays on ${PRIMARY_SHARD.name}.`
+        );
+        return;
+      }
       if (target.status === 'STANDBY') {
         pushToast('error', `${target.name} is on STANDBY. Set status to ACTIVE first.`);
         return;
@@ -945,6 +1051,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       runCloudTask(async (uid) => {
         await syncLeagueSettings(uid, { userClubId: clubId }, activeDb);
         await syncClubOwnershipUpdate(uid, updatedClub, nextRevs, activeDb);
+        syncTouchedClubsToPods([updatedClub], stateRef.current.players);
       });
       if (authUser) {
         resolveAndSyncUserRole(authUser, clubId).catch(console.error);
@@ -953,7 +1060,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, authUser, canManageClubOps, pushToast, runCloudTask, state.clubs, userProfile?.displayName, userProfile?.inGameName]
+    [activeDb, authUser, canManageClubOps, pushToast, runCloudTask, state.clubs, syncTouchedClubsToPods, userProfile?.displayName, userProfile?.inGameName]
   );
 
   const delegateClubCaptain = useCallback(
@@ -1008,13 +1115,16 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         clubs: prev.clubs.map((c) => (c.id === clubId ? updatedClub : c)),
       }));
-      runCloudTask((uid) => syncClubLineup(uid, updatedClub, nextRevs, activeDb));
+      runCloudTask(async (uid) => {
+        await syncClubLineup(uid, updatedClub, nextRevs, activeDb);
+        syncTouchedClubsToPods([updatedClub], stateRef.current.players);
+      });
       const modeLabel = mode === 'MANAGER' ? 'Manager-Captain' : 'Squad Captain';
       const msg = `${player.name} set as ${modeLabel} [C] for ${club.shortCode}.`;
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, authUser?.uid, canDeployLineups, canManageClubOps, pushToast, runCloudTask, state.clubs, state.players]
+    [activeDb, authUser?.uid, canDeployLineups, canManageClubOps, pushToast, runCloudTask, state.clubs, state.players, syncTouchedClubsToPods]
   );
 
   const adminAddPlayerToPool = useCallback(
@@ -1194,13 +1304,16 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         clubs: prev.clubs.map((c) => (c.id === clubId ? updatedClub : c)),
       }));
-      runCloudTask((uid) => syncClubLineup(uid, updatedClub, nextRevs, activeDb));
+      runCloudTask(async (uid) => {
+        await syncClubLineup(uid, updatedClub, nextRevs, activeDb);
+        syncTouchedClubsToPods([updatedClub], stateRef.current.players);
+      });
       const p = state.players.find((pl) => pl.id === playerId);
       const msg = `${p?.name || 'Player'} assigned as Captain [C] (1.5x bonus).`;
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs, state.players]
+    [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs, state.players, syncTouchedClubsToPods]
   );
 
   const swapBenchWithActive = useCallback(
@@ -1238,7 +1351,10 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         clubs: prev.clubs.map((c) => (c.id === clubId ? updatedClub : c)),
       }));
-      runCloudTask((uid) => syncClubLineup(uid, updatedClub, nextRevs, activeDb));
+      runCloudTask(async (uid) => {
+        await syncClubLineup(uid, updatedClub, nextRevs, activeDb);
+        syncTouchedClubsToPods([updatedClub], stateRef.current.players);
+      });
 
       const inP = state.players.find((p) => p.id === incomingFromBench);
       const outP = state.players.find((p) => p.id === activePlayerId);
@@ -1248,7 +1364,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs, state.players]
+    [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs, state.players, syncTouchedClubsToPods]
   );
 
   const promoteBenchToActive = useCallback(
@@ -1279,11 +1395,14 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         clubs: prev.clubs.map((c) => (c.id === clubId ? updatedClub : c)),
       }));
-      runCloudTask((uid) => syncClubLineup(uid, updatedClub, nextRevs, activeDb));
+      runCloudTask(async (uid) => {
+        await syncClubLineup(uid, updatedClub, nextRevs, activeDb);
+        syncTouchedClubsToPods([updatedClub], stateRef.current.players);
+      });
       pushToast('success', 'Moved bench player into Active 5.');
       return { ok: true, message: 'Moved bench player into Active 5.' };
     },
-    [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs]
+    [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs, syncTouchedClubsToPods]
   );
 
   const moveActiveToBench = useCallback(
@@ -1478,8 +1597,8 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         news: [newsItem, ...prev.news].slice(0, 30),
       }));
 
-      runCloudTask((uid) =>
-        syncTransferExecution(
+      runCloudTask(async (uid) => {
+        await syncTransferExecution(
           uid,
           {
             clubs: [updatedClub],
@@ -1489,14 +1608,18 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
             nextRevisions: nextRevs,
           },
           activeDb
-        )
-      );
+        );
+        syncTouchedClubsToPods(
+          [updatedClub],
+          stateRef.current.players.map((p) => (p.id === playerId ? updatedPlayer : p))
+        );
+      });
 
       const msg = `Released ${player.name} for ${formatMoney(refund)} (80% value). Roster slot opened.`;
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs, state.offers, state.players, state.transferWindowOpen, userClub.id]
+    [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs, state.offers, state.players, state.transferWindowOpen, syncTouchedClubsToPods, userClub.id]
   );
 
   const signFreeAgent = useCallback(
@@ -1558,8 +1681,8 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         news: [newsItem, ...prev.news].slice(0, 30),
       }));
 
-      runCloudTask((uid) =>
-        syncTransferExecution(
+      runCloudTask(async (uid) => {
+        await syncTransferExecution(
           uid,
           {
             clubs: [updatedClub],
@@ -1568,14 +1691,18 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
             nextRevisions: nextRevs,
           },
           activeDb
-        )
-      );
+        );
+        syncTouchedClubsToPods(
+          [updatedClub],
+          stateRef.current.players.map((p) => (p.id === playerId ? updatedPlayer : p))
+        );
+      });
 
       const msg = `Signed ${player.name} for ${formatMoney(player.marketValue)}!`;
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs, state.players, state.transferWindowOpen, userClub.id]
+    [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs, state.players, state.transferWindowOpen, syncTouchedClubsToPods, userClub.id]
   );
 
   const sendTransferOffer = useCallback(
@@ -1765,8 +1892,8 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         news: [newsItem, ...prev.news].slice(0, 30),
       }));
 
-      runCloudTask((uid) =>
-        syncTransferExecution(
+      runCloudTask(async (uid) => {
+        await syncTransferExecution(
           uid,
           {
             clubs: [updatedSeller, updatedBuyer],
@@ -1776,14 +1903,18 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
             nextRevisions: nextRevs,
           },
           activeDb
-        )
-      );
+        );
+        syncTouchedClubsToPods(
+          [updatedSeller, updatedBuyer],
+          stateRef.current.players.map((p) => (p.id === player.id ? updatedPlayer : p))
+        );
+      });
 
       const msg = `Transfer completed: ${player.name} moves to ${buyer.name} for ${formatMoney(offer.offerAmount)}!`;
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs, state.offers, state.players, state.transferWindowOpen]
+    [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs, state.offers, state.players, state.transferWindowOpen, syncTouchedClubsToPods]
   );
 
   const toggleTransferWindow = useCallback(() => {
@@ -1852,8 +1983,8 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         ]);
         const changedPlayers = nextState.players.filter((p) => touchedPlayerIds.has(p.id));
 
-        runCloudTask((uid) =>
-          syncMatchResult(
+        runCloudTask(async (uid) => {
+          await syncMatchResult(
             uid,
             {
               leagueMeta: {
@@ -1870,8 +2001,9 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
               nextRevisions: nextRevs,
             },
             activeDb
-          )
-        );
+          );
+          syncTouchedClubsToPods(changedClubs, nextState.players);
+        });
 
         pushToast(
           'success',
@@ -1884,7 +2016,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, message: msg };
       }
     },
-    [activeDb, canSimulateMatches, pushToast, runCloudTask, state]
+    [activeDb, canSimulateMatches, pushToast, runCloudTask, state, syncTouchedClubsToPods]
   );
 
   const resetDemoData = useCallback(async () => {
@@ -1896,6 +2028,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       // Ignore
     }
     if (authUser && cloudSynced && activeShard.status !== 'READ_ONLY') {
+      saveInFlightRef.current = true;
       try {
         setCloudBusy(true);
         const nextRevs = await saveFullLeagueToCloud(
@@ -1913,17 +2046,21 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
           updatedAt: Date.now(),
           state: fresh,
         });
-        pushToast('success', `Demo data reset locally and on ${activeShard.name}.`);
+        syncAllClubsAcross4Shards(fresh.clubs, fresh.players, shards, authUser.uid)
+          .then(setPodSyncResults)
+          .catch(() => {});
+        pushToast('success', `League data reset locally and on ${activeShard.name}.`);
       } catch (error) {
         console.error(error);
         pushToast('error', 'Local data reset, but cloud reset failed.');
       } finally {
+        saveInFlightRef.current = false;
         setCloudBusy(false);
       }
     } else {
-      pushToast('success', 'Demo league data reset to initial state.');
+      pushToast('success', '16-club league data reset to initial state.');
     }
-  }, [activeDb, activeShard.name, activeShard.shardId, activeShard.status, authUser, cloudSynced, getCacheKey, pushToast]);
+  }, [activeDb, activeShard.name, activeShard.shardId, activeShard.status, authUser, cloudSynced, getCacheKey, pushToast, shards]);
 
   const value = useMemo<LeagueContextValue>(
     () => ({
@@ -1939,6 +2076,8 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       activeShard,
       activeDb,
       syncLoader,
+      podSyncResults,
+      syncAllPodsNow,
       toasts,
       pushToast,
       dismissToast,
@@ -1997,6 +2136,8 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       activeShard,
       activeDb,
       syncLoader,
+      podSyncResults,
+      syncAllPodsNow,
       toasts,
       pushToast,
       dismissToast,

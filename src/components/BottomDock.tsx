@@ -1,6 +1,7 @@
 import React from 'react';
-import { Award, Flame, Shield, ShoppingBag, Swords, Trophy } from 'lucide-react';
+import { Home, Shield, SlidersHorizontal, Store, Swords, Trophy, User } from 'lucide-react';
 import { NavTab } from '../types/league';
+import { useLeague } from '../context/LeagueContext';
 
 interface BottomDockProps {
   activeTab: NavTab;
@@ -9,18 +10,12 @@ interface BottomDockProps {
   pendingMatchesCount?: number;
 }
 
-const DOCK_ITEMS: {
+interface DockItem {
   id: NavTab;
   label: string;
+  shortLabel?: string;
   icon: React.ComponentType<{ className?: string }>;
-}[] = [
-  { id: 'arena', label: 'Arena', icon: Flame },
-  { id: 'tournaments', label: 'Cups', icon: Award },
-  { id: 'my-matches', label: 'H2H', icon: Swords },
-  { id: 'standings', label: 'Table', icon: Trophy },
-  { id: 'market', label: 'Market', icon: ShoppingBag },
-  { id: 'my-club', label: 'Club', icon: Shield },
-];
+}
 
 export function BottomDock({
   activeTab,
@@ -28,13 +23,35 @@ export function BottomDock({
   unreadOffersCount = 0,
   pendingMatchesCount = 0,
 }: BottomDockProps) {
+  const { authUser, userRole } = useLeague();
+
+  const isControlRole = Boolean(
+    authUser &&
+      (userRole === 'SUPER_ADMIN' ||
+        userRole === 'LEAGUE_ADMIN' ||
+        userRole === 'CLUB_MANAGER' ||
+        userRole === 'CAPTAIN' ||
+        userRole === 'MODERATOR')
+  );
+
+  const dockItems: DockItem[] = [
+    { id: 'arena', label: 'Home', icon: Home },
+    { id: 'my-club', label: 'Club', icon: Shield },
+    { id: 'tournaments', label: 'Tournament', icon: Trophy },
+    isControlRole
+      ? { id: 'admin', label: 'Control Panel', shortLabel: 'Control', icon: SlidersHorizontal }
+      : { id: 'my-matches', label: 'My Match', icon: Swords },
+    { id: 'market', label: 'Market', icon: Store },
+    { id: 'profile', label: 'Profile', icon: User },
+  ];
+
   return (
     <nav
       aria-label="Primary bottom navigation"
-      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1rem)] max-w-xl"
+      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-0.75rem)] max-w-2xl"
     >
-      <div className="nm-flat rounded-[2.5rem] border-2 border-white/50 dark:border-white/15 p-1.5 grid grid-cols-6 gap-1">
-        {DOCK_ITEMS.map((item) => {
+      <div className="nm-flat rounded-[2.5rem] border-2 border-white/50 dark:border-white/15 p-1.5 grid grid-cols-6 gap-0.5 sm:gap-1">
+        {dockItems.map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;
           const badgeCount =
@@ -64,8 +81,15 @@ export function BottomDock({
                   </span>
                 )}
               </div>
-              <span className="mt-1 text-[8.5px] sm:text-[9.5px] font-black uppercase tracking-wider leading-none">
-                {item.label}
+              <span className="mt-1 text-[8px] sm:text-[9.5px] font-black uppercase tracking-tight sm:tracking-wider leading-none whitespace-nowrap">
+                {item.shortLabel ? (
+                  <>
+                    <span className="sm:hidden">{item.shortLabel}</span>
+                    <span className="hidden sm:inline">{item.label}</span>
+                  </>
+                ) : (
+                  item.label
+                )}
               </span>
               {isActive && (
                 <span

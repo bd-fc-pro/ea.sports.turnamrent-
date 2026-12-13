@@ -18,6 +18,8 @@ import {
   DatabaseShardStatus,
 } from '../types/infrastructure';
 import { PRIMARY_FIREBASE_CONFIG } from '../lib/firebase';
+import { isWorkspaceRoutableShard } from '../services/dbCluster';
+import { ClubCrest } from './ClubCrest';
 import { Button, StatusBadge, SurfaceCard } from './ui/Primitives';
 
 const DOMAIN_OPTIONS: Array<{ value: DatabaseShardDomain; label: string }> = [
@@ -30,9 +32,11 @@ const DOMAIN_OPTIONS: Array<{ value: DatabaseShardDomain; label: string }> = [
 
 export function DatabaseClusterPanel() {
   const {
+    state,
     shards,
     activeShard,
     syncLoader,
+    podSyncResults,
     canManageSystem,
     cloudBusy,
     switchActiveShard,
@@ -41,6 +45,7 @@ export function DatabaseClusterPanel() {
     deleteDatabaseShard,
     testShardConnection,
     forceRefreshFromCloud,
+    syncAllPodsNow,
   } = useLeague();
 
   const [showAddForm, setShowAddForm] = useState(false);
@@ -215,16 +220,27 @@ export function DatabaseClusterPanel() {
             </div>
           </div>
 
-          {canManageSystem && (
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
-              variant={showAddForm ? 'outline' : 'primary'}
-              onClick={() => setShowAddForm((prev) => !prev)}
+              variant="secondary"
+              disabled={cloudBusy}
+              onClick={() => syncAllPodsNow()}
             >
-              <Plus className="w-4 h-4" />
-              {showAddForm ? 'Close Form' : 'Connect New DB'}
+              <RefreshCw className={`w-3.5 h-3.5 ${cloudBusy ? 'animate-spin' : ''}`} />
+              Sync 16 Clubs to 4 DBs
             </Button>
-          )}
+            {canManageSystem && (
+              <Button
+                size="sm"
+                variant={showAddForm ? 'outline' : 'primary'}
+                onClick={() => setShowAddForm((prev) => !prev)}
+              >
+                <Plus className="w-4 h-4" />
+                {showAddForm ? 'Close Form' : 'Connect New DB'}
+              </Button>
+            )}
+          </div>
         </div>
 
         {/* Add New Database Shard Form (Super Admin Only) */}
@@ -411,6 +427,10 @@ export function DatabaseClusterPanel() {
           {shards.map((shard) => {
             const isActive = shard.shardId === activeShard.shardId;
             const ping = pingResults[shard.shardId];
+            const podSync = podSyncResults.find((r) => r.shardId === shard.shardId);
+            const assignedClubs = (shard.clubIds || [])
+              .map((cid) => state.clubs.find((c) => c.id === cid))
+              .filter((c): c is NonNullable<typeof c> => Boolean(c));
             return (
               <div
                 key={shard.shardId}
@@ -450,6 +470,40 @@ export function DatabaseClusterPanel() {
                   )}
                 </div>
 
+                {assignedClubs.length > 0 && (
+                  <div className="grid grid-cols-2 gap-1.5 pt-1">
+                    {assignedClubs.map((club) => (
+                      <div
+                        key={club.id}
+                        className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-white/70 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/10 min-w-0"
+                      >
+                        <ClubCrest
+                          shortCode={club.shortCode}
+                          accentColor={club.accentColor}
+                          size="sm"
+                        />
+                        <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                          {club.name}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {podSync && (
+                  <div
+                    className={`text-[11px] font-mono px-3 py-1.5 rounded-xl ${
+                      podSync.ok
+                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    {podSync.ok
+                      ? `SYNCED ${podSync.clubsSynced} clubs · ${podSync.playersSynced} players (${podSync.latencyMs}ms)`
+                      : `SYNC BLOCKED (${podSync.latencyMs}ms) — ${podSync.error || 'Enable Firestore & rules on project'}`}
+                  </div>
+                )}
+
                 {ping && (
                   <div
                     className={`text-[11px] font-mono px-3 py-1.5 rounded-xl ${
@@ -463,14 +517,19 @@ export function DatabaseClusterPanel() {
                 )}
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  {!isActive && shard.status !== 'STANDBY' && (
-                    <Button
-                      size="xs"
-                      variant="primary"
-                      onClick={() => switchActiveShard(shard.shardId)}
-                    >
-                      Route Here
-                    </Button>
+                  {isWorkspaceRoutableShard(shard) ? (
+                    !isActive &&
+                    shard.status !== 'STANDBY' && (
+                      <Button
+                        size="xs"
+                        variant="primary"
+                        onClick={() => switchActiveShard(shard.shardId)}
+                      >
+                        Route Here
+                      </Button>
+                    )
+                  ) : (
+                    <StatusBadge tone="slate">4-Club Pod Storage</StatusBadge>
                   )}
 
                   <Button

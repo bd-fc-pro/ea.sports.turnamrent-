@@ -49,6 +49,8 @@ function setCachedUserProfileLocal(profile: UserProfileRecord): void {
   }
 }
 
+const inFlightRoleSync = new Map<string, Promise<UserProfileRecord>>();
+
 /**
  * Resolves the signed-in user's role strictly from Firestore records:
  * 1. /admins/{uid}
@@ -60,155 +62,169 @@ export async function resolveAndSyncUserRole(
   user: User,
   selectedClubId: string
 ): Promise<UserProfileRecord> {
-  const safeClubId = sanitizeId(selectedClubId || 'dhaka-titans', BLUEPRINT_LIMITS.SHORT_ID_MAX);
-  const displayName =
-    truncateString(user.displayName || 'League Manager', BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) ||
-    'League Manager';
-
-  let resolvedRole: UserRole = 'CLUB_MANAGER';
-  let assignedClubId: string | null = null;
-
-  // 1. Check database-backed /admins/{uid}
-  let hasAdminDoc = false;
-  try {
-    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-    if (adminSnap.exists()) {
-      hasAdminDoc = true;
-      resolvedRole = 'SUPER_ADMIN';
-    }
-  } catch {
-    // Continue checking role assignments
+  const existingPromise = inFlightRoleSync.get(user.uid);
+  if (existingPromise) {
+    return existingPromise;
   }
 
-  // 2. Check hashed email /roleAssignments/{emailHash}
-  if (!hasAdminDoc && user.email) {
-    try {
-      const emailHash = await hashEmailSha256(user.email);
-      const roleSnap = await getDoc(doc(db, 'roleAssignments', emailHash));
-      if (roleSnap.exists()) {
-        const data = roleSnap.data();
-        if (data.role) {
-          resolvedRole = data.role as UserRole;
-        }
-        if (data.assignedClubId) {
-          assignedClubId = sanitizeId(String(data.assignedClubId), BLUEPRINT_LIMITS.SHORT_ID_MAX);
-        }
-      }
-    } catch {
-      // No pre-assigned role document or offline
-    }
-  }
+  const runPromise = (async () => {
+    const safeClubId = sanitizeId(selectedClubId || 'manchester-united', BLUEPRINT_LIMITS.SHORT_ID_MAX);
+    const displayName =
+      truncateString(user.displayName || 'League Manager', BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) ||
+      'League Manager';
 
-  // 3. One-time silent bootstrap probe for database-backed admin seeding
-  // (No plaintext admin email exists in client code; Firestore Rules validate the hash server-side)
-  if (!hasAdminDoc) {
-    let alreadyProbed = false;
-    try {
-      alreadyProbed = window.localStorage.getItem(`${BOOTSTRAP_PROBE_PREFIX}${user.uid}`) === '1';
-    } catch {
-      alreadyProbed = false;
-    }
+    let resolvedRole: UserRole = 'CLUB_MANAGER';
+    let assignedClubId: string | null = null;
 
-    if (!alreadyProbed || resolvedRole === 'SUPER_ADMIN') {
-      try {
-        await setDoc(doc(db, 'admins', user.uid), {
-          uid: user.uid,
-          role: 'SUPER_ADMIN',
-          createdAt: serverTimestamp(),
-        });
-        resolvedRole = 'SUPER_ADMIN';
+    // 1. Check database-backed /admins/{uid}
+    let hasAdminDoc = false;
+    try {
+      const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+      if (adminSnap.exists()) {
         hasAdminDoc = true;
+        resolvedRole = 'SUPER_ADMIN';
+      }
+    } catch {
+      // Continue checking role assignments
+    }
+
+    // 2. Check hashed email /roleAssignments/{emailHash}
+    if (!hasAdminDoc && user.email) {
+      try {
+        const emailHash = await hashEmailSha256(user.email);
+        const roleSnap = await getDoc(doc(db, 'roleAssignments', emailHash));
+        if (roleSnap.exists()) {
+          const data = roleSnap.data();
+          if (data.role) {
+            resolvedRole = data.role as UserRole;
+          }
+          if (data.assignedClubId) {
+            assignedClubId = sanitizeId(String(data.assignedClubId), BLUEPRINT_LIMITS.SHORT_ID_MAX);
+          }
+        }
       } catch {
-        // Expected for standard non-admin accounts
-      } finally {
+        // No pre-assigned role document or offline
+      }
+    }
+
+    // 3. One-time silent bootstrap probe for database-backed admin seeding
+    // (No plaintext admin email exists in client code; Firestore Rules validate the hash server-side)
+    if (!hasAdminDoc) {
+      let alreadyProbed = false;
+      try {
+        alreadyProbed = window.localStorage.getItem(`${BOOTSTRAP_PROBE_PREFIX}${user.uid}`) === '1';
+      } catch {
+        alreadyProbed = false;
+      }
+
+      if (!alreadyProbed || resolvedRole === 'SUPER_ADMIN') {
         try {
-          window.localStorage.setItem(`${BOOTSTRAP_PROBE_PREFIX}${user.uid}`, '1');
+          await setDoc(doc(db, 'admins', user.uid), {
+            uid: user.uid,
+            role: 'SUPER_ADMIN',
+            createdAt: serverTimestamp(),
+          });
+          resolvedRole = 'SUPER_ADMIN';
+          hasAdminDoc = true;
         } catch {
-          // Ignore
+          // Expected for standard non-admin accounts
+        } finally {
+          try {
+            window.localStorage.setItem(`${BOOTSTRAP_PROBE_PREFIX}${user.uid}`, '1');
+          } catch {
+            // Ignore
+          }
         }
       }
     }
-  }
 
-  // 4. Upsert /users/{uid} with synchronized role & competitive profile
-  const userPath = `users/${user.uid}`;
-  const userRef = doc(db, 'users', user.uid);
-  const effectiveClubId = assignedClubId || safeClubId;
-  let hydratedExtras: Partial<UserProfileRecord> = {};
+    // 4. Upsert /users/{uid} with synchronized role & competitive profile
+    const userPath = `users/${user.uid}`;
+    const userRef = doc(db, 'users', user.uid);
+    const effectiveClubId = assignedClubId || safeClubId;
+    let hydratedExtras: Partial<UserProfileRecord> = {};
 
-  try {
-    const snap = await getDoc(userRef);
-    const existingData = snap.exists() ? snap.data() : null;
-    if (!snap.exists() || !existingData || !existingData.createdAt) {
-      await setDoc(userRef, {
-        uid: user.uid,
-        displayName,
-        ...(user.email ? { email: truncateString(user.email, BLUEPRINT_LIMITS.EMAIL_MAX) } : {}),
-        role: resolvedRole,
-        assignedClubId,
-        selectedClubId: effectiveClubId,
-        profileCompleted: false,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      hydratedExtras = { profileCompleted: false };
-    } else {
-      const existingRawRole = existingData.role as UserRole | undefined;
-      const hasExistingRole = typeof existingRawRole === 'string' && existingRawRole.length > 0;
-      const existingRole: UserRole = existingRawRole || 'CLUB_MANAGER';
-      const finalRole: UserRole =
-        hasAdminDoc || resolvedRole !== 'CLUB_MANAGER' ? resolvedRole : existingRole;
-      const existingAssignedClub =
-        typeof existingData.assignedClubId === 'string' ? existingData.assignedClubId : null;
-      const finalAssignedClub = assignedClubId !== null ? assignedClubId : existingAssignedClub;
-      resolvedRole = finalRole;
-      assignedClubId = finalAssignedClub;
+    try {
+      const snap = await getDoc(userRef);
+      const existingData = snap.exists() ? snap.data() : null;
+      if (!snap.exists() || !existingData || !existingData.createdAt) {
+        await setDoc(userRef, {
+          uid: user.uid,
+          displayName,
+          ...(user.email ? { email: truncateString(user.email, BLUEPRINT_LIMITS.EMAIL_MAX) } : {}),
+          role: resolvedRole,
+          assignedClubId,
+          selectedClubId: effectiveClubId,
+          profileCompleted: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        hydratedExtras = { profileCompleted: false };
+      } else {
+        const existingRawRole = existingData.role as UserRole | undefined;
+        const hasExistingRole = typeof existingRawRole === 'string' && existingRawRole.length > 0;
+        const existingRole: UserRole = existingRawRole || 'CLUB_MANAGER';
+        const finalRole: UserRole =
+          hasAdminDoc || resolvedRole !== 'CLUB_MANAGER' ? resolvedRole : existingRole;
+        const existingAssignedClub =
+          typeof existingData.assignedClubId === 'string' ? existingData.assignedClubId : null;
+        const finalAssignedClub = assignedClubId !== null ? assignedClubId : existingAssignedClub;
+        resolvedRole = finalRole;
+        assignedClubId = finalAssignedClub;
 
-      hydratedExtras = {
-        accountType: existingData.accountType || undefined,
-        inGameName: existingData.inGameName ? String(existingData.inGameName) : undefined,
-        inGameUID: existingData.inGameUID ? String(existingData.inGameUID) : undefined,
-        ovr: typeof existingData.ovr === 'number' ? existingData.ovr : undefined,
-        clubId: existingData.clubId ? String(existingData.clubId) : undefined,
-        fbUrl: existingData.fbUrl ? String(existingData.fbUrl) : undefined,
-        whatsappNumber: existingData.whatsappNumber ? String(existingData.whatsappNumber) : undefined,
-        leagueName: existingData.leagueName ? String(existingData.leagueName) : undefined,
-        leagueMessengerGroupLink: existingData.leagueMessengerGroupLink
-          ? String(existingData.leagueMessengerGroupLink)
-          : undefined,
-        profileCompleted: Boolean(existingData.profileCompleted),
-      };
+        hydratedExtras = {
+          accountType: existingData.accountType || undefined,
+          inGameName: existingData.inGameName ? String(existingData.inGameName) : undefined,
+          inGameUID: existingData.inGameUID ? String(existingData.inGameUID) : undefined,
+          ovr: typeof existingData.ovr === 'number' ? existingData.ovr : undefined,
+          clubId: existingData.clubId ? String(existingData.clubId) : undefined,
+          fbUrl: existingData.fbUrl ? String(existingData.fbUrl) : undefined,
+          whatsappNumber: existingData.whatsappNumber ? String(existingData.whatsappNumber) : undefined,
+          leagueName: existingData.leagueName ? String(existingData.leagueName) : undefined,
+          leagueMessengerGroupLink: existingData.leagueMessengerGroupLink
+            ? String(existingData.leagueMessengerGroupLink)
+            : undefined,
+          profileCompleted: Boolean(existingData.profileCompleted),
+        };
 
-      const updatePayload: Record<string, unknown> = {
-        displayName,
-        selectedClubId: finalAssignedClub || safeClubId,
-        updatedAt: serverTimestamp(),
-      };
-      if (
-        !hasExistingRole ||
-        finalRole !== existingRole ||
-        finalAssignedClub !== existingData.assignedClubId
-      ) {
-        updatePayload.role = finalRole;
-        updatePayload.assignedClubId = finalAssignedClub;
+        const updatePayload: Record<string, unknown> = {
+          displayName,
+          selectedClubId: finalAssignedClub || safeClubId,
+          updatedAt: serverTimestamp(),
+        };
+        if (
+          !hasExistingRole ||
+          finalRole !== existingRole ||
+          finalAssignedClub !== existingAssignedClub
+        ) {
+          updatePayload.role = finalRole;
+          updatePayload.assignedClubId = finalAssignedClub;
+        }
+        await updateDoc(userRef, updatePayload);
       }
-      await updateDoc(userRef, updatePayload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, userPath);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, userPath);
-  }
 
-  const profile: UserProfileRecord = {
-    uid: user.uid,
-    displayName,
-    email: user.email || null,
-    role: resolvedRole,
-    assignedClubId,
-    selectedClubId: assignedClubId || safeClubId,
-    ...hydratedExtras,
-  };
-  setCachedUserProfileLocal(profile);
-  return profile;
+    const profile: UserProfileRecord = {
+      uid: user.uid,
+      displayName,
+      email: user.email || null,
+      role: resolvedRole,
+      assignedClubId,
+      selectedClubId: assignedClubId || safeClubId,
+      ...hydratedExtras,
+    };
+    setCachedUserProfileLocal(profile);
+    return profile;
+  })();
+
+  inFlightRoleSync.set(user.uid, runPromise);
+  try {
+    return await runPromise;
+  } finally {
+    inFlightRoleSync.delete(user.uid);
+  }
 }
 
 export async function updateUserCompetitiveProfile(
@@ -229,7 +245,7 @@ export async function updateUserCompetitiveProfile(
 ): Promise<UserProfileRecord> {
   const safeUid = sanitizeId(uid, BLUEPRINT_LIMITS.ID_MAX);
   const path = `users/${safeUid}`;
-  const cleanClubId = sanitizeId(input.clubId || 'dhaka-titans', BLUEPRINT_LIMITS.SHORT_ID_MAX);
+  const cleanClubId = sanitizeId(input.clubId || 'manchester-united', BLUEPRINT_LIMITS.SHORT_ID_MAX);
   const cleanDisplayName = truncateString(
     input.displayName || input.inGameName || currentProfile?.displayName || 'Arena Player',
     BLUEPRINT_LIMITS.DISPLAY_NAME_MAX
@@ -369,7 +385,7 @@ export async function listUserProfiles(): Promise<UserProfileRecord[]> {
         email: data.email ? String(data.email) : null,
         role: (data.role || 'CLUB_MANAGER') as UserRole,
         assignedClubId: data.assignedClubId ? String(data.assignedClubId) : null,
-        selectedClubId: String(data.selectedClubId || 'dhaka-titans'),
+        selectedClubId: String(data.selectedClubId || 'manchester-united'),
       };
     });
   } catch (error) {

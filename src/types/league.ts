@@ -11,7 +11,8 @@ export type NavTab =
   | 'standings'
   | 'market'
   | 'my-club'
-  | 'admin';
+  | 'admin'
+  | 'profile';
 
 export interface Player {
   id: string;
@@ -45,6 +46,8 @@ export interface Club {
   ownerUid?: string | null;
   captainUid?: string | null;
   captainMode?: 'MANAGER' | 'SQUAD_PLAYER';
+  shardId?: string;
+  databaseProjectId?: string;
   played: number;
   won: number;
   drawn: number;

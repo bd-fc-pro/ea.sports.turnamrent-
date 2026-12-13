@@ -226,7 +226,7 @@ export function AdminPanelView({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge tone={canManageSystem ? 'amber' : 'indigo'}>
-            {authUser ? USER_ROLE_LABELS[userRole] : 'Local Demo'}
+            {authUser ? USER_ROLE_LABELS[userRole] : 'Guest Mode'}
           </StatusBadge>
           <StatusBadge tone="emerald">
             {activeShard.name} · {syncLoader.cacheSource.replace('_', ' ')}
@@ -394,7 +394,7 @@ export function AdminPanelView({
             {!confirmReset ? (
               <Button size="sm" variant="outline" onClick={() => setConfirmReset(true)}>
                 <RotateCcw className="w-3.5 h-3.5" />
-                Reset Demo
+                Reset League
               </Button>
             ) : (
               <div className="flex items-center gap-1.5">

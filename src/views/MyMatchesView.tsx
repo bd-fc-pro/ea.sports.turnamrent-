@@ -375,7 +375,13 @@ export function MyMatchesView() {
 
                       <div className="text-center px-4 py-2 rounded-2xl bg-white/80 dark:bg-white/[0.06]">
                         <div className="font-mono text-xl sm:text-2xl font-black text-slate-900 dark:text-white tabular-nums">
-                          {tie.homeWins} - {tie.awayWins}
+                          {boards.length > 0
+                            ? boards.filter((b) => b.status === 'completed' && b.winnerSide === 'home').length
+                            : tie.homeWins}{' '}
+                          -{' '}
+                          {boards.length > 0
+                            ? boards.filter((b) => b.status === 'completed' && b.winnerSide === 'away').length
+                            : tie.awayWins}
                         </div>
                         <div className="text-[9px] font-black uppercase tracking-widest text-slate-400">
                           Board Wins (Bo5)

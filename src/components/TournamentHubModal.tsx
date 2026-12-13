@@ -146,7 +146,7 @@ export function TournamentHubModal() {
         inGameName: fallbackName,
         inGameUID: 'Verified',
         ovr: ovr || 105,
-        clubId: clubId || 'dhaka-titans',
+        clubId: clubId || 'manchester-united',
         status: 'APPROVED',
       });
     }

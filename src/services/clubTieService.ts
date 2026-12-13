@@ -21,7 +21,7 @@ import {
 } from '../types/tournament';
 import { sanitizeId, truncateString } from '../utils/validation';
 
-const LOCAL_TIES_KEY = 'bd_fc_pro_club_ties_v1';
+const LOCAL_TIES_KEY = 'bd_fc_pro_club_ties_v3_clean';
 
 interface LocalTieStore {
   ties: ClubTieRecord[];
@@ -29,45 +29,9 @@ interface LocalTieStore {
 }
 
 function makeSeedClubTieStore(): LocalTieStore {
-  const tieId = 'tie-demo-dht-ctm';
-  const tie: ClubTieRecord = {
-    id: tieId,
-    tieCode: 'TIE-5V51',
-    title: 'Matchday 1 · Dhaka Titans vs Chittagong Mariners',
-    matchday: 1,
-    creatorUid: 'seed-admin',
-    homeClubId: 'dhaka-titans',
-    homeClubName: 'Dhaka Titans FC',
-    homeShortCode: 'DHT',
-    homeManagerUid: null,
-    homeCaptainUid: null,
-    homeCaptainName: 'Tanvir Ahmed',
-    awayClubId: 'ctg-mariners',
-    awayClubName: 'Chittagong Mariners',
-    awayShortCode: 'CTM',
-    awayManagerUid: null,
-    awayCaptainUid: null,
-    awayCaptainName: 'Sajib Hasan',
-    homeActiveIds: ['p-dht-1', 'p-dht-2', 'p-dht-3', 'p-dht-4', 'p-dht-5'],
-    homeBenchId: 'p-dht-6',
-    homeDeployed: false,
-    awayActiveIds: ['p-ctm-1', 'p-ctm-2', 'p-ctm-3', 'p-ctm-4', 'p-ctm-5'],
-    awayBenchId: 'p-ctm-6',
-    awayDeployed: false,
-    pairingOrderAwayIds: ['p-ctm-1', 'p-ctm-2', 'p-ctm-3', 'p-ctm-4', 'p-ctm-5'],
-    status: 'LINEUP_OPEN',
-    homeWins: 0,
-    awayWins: 0,
-    winnerClubId: null,
-    isSandbox: true,
-    createdAtMs: Date.now() - 1800_000,
-  };
-
   return {
-    ties: [tie],
-    boards: {
-      [tieId]: [],
-    },
+    ties: [],
+    boards: {},
   };
 }
 
@@ -382,6 +346,9 @@ export async function deployCaptainTieLineup(
   }
 
   try {
+    const existingBoardsSnap = await getDocs(collection(targetDb, 'clubTies', tie.id, 'boards'));
+    const existingBoardIds = new Set(existingBoardsSnap.docs.map((d) => d.id));
+
     const batch = writeBatch(targetDb);
     const tieUpdates: Record<string, unknown> = {
       pairingOrderAwayIds: nextPairingAway,
@@ -400,28 +367,41 @@ export async function deployCaptainTieLineup(
     batch.update(doc(targetDb, 'clubTies', tie.id), tieUpdates);
 
     boards.forEach((b) => {
-      batch.set(doc(targetDb, 'clubTies', tie.id, 'boards', b.id), {
-        id: b.id,
-        tieId: b.tieId,
-        boardNumber: b.boardNumber,
-        homePlayerId: b.homePlayerId,
-        homePlayerName: b.homePlayerName,
-        homePlayerUid: b.homePlayerUid ?? null,
-        awayPlayerId: b.awayPlayerId,
-        awayPlayerName: b.awayPlayerName,
-        awayPlayerUid: b.awayPlayerUid ?? null,
-        homeScore: null,
-        awayScore: null,
-        status: 'scheduled',
-        reportedByUid: null,
-        disputedByUid: null,
-        disputeReason: null,
-        proofSummary: null,
-        resolvedByUid: null,
-        winnerSide: null,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const boardRef = doc(targetDb, 'clubTies', tie.id, 'boards', b.id);
+      if (existingBoardIds.has(b.id)) {
+        batch.update(boardRef, {
+          homePlayerId: b.homePlayerId,
+          homePlayerName: b.homePlayerName,
+          homePlayerUid: b.homePlayerUid ?? null,
+          awayPlayerId: b.awayPlayerId,
+          awayPlayerName: b.awayPlayerName,
+          awayPlayerUid: b.awayPlayerUid ?? null,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(boardRef, {
+          id: b.id,
+          tieId: b.tieId,
+          boardNumber: b.boardNumber,
+          homePlayerId: b.homePlayerId,
+          homePlayerName: b.homePlayerName,
+          homePlayerUid: b.homePlayerUid ?? null,
+          awayPlayerId: b.awayPlayerId,
+          awayPlayerName: b.awayPlayerName,
+          awayPlayerUid: b.awayPlayerUid ?? null,
+          homeScore: null,
+          awayScore: null,
+          status: 'scheduled',
+          reportedByUid: null,
+          disputedByUid: null,
+          disputeReason: null,
+          proofSummary: null,
+          resolvedByUid: null,
+          winnerSide: null,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
     });
     await batch.commit();
     return { updatedTie, boards };
@@ -546,13 +526,17 @@ export async function confirmOrDisputeClubTieBoard(
       : null;
 
     if (action === 'confirm') {
-      await updateDoc(doc(targetDb, 'clubTies', tie.id), {
-        homeWins,
-        awayWins,
-        status: allDone ? 'COMPLETED' : tie.status,
-        winnerClubId,
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await updateDoc(doc(targetDb, 'clubTies', tie.id), {
+          homeWins,
+          awayWins,
+          status: allDone ? 'COMPLETED' : tie.status,
+          winnerClubId,
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-referee players cannot mutate aggregate parent tie tally; UI computes live tally from boards
+      }
     }
     return {
       updatedBoard,

@@ -19,7 +19,7 @@ export function ProfileSetupModal() {
   const [inGameName, setInGameName] = useState('');
   const [inGameUID, setInGameUID] = useState('');
   const [ovr, setOvr] = useState<number>(106);
-  const [clubId, setClubId] = useState('dhaka-titans');
+  const [clubId, setClubId] = useState('manchester-united');
   const [fbUrl, setFbUrl] = useState('');
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [leagueName, setLeagueName] = useState('');
@@ -32,7 +32,7 @@ export function ProfileSetupModal() {
     setInGameName(userProfile?.inGameName || authUser?.displayName || '');
     setInGameUID(userProfile?.inGameUID || '');
     setOvr(userProfile?.ovr || 106);
-    setClubId(userProfile?.clubId || userProfile?.selectedClubId || 'dhaka-titans');
+    setClubId(userProfile?.clubId || userProfile?.selectedClubId || 'manchester-united');
     setFbUrl(userProfile?.fbUrl || '');
     setWhatsappNumber(userProfile?.whatsappNumber || '');
     setLeagueName(userProfile?.leagueName || '');

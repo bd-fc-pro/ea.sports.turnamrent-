@@ -264,8 +264,8 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
               </h1>
 
               <p className="text-sm text-slate-200/90 max-w-xl leading-relaxed">
-                Six-player FC Mobile pro league. Command your Active 5, empower your Captain with
-                1.5x goal market value multipliers, and dominate live club transfers.
+                16-club · 6-player squad FC Mobile pro league synced across 4 Firestore pods. Command
+                your Active 5, empower your Captain with 1.5x multipliers, and dominate live transfers.
               </p>
 
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -406,7 +406,7 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
               </span>
             )}
           </div>
-          {mvpPlayer && (
+          {mvpPlayer ? (
             <>
               <div className="flex items-baseline justify-between gap-2">
                 <h2 className="text-xl font-black uppercase italic tracking-tight text-slate-900 dark:text-slate-50 truncate">
@@ -423,6 +423,10 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
                 </span>
               </div>
             </>
+          ) : (
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              No players registered yet. Add players from the Control Panel.
+            </div>
           )}
         </SurfaceCard>
 
@@ -439,7 +443,7 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
               </span>
             )}
           </div>
-          {goldenBoot && (
+          {goldenBoot ? (
             <>
               <div className="flex items-baseline justify-between gap-2">
                 <h2 className="text-xl font-black uppercase italic tracking-tight text-slate-900 dark:text-slate-50 truncate">
@@ -458,6 +462,10 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
                 </span>
               </div>
             </>
+          ) : (
+            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              No goals scored yet this season.
+            </div>
           )}
         </SurfaceCard>
       </section>
@@ -624,45 +632,51 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
             <StatusBadge tone="slate">{state.news.length} Updates</StatusBadge>
           </div>
 
-          <div className="space-y-3 max-h-[560px] overflow-y-auto pr-1">
-            {state.news.map((item) => {
-              const tone: BadgeTone =
-                item.type === 'TRANSFER'
-                  ? 'indigo'
-                  : item.type === 'MARKET'
-                  ? 'emerald'
-                  : item.type === 'WINDOW'
-                  ? 'amber'
-                  : 'violet';
+          {state.news.length === 0 ? (
+            <div className="nm-inset rounded-2xl p-8 text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+              No league news or transfer updates yet.
+            </div>
+          ) : (
+            <div className="space-y-3 max-h-[560px] overflow-y-auto pr-1">
+              {state.news.map((item) => {
+                const tone: BadgeTone =
+                  item.type === 'TRANSFER'
+                    ? 'indigo'
+                    : item.type === 'MARKET'
+                    ? 'emerald'
+                    : item.type === 'WINDOW'
+                    ? 'amber'
+                    : 'violet';
 
-              return (
-                <article
-                  key={item.id}
-                  className="nm-inset rounded-2xl p-3.5 space-y-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <StatusBadge tone={tone}>{item.type}</StatusBadge>
-                      <span className="text-[10px] font-bold text-slate-400">
-                        {item.timestamp}
-                      </span>
+                return (
+                  <article
+                    key={item.id}
+                    className="nm-inset rounded-2xl p-3.5 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <StatusBadge tone={tone}>{item.type}</StatusBadge>
+                        <span className="text-[10px] font-bold text-slate-400">
+                          {item.timestamp}
+                        </span>
+                      </div>
+                      {item.highlightValue && (
+                        <span className="font-mono text-xs font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                          {item.highlightValue}
+                        </span>
+                      )}
                     </div>
-                    {item.highlightValue && (
-                      <span className="font-mono text-xs font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                        {item.highlightValue}
-                      </span>
-                    )}
-                  </div>
-                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 leading-snug">
-                    {item.headline}
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                    {item.detail}
-                  </p>
-                </article>
-              );
-            })}
-          </div>
+                    <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 leading-snug">
+                      {item.headline}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                      {item.detail}
+                    </p>
+                  </article>
+                );
+              })}
+            </div>
+          )}
         </SurfaceCard>
       </section>
     </div>

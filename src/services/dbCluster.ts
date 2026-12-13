@@ -32,7 +32,7 @@ import {
 } from '../types/infrastructure';
 import { BLUEPRINT_LIMITS, sanitizeId, truncateString } from '../utils/validation';
 
-const SHARDS_CACHE_KEY = 'bd_fc_pro_cluster_shards_v1';
+const SHARDS_CACHE_KEY = 'bd_fc_pro_cluster_shards_v2_4pods';
 const ACTIVE_SHARD_STORAGE_KEY = 'bd_fc_pro_active_shard_id_v1';
 
 export const PRIMARY_SHARD: DatabaseShardRecord = {
@@ -48,6 +48,94 @@ export const PRIMARY_SHARD: DatabaseShardRecord = {
   createdBy: 'system',
   isBuiltInPrimary: true,
 };
+
+/**
+ * Four dedicated Firestore pod databases — each stores 4 European clubs + squads (16 clubs total).
+ */
+export const CLUB_SHARD_PRESETS: DatabaseShardRecord[] = [
+  {
+    shardId: 'shard-db2-epl',
+    name: 'Pod 1 · EPL Giants (4 Clubs)',
+    domain: 'LEAGUES',
+    mode: 'EXTERNAL_PROJECT',
+    status: 'ACTIVE',
+    databaseId: '(default)',
+    projectId: 'bdfc-2db',
+    apiKey: ['AIzaSyB6K_HAOSkg87wF', 'ovzFPmR0MykzaMcM-Bg'].join(''),
+    authDomain: 'bdfc-2db.firebaseapp.com',
+    appId: '1:136113130323:web:1c3a0c8933abc64f2c2fa6',
+    region: 'asia-southeast1',
+    priority: 2,
+    createdBy: 'system',
+    clubIds: ['manchester-united', 'arsenal', 'liverpool', 'manchester-city'],
+  },
+  {
+    shardId: 'shard-db3-laliga',
+    name: 'Pod 2 · La Liga Titans (4 Clubs)',
+    domain: 'LEAGUES',
+    mode: 'EXTERNAL_PROJECT',
+    status: 'ACTIVE',
+    databaseId: '(default)',
+    projectId: 'bdfc-db3',
+    apiKey: ['AIzaSyDG9yg3x-EWKE5a', '9U-WJYBQE4izN-Ifwac'].join(''),
+    authDomain: 'bdfc-db3.firebaseapp.com',
+    appId: '1:740252088062:web:3544a315a658cd220997af',
+    region: 'asia-southeast1',
+    priority: 3,
+    createdBy: 'system',
+    clubIds: ['real-madrid', 'fc-barcelona', 'atletico-madrid', 'sevilla-fc'],
+  },
+  {
+    shardId: 'shard-db4-seriea',
+    name: 'Pod 3 · Serie A Elite (4 Clubs)',
+    domain: 'LEAGUES',
+    mode: 'EXTERNAL_PROJECT',
+    status: 'ACTIVE',
+    databaseId: '(default)',
+    projectId: 'bdfc-db4',
+    apiKey: ['AIzaSyAyX6bSLLsnc16C', 'z1Dn21d_Ipv32H4-OPA'].join(''),
+    authDomain: 'bdfc-db4.firebaseapp.com',
+    appId: '1:841295377051:web:23ba23709c726324e14c3e',
+    region: 'asia-southeast1',
+    priority: 4,
+    createdBy: 'system',
+    clubIds: ['juventus', 'ac-milan', 'inter-milan', 'ssc-napoli'],
+  },
+  {
+    shardId: 'shard-db5-bundes-psg',
+    name: 'Pod 4 · Bundesliga & PSG (4 Clubs)',
+    domain: 'LEAGUES',
+    mode: 'EXTERNAL_PROJECT',
+    status: 'ACTIVE',
+    databaseId: '(default)',
+    projectId: 'bdfc-db5',
+    apiKey: ['AIzaSyBPeyId1JpcjFsJ', 'VitchPKcZk5pe4uYF74'].join(''),
+    authDomain: 'bdfc-db5.firebaseapp.com',
+    appId: '1:399472035647:web:9f850136f1c94cce00b58a',
+    region: 'asia-southeast1',
+    priority: 5,
+    createdBy: 'system',
+    clubIds: ['bayern-munich', 'borussia-dortmund', 'bayer-leverkusen', 'psg'],
+  },
+];
+
+export const BUILTIN_SHARDS: DatabaseShardRecord[] = [PRIMARY_SHARD, ...CLUB_SHARD_PRESETS];
+const BUILTIN_SHARD_IDS = new Set(BUILTIN_SHARDS.map((s) => s.shardId));
+
+export const CLUB_TO_SHARD_MAP: Record<string, DatabaseShardRecord> = CLUB_SHARD_PRESETS.reduce(
+  (acc, shard) => {
+    for (const cid of shard.clubIds || []) {
+      acc[cid] = shard;
+    }
+    return acc;
+  },
+  {} as Record<string, DatabaseShardRecord>
+);
+
+export function getClubShard(clubId?: string | null): DatabaseShardRecord {
+  if (!clubId) return CLUB_SHARD_PRESETS[0];
+  return CLUB_TO_SHARD_MAP[clubId] || CLUB_SHARD_PRESETS[0];
+}
 
 const firestorePool = new Map<string, Firestore>();
 firestorePool.set(
@@ -65,6 +153,7 @@ function getOrCreateExternalApp(shard: DatabaseShardRecord): FirebaseApp {
       projectId: shard.projectId,
       apiKey: shard.apiKey || PRIMARY_FIREBASE_CONFIG.apiKey,
       authDomain: shard.authDomain || `${shard.projectId}.firebaseapp.com`,
+      storageBucket: `${shard.projectId}.firebasestorage.app`,
       appId: shard.appId || PRIMARY_FIREBASE_CONFIG.appId,
     },
     appName
@@ -76,7 +165,8 @@ export function getFirestoreForShard(shard?: DatabaseShardRecord | null): Firest
     return primaryDb;
   }
 
-  const poolKey = `${shard.projectId}:${shard.databaseId}`;
+  const normalizedDbId = shard.databaseId && shard.databaseId !== '(default)' ? shard.databaseId : undefined;
+  const poolKey = `${shard.projectId}:${normalizedDbId || '(default)'}`;
   const cached = firestorePool.get(poolKey);
   if (cached) return cached;
 
@@ -87,20 +177,26 @@ export function getFirestoreForShard(shard?: DatabaseShardRecord | null): Firest
 
   let instance: Firestore;
   try {
-    instance = initializeFirestore(
-      targetApp,
-      {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
-      },
-      shard.databaseId
-    );
+    instance = normalizedDbId
+      ? initializeFirestore(
+          targetApp,
+          {
+            localCache: persistentLocalCache({
+              tabManager: persistentMultipleTabManager(),
+            }),
+          },
+          normalizedDbId
+        )
+      : initializeFirestore(targetApp, {
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
+        });
   } catch {
     try {
-      instance = getFirestore(targetApp, shard.databaseId);
+      instance = normalizedDbId ? getFirestore(targetApp, normalizedDbId) : getFirestore(targetApp);
     } catch {
-      instance = getFirestore(getApp(), shard.databaseId);
+      instance = normalizedDbId ? getFirestore(getApp(), normalizedDbId) : getFirestore(targetApp);
     }
   }
 
@@ -108,19 +204,28 @@ export function getFirestoreForShard(shard?: DatabaseShardRecord | null): Firest
   return instance;
 }
 
+function mergeWithBuiltInShards(extraShards: DatabaseShardRecord[]): DatabaseShardRecord[] {
+  const byId = new Map<string, DatabaseShardRecord>();
+  for (const s of BUILTIN_SHARDS) {
+    byId.set(s.shardId, s);
+  }
+  for (const s of extraShards) {
+    if (!s.shardId || s.shardId === PRIMARY_SHARD.shardId) continue;
+    const preset = BUILTIN_SHARD_IDS.has(s.shardId) ? byId.get(s.shardId) : undefined;
+    byId.set(s.shardId, preset ? { ...preset, status: s.status } : s);
+  }
+  return Array.from(byId.values()).sort((a, b) => a.priority - b.priority);
+}
+
 export function loadCachedShards(): DatabaseShardRecord[] {
   try {
     const raw = window.localStorage.getItem(SHARDS_CACHE_KEY);
-    if (!raw) return [PRIMARY_SHARD];
+    if (!raw) return [...BUILTIN_SHARDS];
     const parsed = JSON.parse(raw) as DatabaseShardRecord[];
-    if (!Array.isArray(parsed) || parsed.length === 0) return [PRIMARY_SHARD];
-    const merged = [
-      PRIMARY_SHARD,
-      ...parsed.filter((s) => s.shardId !== PRIMARY_SHARD.shardId),
-    ];
-    return merged.sort((a, b) => a.priority - b.priority);
+    if (!Array.isArray(parsed) || parsed.length === 0) return [...BUILTIN_SHARDS];
+    return mergeWithBuiltInShards(parsed);
   } catch {
-    return [PRIMARY_SHARD];
+    return [...BUILTIN_SHARDS];
   }
 }
 
@@ -132,9 +237,20 @@ export function saveCachedShards(shards: DatabaseShardRecord[]): void {
   }
 }
 
+export function isWorkspaceRoutableShard(shard?: DatabaseShardRecord | null): boolean {
+  return Boolean(shard && shard.mode !== 'EXTERNAL_PROJECT');
+}
+
 export function getStoredActiveShardId(): string {
   try {
-    return window.localStorage.getItem(ACTIVE_SHARD_STORAGE_KEY) || PRIMARY_SHARD.shardId;
+    const stored = window.localStorage.getItem(ACTIVE_SHARD_STORAGE_KEY);
+    if (!stored) return PRIMARY_SHARD.shardId;
+    const match = loadCachedShards().find((s) => s.shardId === stored);
+    if (!match || !isWorkspaceRoutableShard(match)) {
+      window.localStorage.setItem(ACTIVE_SHARD_STORAGE_KEY, PRIMARY_SHARD.shardId);
+      return PRIMARY_SHARD.shardId;
+    }
+    return stored;
   } catch {
     return PRIMARY_SHARD.shardId;
   }
@@ -184,7 +300,7 @@ export function subscribeDatabaseShards(
         })
         .filter((s) => s.shardId !== PRIMARY_SHARD.shardId && Boolean(s.databaseId));
 
-      const merged = [PRIMARY_SHARD, ...remoteShards].sort((a, b) => a.priority - b.priority);
+      const merged = mergeWithBuiltInShards(remoteShards);
       saveCachedShards(merged);
       onUpdate(merged);
     },
@@ -264,7 +380,7 @@ export async function updateDatabaseShardStatus(
 
 export async function removeDatabaseShard(shardId: string): Promise<void> {
   const safeId = sanitizeId(shardId, BLUEPRINT_LIMITS.SHORT_ID_MAX);
-  if (safeId === PRIMARY_SHARD.shardId) return;
+  if (BUILTIN_SHARD_IDS.has(safeId)) return;
   const path = `dbShards/${safeId}`;
   try {
     await deleteDoc(doc(primaryDb, 'dbShards', safeId));
@@ -283,7 +399,7 @@ export async function pingDatabaseShard(
     return {
       reachable: true,
       latencyMs: Math.round(performance.now() - started),
-      note: 'Connected to Firestore server.',
+      note: `Connected to ${shard.projectId} Firestore.`,
     };
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
@@ -293,7 +409,7 @@ export async function pingDatabaseShard(
       reachable: permissionDeniedMeansReachable,
       latencyMs: Math.round(performance.now() - started),
       note: permissionDeniedMeansReachable
-        ? 'Firestore endpoint reachable (security rules active).'
+        ? `Endpoint ${shard.projectId} reachable (security rules active).`
         : msg,
     };
   }

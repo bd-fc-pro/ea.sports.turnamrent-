@@ -103,6 +103,7 @@ export interface DatabaseShardRecord {
   priority: number;
   createdBy: string;
   isBuiltInPrimary?: boolean;
+  clubIds?: string[];
 }
 
 export interface LeagueRevisions {

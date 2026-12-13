@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   Building2,
   Check,
   Crown,
+  Database,
   Inbox,
-  Send,
+  Search,
   ShieldCheck,
   Swords,
   Tag,
@@ -34,13 +35,31 @@ interface MyClubViewProps {
   onNavigate: (tab: NavTab) => void;
 }
 
+type PodFilterId =
+  | 'ALL'
+  | 'shard-db2-epl'
+  | 'shard-db3-laliga'
+  | 'shard-db4-seriea'
+  | 'shard-db5-bundes-psg';
+
+const POD_FILTERS: { id: PodFilterId; label: string; dbTag: string }[] = [
+  { id: 'ALL', label: 'All 16 Clubs', dbTag: '4 DBs' },
+  { id: 'shard-db2-epl', label: 'Pod 1 · EPL', dbTag: 'bdfc-2db' },
+  { id: 'shard-db3-laliga', label: 'Pod 2 · La Liga', dbTag: 'bdfc-db3' },
+  { id: 'shard-db4-seriea', label: 'Pod 3 · Serie A', dbTag: 'bdfc-db4' },
+  { id: 'shard-db5-bundes-psg', label: 'Pod 4 · Bundes & PSG', dbTag: 'bdfc-db5' },
+];
+
 export function MyClubView({ onNavigate }: MyClubViewProps) {
   const {
     state,
     userClub,
     authUser,
+    userProfile,
     canManageClubOps,
     canDeployLineups,
+    canManageSystem,
+    setUserClubId,
     buyOrClaimClub,
     delegateClubCaptain,
     setCaptain,
@@ -52,6 +71,9 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
     respondToOffer,
   } = useLeague();
 
+  const [selectedClubId, setSelectedClubId] = useState<string>(userClub.id);
+  const [podFilter, setPodFilter] = useState<PodFilterId>('ALL');
+  const [clubSearch, setClubSearch] = useState('');
   const [pitchImgFailed, setPitchImgFailed] = useState(false);
   const [swapTargetId, setSwapTargetId] = useState<string>('');
   const [inboxTab, setInboxTab] = useState<'incoming' | 'outgoing'>('incoming');
@@ -66,30 +88,68 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
     userClub.captainId || userClub.activePlayerIds[0] || ''
   );
 
-  const activePlayers = userClub.activePlayerIds
+  const displayedClub = useMemo(
+    () => state.clubs.find((c) => c.id === selectedClubId) || userClub,
+    [selectedClubId, state.clubs, userClub]
+  );
+
+  const filteredClubs = useMemo(() => {
+    const q = clubSearch.trim().toLowerCase();
+    return state.clubs.filter((club) => {
+      if (podFilter !== 'ALL' && club.shardId !== podFilter) return false;
+      if (!q) return true;
+      return (
+        club.name.toLowerCase().includes(q) ||
+        club.shortCode.toLowerCase().includes(q) ||
+        club.city.toLowerCase().includes(q) ||
+        (club.databaseProjectId || '').toLowerCase().includes(q)
+      );
+    });
+  }, [clubSearch, podFilter, state.clubs]);
+
+  const handleSelectClub = (clubId: string) => {
+    setSelectedClubId(clubId);
+    const target = state.clubs.find((c) => c.id === clubId);
+    if (target) {
+      setCaptainModeInput(target.captainMode || 'SQUAD_PLAYER');
+      setCaptainPlayerInput(target.captainId || target.activePlayerIds[0] || '');
+    }
+    const isLockedToOtherClub = Boolean(
+      authUser &&
+        userProfile?.assignedClubId &&
+        userProfile.assignedClubId !== clubId &&
+        !canManageSystem
+    );
+    if (!isLockedToOtherClub) {
+      setUserClubId(clubId);
+    }
+  };
+
+  const activePlayers = displayedClub.activePlayerIds
     .map((id) => state.players.find((p) => p.id === id))
     .filter((p): p is Player => Boolean(p));
 
-  const benchPlayer = userClub.benchPlayerId
-    ? state.players.find((p) => p.id === userClub.benchPlayerId) || null
+  const benchPlayer = displayedClub.benchPlayerId
+    ? state.players.find((p) => p.id === displayedClub.benchPlayerId) || null
     : null;
 
-  const squadCount = getClubSquadCount(userClub);
-  const totalSquadValue = getClubTotalSquadValue(userClub.id, state.players);
+  const squadPlayers = [...activePlayers, ...(benchPlayer ? [benchPlayer] : [])];
+  const squadCount = getClubSquadCount(displayedClub);
+  const totalSquadValue = getClubTotalSquadValue(displayedClub.id, state.players);
 
-  const incomingOffers = state.offers.filter((o) => o.toClubId === userClub.id);
-  const outgoingOffers = state.offers.filter((o) => o.fromClubId === userClub.id);
+  const incomingOffers = state.offers.filter((o) => o.toClubId === displayedClub.id);
+  const outgoingOffers = state.offers.filter((o) => o.fromClubId === displayedClub.id);
   const pendingIncomingCount = incomingOffers.filter((o) => o.status === 'PENDING').length;
 
   const handleBenchSwap = () => {
     if (!benchPlayer) return;
     if (activePlayers.length < MAX_ACTIVE_SIZE) {
-      promoteBenchToActive(userClub.id);
+      promoteBenchToActive(displayedClub.id);
       return;
     }
     const targetId = swapTargetId || activePlayers[0]?.id;
     if (targetId) {
-      swapBenchWithActive(userClub.id, targetId);
+      swapBenchWithActive(displayedClub.id, targetId);
       setSwapTargetId('');
     }
   };
@@ -113,45 +173,166 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
     setListingCandidate(null);
   };
 
-  const handleSimulateRivalDecision = (offerId: string) => {
-    const offer = state.offers.find((o) => o.id === offerId);
-    if (!offer || offer.status !== 'PENDING') return;
-    const targetPlayer = state.players.find((p) => p.id === offer.playerId);
-    if (!targetPlayer) return;
-    const threshold =
-      targetPlayer.listedForSale && targetPlayer.askingPrice
-        ? targetPlayer.askingPrice * 0.92
-        : targetPlayer.marketValue * 1.02;
-    const decision = offer.offerAmount >= threshold ? 'ACCEPTED' : 'REJECTED';
-    respondToOffer(offerId, decision);
-  };
-
   return (
     <div className="space-y-7">
-      {/* Club Header & Financial KPIs */}
+      {/* Official 16 Clubs Directory */}
+      <SurfaceCard className="p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-[#ff7a45]">
+                Official Club Registry
+              </span>
+              <StatusBadge tone="indigo">
+                <Database className="w-3 h-3" />
+                {state.clubs.length} Clubs · 4 Firestore Pods
+              </StatusBadge>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-black uppercase italic tracking-tighter text-slate-900 dark:text-slate-50 mt-0.5">
+              Clubs Directory
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Select any of the 16 official clubs below to inspect squad slots, ownership, and pod storage.
+            </p>
+          </div>
+
+          <div className="relative w-full lg:w-72 shrink-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={clubSearch}
+              onChange={(e) => setClubSearch(e.target.value)}
+              placeholder="Search 16 clubs or pod DB..."
+              aria-label="Search clubs"
+              className="w-full h-11 pl-10 pr-4 rounded-2xl nm-input text-xs font-semibold"
+            />
+          </div>
+        </div>
+
+        {/* 4-Pod Filter Bar */}
+        <div className="nm-inset rounded-2xl p-1.5 flex items-center gap-1.5 overflow-x-auto">
+          {POD_FILTERS.map((tab) => {
+            const active = podFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setPodFilter(tab.id)}
+                className={`px-3.5 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer active:scale-95 flex items-center gap-1.5 ${
+                  active
+                    ? 'bg-gradient-to-r from-indigo-600 to-violet-600 dark:from-[#ff7a45] dark:via-[#ec4899] dark:to-[#8b5cf6] text-white shadow-md'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`font-mono text-[9px] px-1.5 py-0.5 rounded-md ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : 'bg-slate-200/70 dark:bg-white/10 text-slate-500 dark:text-slate-300'
+                  }`}
+                >
+                  {tab.dbTag}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 16 Clubs Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          {filteredClubs.map((club) => {
+            const isSelected = club.id === displayedClub.id;
+            const rosterCount = getClubSquadCount(club);
+            return (
+              <button
+                key={club.id}
+                type="button"
+                onClick={() => handleSelectClub(club.id)}
+                className={`text-left rounded-2xl p-3.5 transition-all cursor-pointer active:scale-[0.98] ${
+                  isSelected
+                    ? 'nm-flat ring-2 ring-indigo-500/70 dark:ring-[#ff7a45]/80'
+                    : 'nm-inset hover:ring-1 hover:ring-indigo-400/40 dark:hover:ring-white/20'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <ClubCrest
+                      shortCode={club.shortCode}
+                      accentColor={club.accentColor}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-sm font-black uppercase italic tracking-tight text-slate-900 dark:text-white truncate">
+                        {club.name}
+                      </div>
+                      <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 truncate">
+                        {club.city} · {club.shortCode}
+                      </div>
+                    </div>
+                  </div>
+                  {isSelected && (
+                    <span className="shrink-0 w-2.5 h-2.5 rounded-full bg-indigo-600 dark:bg-[#ff7a45]" />
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-white/10 text-[10px] font-mono">
+                  <span className="font-bold text-slate-600 dark:text-slate-300">
+                    {club.databaseProjectId || 'primary'}
+                  </span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Squad <strong className="text-slate-900 dark:text-white">{rosterCount}/6</strong>
+                  </span>
+                  <span className="font-black text-emerald-600 dark:text-emerald-400">
+                    {formatMoney(club.budget)}
+                  </span>
+                </div>
+
+                <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
+                  <span className="truncate">Mgr: {club.managerName}</span>
+                  {club.ownerUid ? (
+                    <span className="text-emerald-600 dark:text-emerald-400 font-black uppercase">
+                      Claimed
+                    </span>
+                  ) : (
+                    <span className="text-slate-400 font-bold uppercase">Open</span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </SurfaceCard>
+
+      {/* Selected Club Header & Financial KPIs */}
       <SurfaceCard className="p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="flex items-center gap-4">
             <ClubCrest
-              shortCode={userClub.shortCode}
-              accentColor={userClub.accentColor}
+              shortCode={displayedClub.shortCode}
+              accentColor={displayedClub.accentColor}
               size="lg"
             />
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-[#ff7a45]">
-                  Manager: {userClub.managerName} · {userClub.city}
+                  Manager: {displayedClub.managerName} · {displayedClub.city}
                 </span>
-                {userClub.ownerUid && (
+                {displayedClub.ownerUid && (
                   <StatusBadge tone="emerald">
                     <ShieldCheck className="w-3 h-3" />
-                    {authUser && userClub.ownerUid === authUser.uid ? 'Owned By You' : 'Managed Club'}
+                    {authUser && displayedClub.ownerUid === authUser.uid
+                      ? 'Owned By You'
+                      : 'Managed Club'}
                   </StatusBadge>
                 )}
+                {displayedClub.databaseProjectId && (
+                  <StatusBadge tone="indigo">DB: {displayedClub.databaseProjectId}</StatusBadge>
+                )}
               </div>
-              <h1 className="text-2xl sm:text-4xl font-black uppercase italic tracking-tighter text-slate-900 dark:text-slate-50 leading-tight mt-0.5">
-                {userClub.name}
-              </h1>
+              <h2 className="text-2xl sm:text-4xl font-black uppercase italic tracking-tighter text-slate-900 dark:text-slate-50 leading-tight mt-0.5">
+                {displayedClub.name}
+              </h2>
             </div>
           </div>
 
@@ -161,7 +342,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                 Budget
               </div>
               <div className="font-mono text-base sm:text-xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
-                {formatMoney(userClub.budget)}
+                {formatMoney(displayedClub.budget)}
               </div>
             </div>
             <div className="nm-inset rounded-2xl px-4 py-3 text-center">
@@ -208,14 +389,16 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                   Club Captain Governance
                 </div>
                 <div className="text-slate-500 dark:text-slate-400">
-                  {userClub.captainMode === 'MANAGER'
+                  {squadPlayers.length === 0
+                    ? 'Add players to this club squad to appoint a Captain'
+                    : displayedClub.captainMode === 'MANAGER'
                     ? 'Manager is playing & leading as Captain'
                     : 'Delegated to Squad Player Captain (Manager stays non-playing)'}
                 </div>
               </div>
             </div>
 
-            {canManageClubOps && (
+            {canManageClubOps && squadPlayers.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 <select
                   value={captainModeInput}
@@ -228,18 +411,15 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                 </select>
                 <select
                   value={
-                    captainPlayerInput &&
-                    [...activePlayers, ...(benchPlayer ? [benchPlayer] : [])].some(
-                      (p) => p.id === captainPlayerInput
-                    )
+                    captainPlayerInput && squadPlayers.some((p) => p.id === captainPlayerInput)
                       ? captainPlayerInput
-                      : activePlayers[0]?.id || benchPlayer?.id || ''
+                      : squadPlayers[0]?.id || ''
                   }
                   onChange={(e) => setCaptainPlayerInput(e.target.value)}
                   aria-label="Select squad player as Captain"
                   className="h-9 px-2.5 rounded-xl nm-input text-[10px] font-bold cursor-pointer max-w-[140px]"
                 >
-                  {[...activePlayers, ...(benchPlayer ? [benchPlayer] : [])].map((p) => (
+                  {squadPlayers.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.shortName} ({p.ovr})
                     </option>
@@ -249,9 +429,12 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                   size="xs"
                   variant="premium"
                   onClick={() => {
-                    const targetId = captainPlayerInput || activePlayers[0]?.id || benchPlayer?.id;
+                    const targetId =
+                      captainPlayerInput && squadPlayers.some((p) => p.id === captainPlayerInput)
+                        ? captainPlayerInput
+                        : squadPlayers[0]?.id;
                     if (targetId) {
-                      delegateClubCaptain(userClub.id, captainModeInput, targetId);
+                      delegateClubCaptain(displayedClub.id, captainModeInput, targetId);
                     }
                   }}
                 >
@@ -299,12 +482,12 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
 
           <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
             {activePlayers.map((player) => {
-              const isCaptain = userClub.captainId === player.id;
+              const isCaptain = displayedClub.captainId === player.id;
               return (
                 <PlayerCard
                   key={player.id}
                   player={player}
-                  club={userClub}
+                  club={displayedClub}
                   isCaptain={isCaptain}
                   compact
                   actions={
@@ -314,7 +497,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                           size="xs"
                           variant={isCaptain ? 'premium' : 'secondary'}
                           disabled={isCaptain}
-                          onClick={() => setCaptain(userClub.id, player.id)}
+                          onClick={() => setCaptain(displayedClub.id, player.id)}
                           className="w-full px-2"
                         >
                           <Crown className="w-3 h-3 shrink-0" />
@@ -325,8 +508,8 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                           variant="secondary"
                           onClick={() =>
                             benchPlayer
-                              ? swapBenchWithActive(userClub.id, player.id)
-                              : moveActiveToBench(userClub.id, player.id)
+                              ? swapBenchWithActive(displayedClub.id, player.id)
+                              : moveActiveToBench(displayedClub.id, player.id)
                           }
                           className="w-full px-2"
                         >
@@ -371,7 +554,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                   className="rounded-[2rem] border-2 border-dashed border-white/25 bg-white/[0.05] backdrop-blur-md p-5 flex flex-col items-center justify-center text-center gap-3 min-h-[210px]"
                 >
                   <span className="text-[10px] font-black uppercase tracking-widest text-slate-300">
-                    Open Active Slot
+                    Open Active Slot #{activePlayers.length + i + 1}
                   </span>
                   <Button size="sm" variant="primary" onClick={() => onNavigate('market')}>
                     <UserPlus className="w-3.5 h-3.5" />
@@ -407,7 +590,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
           {benchPlayer ? (
             <PlayerCard
               player={benchPlayer}
-              club={userClub}
+              club={displayedClub}
               isBench
               actions={
                 <div className="w-full space-y-2.5">
@@ -422,7 +605,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                         {activePlayers.map((ap) => (
                           <option key={ap.id} value={ap.id}>
                             Swap with {ap.shortName} ({ap.ovr} {ap.position})
-                            {userClub.captainId === ap.id ? ' [C]' : ''}
+                            {displayedClub.captainId === ap.id ? ' [C]' : ''}
                           </option>
                         ))}
                       </select>
@@ -462,7 +645,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                 Bench Slot Open ({squadCount}/6)
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
-                You have an available 6th roster slot. Visit the Transfer Market to sign a Free Agent or bid on a rival star.
+                Add registered players to your club from the Transfer Market or Admin Control Panel.
               </p>
               <Button size="sm" variant="primary" onClick={() => onNavigate('market')}>
                 <UserPlus className="w-4 h-4" />
@@ -518,7 +701,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
           {inboxTab === 'incoming' ? (
             incomingOffers.length === 0 ? (
               <div className="nm-inset rounded-2xl py-10 px-4 text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                No incoming transfer bids for {userClub.name} yet. List a player for sale to attract rival offers.
+                No incoming transfer bids for {displayedClub.name} yet.
               </div>
             ) : (
               <div className="space-y-3">
@@ -589,7 +772,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
             )
           ) : outgoingOffers.length === 0 ? (
             <div className="nm-inset rounded-2xl py-10 px-4 text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              You have not sent any outgoing transfer bids yet.
+              No outgoing transfer bids from {displayedClub.name} yet.
             </div>
           ) : (
             <div className="space-y-3">
@@ -630,15 +813,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                     </div>
 
                     {offer.status === 'PENDING' ? (
-                      <Button
-                        size="xs"
-                        variant="secondary"
-                        disabled={!state.transferWindowOpen}
-                        onClick={() => handleSimulateRivalDecision(offer.id)}
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        Simulate Reply
-                      </Button>
+                      <StatusBadge tone="amber">Pending Reply</StatusBadge>
                     ) : (
                       <StatusBadge tone={offer.status === 'ACCEPTED' ? 'emerald' : 'rose'}>
                         {offer.status}
@@ -746,12 +921,12 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
         open={claimModalOpen}
         onClose={() => setClaimModalOpen(false)}
         title="Club Acquisition & Ownership"
-        subtitle="Club Managers can acquire a club ($5.0M franchise fee) to manage transfers and appoint Captains."
+        subtitle="Club Managers can acquire any of the 16 official clubs ($5.0M franchise fee) to manage transfers and appoint Captains."
         maxWidthClass="max-w-xl"
       >
         <div className="space-y-3 max-h-[65vh] overflow-y-auto pr-1">
           {state.clubs.map((club) => {
-            const isCurrent = club.id === userClub.id;
+            const isCurrent = club.id === displayedClub.id;
             const rosterCount = getClubSquadCount(club);
             const takeoverFee = club.ownerUid ? 0 : 5;
             return (
@@ -772,7 +947,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                       {club.name} ({club.shortCode})
                     </div>
                     <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                      Budget: {formatMoney(club.budget)} · Squad: {rosterCount}/6 · Mgr: {club.managerName}
+                      DB: {club.databaseProjectId || 'primary'} · Budget: {formatMoney(club.budget)} · Squad: {rosterCount}/6
                     </div>
                   </div>
                 </div>
@@ -782,6 +957,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                   onClick={() => {
                     const res = buyOrClaimClub(club.id, takeoverFee);
                     if (res.ok) {
+                      setSelectedClubId(club.id);
                       setClaimModalOpen(false);
                     }
                   }}

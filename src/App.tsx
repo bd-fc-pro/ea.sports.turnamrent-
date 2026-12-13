@@ -25,6 +25,7 @@ import { StandingsView } from './views/StandingsView';
 import { TransferMarketView } from './views/TransferMarketView';
 import { MyClubView } from './views/MyClubView';
 import { AdminPanelView } from './views/AdminPanelView';
+import { ProfileView } from './views/ProfileView';
 
 function LeagueShell() {
   const { state, userClub } = useLeague();
@@ -91,6 +92,7 @@ function LeagueShell() {
                 onClearPreselectedMatch={() => setPreselectedMatchId(null)}
               />
             )}
+            {activeTab === 'profile' && <ProfileView onNavigate={handleNavigate} />}
           </motion.div>
         </AnimatePresence>
       </main>

@@ -11,9 +11,11 @@ import {
   Moon,
   RefreshCw,
   Shield,
+  ShoppingBag,
   SlidersHorizontal,
   Sun,
   Swords,
+  Trophy,
   UserCog,
   X,
 } from 'lucide-react';
@@ -33,13 +35,14 @@ interface TopNavProps {
 }
 
 const TAB_TITLES: Record<NavTab, string> = {
-  arena: 'BD FC PRO · ARENA',
-  tournaments: 'ARENA CUPS & BRACKETS',
-  'my-matches': 'H2H MY MATCHES',
+  arena: 'BD FC PRO · HOME',
+  tournaments: 'TOURNAMENTS',
+  'my-matches': 'MY MATCHES',
   standings: 'TABLE & FIXTURES',
   market: 'TRANSFER MARKET',
-  'my-club': 'MY CLUB SQUAD',
-  admin: 'ADMIN MATCH HUB',
+  'my-club': 'CLUB & SQUAD',
+  admin: 'CONTROL PANEL',
+  profile: 'PLAYER PROFILE',
 };
 
 export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
@@ -68,7 +71,9 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [headerVisible, setHeaderVisible] = useState(true);
   const notifRef = useRef<HTMLDivElement>(null);
+  const lastScrollYRef = useRef(0);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -80,6 +85,28 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
+  useEffect(() => {
+    lastScrollYRef.current = Math.max(0, window.scrollY);
+    const onScroll = () => {
+      const currentY = Math.max(0, window.scrollY);
+      if (drawerOpen || notifOpen || currentY <= 24) {
+        setHeaderVisible(true);
+        lastScrollYRef.current = currentY;
+        return;
+      }
+      const delta = currentY - lastScrollYRef.current;
+      if (delta > 6) {
+        setHeaderVisible(false);
+        lastScrollYRef.current = currentY;
+      } else if (delta < -6) {
+        setHeaderVisible(true);
+        lastScrollYRef.current = currentY;
+      }
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [drawerOpen, notifOpen]);
+
   const pendingIncoming = state.offers.filter(
     (o) => o.toClubId === userClub.id && o.status === 'PENDING'
   );
@@ -87,8 +114,24 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
 
   return (
     <>
-      <header className="fixed top-3.5 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] max-w-5xl">
-        <div className="nm-flat rounded-full border-2 border-white/50 dark:border-white/15 px-3 sm:px-4 h-16 flex items-center justify-between gap-3">
+      <header className="fixed top-3.5 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] max-w-5xl pointer-events-none">
+        <motion.div
+          initial={false}
+          animate={{
+            y: headerVisible ? 0 : -96,
+            opacity: headerVisible ? 1 : 0,
+            scale: headerVisible ? 1 : 0.94,
+          }}
+          transition={{
+            type: 'spring',
+            stiffness: 280,
+            damping: 26,
+            mass: 0.85,
+          }}
+          className={`nm-flat rounded-full border-2 border-white/50 dark:border-white/15 px-3 sm:px-4 h-16 flex items-center justify-between gap-3 will-change-transform ${
+            headerVisible ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+        >
           {/* Left: Pure White Rounded-Square Brand Icon Badge */}
           <button
             type="button"
@@ -199,7 +242,7 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
               <Menu className="w-4 h-4" />
             </button>
           </div>
-        </div>
+        </motion.div>
       </header>
 
       {/* Solid Opaque Slide-Out Manager & Admin Drawer */}
@@ -252,6 +295,28 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
               <div className="grid grid-cols-2 gap-2">
                 <Button
                   size="sm"
+                  variant={activeTab === 'standings' ? 'primary' : 'secondary'}
+                  onClick={() => {
+                    onSelectTab('standings');
+                    setDrawerOpen(false);
+                  }}
+                >
+                  <Trophy className="w-3.5 h-3.5" />
+                  League Table
+                </Button>
+                <Button
+                  size="sm"
+                  variant={activeTab === 'market' ? 'primary' : 'secondary'}
+                  onClick={() => {
+                    onSelectTab('market');
+                    setDrawerOpen(false);
+                  }}
+                >
+                  <ShoppingBag className="w-3.5 h-3.5" />
+                  Market
+                </Button>
+                <Button
+                  size="sm"
                   variant={activeTab === 'tournaments' ? 'primary' : 'secondary'}
                   onClick={() => {
                     onSelectTab('tournaments');
@@ -259,7 +324,7 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                   }}
                 >
                   <Award className="w-3.5 h-3.5" />
-                  Arena Cups
+                  Tournaments
                 </Button>
                 <Button
                   size="sm"
@@ -378,7 +443,7 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                         : 'indigo'
                     }
                   >
-                    {authUser ? USER_ROLE_LABELS[userRole] : 'Local Demo'}
+                    {authUser ? USER_ROLE_LABELS[userRole] : 'Guest Mode'}
                   </StatusBadge>
                   <StatusBadge tone="slate">{activeShard.name}</StatusBadge>
                 </div>
@@ -439,7 +504,7 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                 )}
               </div>
 
-              {/* 6-Club Switcher */}
+              {/* 16-Club Switcher */}
               <div className="space-y-2.5 flex-1">
                 <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">
                   Switch Club Manager ({state.clubs.length})
@@ -474,6 +539,7 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                             </div>
                             <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                               {count}/6 squad · {formatMoney(club.budget)}
+                              {club.databaseProjectId ? ` · ${club.databaseProjectId}` : ''}
                             </div>
                           </div>
                         </div>

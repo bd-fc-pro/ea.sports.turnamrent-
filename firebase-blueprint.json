@@ -357,6 +357,14 @@
           "type": "string",
           "enum": ["MANAGER", "SQUAD_PLAYER"]
         },
+        "shardId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "databaseProjectId": {
+          "type": "string",
+          "maxLength": 64
+        },
         "played": {
           "type": "integer"
         },

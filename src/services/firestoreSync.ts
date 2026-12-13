@@ -90,7 +90,7 @@ async function loadSubcollection<T>(
     const q = query(
       collection(targetDb, 'leagues', leagueId, sub),
       where('ownerId', '==', uid),
-      limit(50)
+      limit(250)
     );
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({ id: d.id, ...d.data() } as T));
@@ -225,7 +225,7 @@ export function subscribeLeaguePushMeta(
         seasonName: String(data.seasonName || 'BD FC PRO Season 1'),
         currentMatchday: Number(data.currentMatchday || 1),
         transferWindowOpen: Boolean(data.transferWindowOpen),
-        userClubId: String(data.userClubId || 'dhaka-titans'),
+        userClubId: String(data.userClubId || 'manchester-united'),
         shardId: data.shardId ? String(data.shardId) : null,
         lastClientId: data.lastClientId ? String(data.lastClientId) : null,
         revisions: normalizeRevisions(data.revisions),
@@ -270,6 +270,8 @@ function buildClubPayload(uid: string, club: Club) {
     ownerUid: club.ownerUid ? truncateString(club.ownerUid, 128) : null,
     captainUid: club.captainUid ? truncateString(club.captainUid, 128) : null,
     captainMode: club.captainMode || 'SQUAD_PLAYER',
+    shardId: club.shardId ? sanitizeId(club.shardId) : null,
+    databaseProjectId: club.databaseProjectId ? sanitizeId(club.databaseProjectId) : null,
     played: Math.max(0, Math.min(200, Math.floor(club.played))),
     won: Math.max(0, Math.min(200, Math.floor(club.won))),
     drawn: Math.max(0, Math.min(200, Math.floor(club.drawn))),
@@ -366,7 +368,7 @@ export async function saveFullLeagueToCloud(
   const seasonName = truncateString(state.seasonName, BLUEPRINT_LIMITS.SEASON_NAME_MAX) || 'BD FC PRO Season 1';
   const currentMatchday = Math.max(1, Math.min(50, Math.floor(state.currentMatchday)));
   const transferWindowOpen = Boolean(state.transferWindowOpen);
-  const userClubId = sanitizeId(state.userClubId || state.clubs[0]?.id || 'dhaka-titans');
+  const userClubId = sanitizeId(state.userClubId || state.clubs[0]?.id || 'manchester-united');
   const nextRevisions = bumpRevisions(currentRevisions, ['clubs', 'players', 'matches', 'offers', 'news']);
   const clientId = getClientInstanceId();
 
@@ -409,7 +411,7 @@ export async function saveFullLeagueToCloud(
         const q = query(
           collection(targetDb, 'leagues', leagueId, sub),
           where('ownerId', '==', uid),
-          limit(50)
+          limit(150)
         );
         const snap = await getDocs(q);
         if (snap.empty) break;
@@ -417,7 +419,7 @@ export async function saveFullLeagueToCloud(
           batch.delete(d.ref);
         });
         await commitChunked(targetDb, deleteOps, 5);
-        if (snap.size < 50) break;
+        if (snap.size < 150) break;
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, subPath);

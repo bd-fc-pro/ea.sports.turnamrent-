@@ -255,7 +255,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'ownerId', 'name', 'shortCode', 'city', 'managerName', 'accentColor',
           'budget', 'activePlayerIds', 'benchPlayerId', 'captainId',
-          'ownerUid', 'captainUid', 'captainMode',
+          'ownerUid', 'captainUid', 'captainMode', 'shardId', 'databaseProjectId',
           'played', 'won', 'drawn', 'lost', 'gf', 'ga', 'points', 'form',
           'createdAt', 'updatedAt'
         ]) &&
@@ -274,6 +274,8 @@ service cloud.firestore {
         (!('ownerUid' in data) || isOptionalString(data.ownerUid, 128)) &&
         (!('captainUid' in data) || isOptionalString(data.captainUid, 128)) &&
         (!('captainMode' in data) || data.captainMode == null || data.captainMode in ['MANAGER', 'SQUAD_PLAYER']) &&
+        (!('shardId' in data) || isOptionalShortId(data.shardId)) &&
+        (!('databaseProjectId' in data) || isOptionalShortId(data.databaseProjectId)) &&
         data.played is int && data.played >= 0 && data.played <= 200 &&
         data.won is int && data.won >= 0 && data.won <= 200 &&
         data.drawn is int && data.drawn >= 0 && data.drawn <= 200 &&

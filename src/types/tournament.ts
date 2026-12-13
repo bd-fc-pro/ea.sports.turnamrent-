@@ -210,20 +210,22 @@ export interface ClubCrestPreset {
 }
 
 export const CLUB_CREST_PRESETS: ClubCrestPreset[] = [
-  { id: 'dhaka-titans', name: 'Dhaka Titans FC', shortCode: 'DHT', accentColor: '#00F0FF' },
-  { id: 'ctg-mariners', name: 'Chittagong Mariners', shortCode: 'CTM', accentColor: '#10B981' },
-  { id: 'sylhet-royals', name: 'Sylhet Royals', shortCode: 'SYR', accentColor: '#FFB800' },
-  { id: 'rajshahi-wolves', name: 'Rajshahi Wolves', shortCode: 'RJW', accentColor: '#F43F5E' },
-  { id: 'khulna-kings', name: 'Khulna Kings', shortCode: 'KHK', accentColor: '#A855F7' },
-  { id: 'barishal-blazers', name: 'Barishal Blazers', shortCode: 'BRB', accentColor: '#3B82F6' },
-  { id: 'real-madrid', name: 'Real Madrid CF', shortCode: 'RMA', accentColor: '#EAB308' },
-  { id: 'barcelona', name: 'FC Barcelona', shortCode: 'FCB', accentColor: '#2563EB' },
-  { id: 'man-city', name: 'Manchester City', shortCode: 'MCI', accentColor: '#38BDF8' },
-  { id: 'arsenal', name: 'Arsenal FC', shortCode: 'ARS', accentColor: '#EF4444' },
-  { id: 'bayern', name: 'Bayern Munich', shortCode: 'BAY', accentColor: '#DC2626' },
-  { id: 'psg', name: 'Paris Saint-Germain', shortCode: 'PSG', accentColor: '#4F46E5' },
-  { id: 'liverpool', name: 'Liverpool FC', shortCode: 'LIV', accentColor: '#B91C1C' },
+  { id: 'manchester-united', name: 'Manchester United', shortCode: 'MUN', accentColor: '#DA291C' },
+  { id: 'arsenal', name: 'Arsenal', shortCode: 'ARS', accentColor: '#EF0107' },
+  { id: 'liverpool', name: 'Liverpool', shortCode: 'LIV', accentColor: '#C8102E' },
+  { id: 'manchester-city', name: 'Manchester City', shortCode: 'MCI', accentColor: '#38BDF8' },
+  { id: 'real-madrid', name: 'Real Madrid', shortCode: 'RMA', accentColor: '#EAB308' },
+  { id: 'fc-barcelona', name: 'FC Barcelona', shortCode: 'FCB', accentColor: '#2563EB' },
+  { id: 'atletico-madrid', name: 'Atlético Madrid', shortCode: 'ATM', accentColor: '#CB3524' },
+  { id: 'sevilla-fc', name: 'Sevilla FC', shortCode: 'SEV', accentColor: '#D41B2C' },
+  { id: 'juventus', name: 'Juventus', shortCode: 'JUV', accentColor: '#0EA5E9' },
+  { id: 'ac-milan', name: 'AC Milan', shortCode: 'ACM', accentColor: '#FB090B' },
   { id: 'inter-milan', name: 'Inter Milan', shortCode: 'INT', accentColor: '#1D4ED8' },
+  { id: 'ssc-napoli', name: 'SSC Napoli', shortCode: 'NAP', accentColor: '#008CD2' },
+  { id: 'bayern-munich', name: 'Bayern Munich', shortCode: 'BAY', accentColor: '#DC052D' },
+  { id: 'borussia-dortmund', name: 'Borussia Dortmund', shortCode: 'BVB', accentColor: '#EAB308' },
+  { id: 'bayer-leverkusen', name: 'Bayer Leverkusen', shortCode: 'B04', accentColor: '#E32221' },
+  { id: 'psg', name: 'PSG', shortCode: 'PSG', accentColor: '#4F46E5' },
 ];
 
 export function getClubPreset(clubId?: string | null): ClubCrestPreset {
