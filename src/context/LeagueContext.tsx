@@ -17,7 +17,7 @@ import {
   User,
 } from 'firebase/auth';
 import { auth, getClientInstanceId, googleProvider } from '../lib/firebase';
-import { createInitialSeedState } from '../data/seedData';
+import { createInitialSeedState, mergeDemoPlayersIntoState } from '../data/seedData';
 import {
   DatabaseShardDomain,
   DatabaseShardMode,
@@ -42,12 +42,16 @@ import {
 import {
   computeMatchSimulation,
   formatMoney,
+  getClubBenchIds,
+  getClubRosterIds,
   getClubSquadCount,
   MAX_ACTIVE_SIZE,
+  MAX_BENCH_SIZE,
   MAX_SQUAD_SIZE,
   QUICK_RELEASE_RATE,
+  STARTING_BUDGET,
 } from '../utils/leagueEngine';
-import { roundMoney } from '../utils/validation';
+import { roundMoney, sanitizePlayerPhotoUrl } from '../utils/validation';
 import {
   getFirestoreForShard,
   getStoredActiveShardId,
@@ -90,21 +94,20 @@ import {
   syncAdminPlayerCreate,
   syncClubLineup,
   syncClubOwnershipUpdate,
+  syncDemoPlayersBatch,
   syncLeagueSettings,
   syncMatchResult,
   syncNewOffer,
   syncOfferRejection,
   syncPlayerListing,
+  syncPlayerPhoto,
   syncTransferExecution,
   syncWindowNews,
 } from '../services/firestoreSync';
-import {
-  ClubPodSyncResult,
-  syncAllClubsAcross4Shards,
-  syncSingleClubToAssignedShard,
-} from '../services/clubShardSync';
+import { ClubPodSyncResult } from '../services/clubShardSync';
 
-const STORAGE_KEY = 'bd_fc_pro_league_state_v3_16clubs_clean';
+const STORAGE_KEY = 'bd_fc_pro_league_state_v5_16clubs_7squad_5000bdt';
+const DEMO_SEED_FLAG_KEY = 'bd_fc_pro_demo_players_v1';
 
 function isValid16ClubLeague(s: LeagueState | null | undefined): s is LeagueState {
   return Boolean(
@@ -115,6 +118,37 @@ function isValid16ClubLeague(s: LeagueState | null | undefined): s is LeagueStat
       s.clubs.some((c) => c.id === 'psg') &&
       Array.isArray(s.players)
   );
+}
+
+function normalizeLegacyClubBudgets(s: LeagueState): LeagueState {
+  let changed = false;
+  const clubs = s.clubs.map((club) => {
+    const benchIds = getClubBenchIds(club);
+    const isUntouchedLegacy =
+      !club.ownerUid &&
+      club.activePlayerIds.length === 0 &&
+      benchIds.length === 0 &&
+      !club.played &&
+      club.budget <= 150;
+    if (!isUntouchedLegacy) return club;
+    changed = true;
+    return { ...club, budget: STARTING_BUDGET };
+  });
+  return changed ? { ...s, clubs } : s;
+}
+
+function hydrateMissingDemoPlayersOnce(s: LeagueState): LeagueState {
+  if (s.players.length > 0) return s;
+  try {
+    if (window.localStorage.getItem(DEMO_SEED_FLAG_KEY) === '1') {
+      return s;
+    }
+    const merged = mergeDemoPlayersIntoState(s);
+    window.localStorage.setItem(DEMO_SEED_FLAG_KEY, '1');
+    return merged.nextState;
+  } catch {
+    return mergeDemoPlayersIntoState(s).nextState;
+  }
 }
 
 export interface ToastNotice {
@@ -212,11 +246,21 @@ interface LeagueContextValue {
     tier: CardTier;
     clubId: string | null;
     linkedUid?: string | null;
+    photoUrl?: string | null;
+  }) => ActionResult;
+  updatePlayerPhoto: (playerId: string, photoUrl: string | null) => ActionResult;
+  signIntoClubAsPlayer: (input: {
+    clubId: string;
+    name: string;
+    position: Position;
+    ovr: number;
+    nationality?: string;
+    slotPreference?: 'AUTO' | 'ACTIVE' | 'BENCH';
   }) => ActionResult;
   adminAssignPlayerToClub: (playerId: string, targetClubId: string | null) => ActionResult;
   setCaptain: (clubId: string, playerId: string) => ActionResult;
-  swapBenchWithActive: (clubId: string, activePlayerId: string) => ActionResult;
-  promoteBenchToActive: (clubId: string) => ActionResult;
+  swapBenchWithActive: (clubId: string, activePlayerId: string, benchPlayerId?: string) => ActionResult;
+  promoteBenchToActive: (clubId: string, benchPlayerId?: string) => ActionResult;
   moveActiveToBench: (clubId: string, activePlayerId: string) => ActionResult;
   toggleListForSale: (playerId: string, askingPrice?: number) => ActionResult;
   quickReleasePlayer: (playerId: string) => ActionResult;
@@ -234,6 +278,7 @@ interface LeagueContextValue {
     homeGoalScorerIds: string[];
     awayGoalScorerIds: string[];
   }) => { ok: boolean; message: string; impact?: MatchImpactSummary };
+  loadDemoPlayers: () => ActionResult;
   resetDemoData: () => Promise<void>;
 }
 
@@ -242,12 +287,16 @@ const LeagueContext = createContext<LeagueContextValue | null>(null);
 function loadLocalState(): LeagueState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialSeedState();
-    const parsed = JSON.parse(raw) as LeagueState;
-    if (!isValid16ClubLeague(parsed)) {
+    if (!raw) {
+      window.localStorage.setItem(DEMO_SEED_FLAG_KEY, '1');
       return createInitialSeedState();
     }
-    return parsed;
+    const parsed = JSON.parse(raw) as LeagueState;
+    if (!isValid16ClubLeague(parsed)) {
+      window.localStorage.setItem(DEMO_SEED_FLAG_KEY, '1');
+      return createInitialSeedState();
+    }
+    return hydrateMissingDemoPlayersOnce(normalizeLegacyClubBudgets(parsed));
   } catch {
     return createInitialSeedState();
   }
@@ -324,7 +373,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
   const getCacheKey = useCallback(
     (uid?: string | null) => {
       const scope = uid ? getLeagueDocId(uid) : 'guest-local';
-      return `v3:${activeShard.shardId}:${scope}`;
+      return `v5:${activeShard.shardId}:${scope}`;
     },
     [activeShard.shardId]
   );
@@ -335,7 +384,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
     const key = getCacheKey(authUser?.uid);
     readCachedLeague(key).then((cached) => {
       if (cancelled || !cached || !isValid16ClubLeague(cached.state)) return;
-      setState(cached.state);
+      setState(hydrateMissingDemoPlayersOnce(normalizeLegacyClubBudgets(cached.state)));
       revisionsRef.current = cached.revisions;
       setSyncLoader((prev) => ({
         ...prev,
@@ -609,16 +658,13 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         } finally {
           saveInFlightRef.current = false;
         }
-        syncAllClubsAcross4Shards(seedOrCurrent.clubs, seedOrCurrent.players, shards, user.uid)
-          .then(setPodSyncResults)
-          .catch(() => {});
         pushToast(
           'success',
-          `Signed in (${resolved.role.replace('_', ' ')}) & synced 16 clubs across cluster.`
+          `Signed in (${resolved.role.replace('_', ' ')}) & synced 16 clubs to bd-fc-pro-1.`
         );
       }
     },
-    [activeDb, activeShard.shardId, getCacheKey, pushToast, shards]
+    [activeDb, activeShard.shardId, getCacheKey, pushToast]
   );
 
   const signInWithGoogle = useCallback(async () => {
@@ -755,45 +801,16 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
   }, [pushToast]);
 
   const syncAllPodsNow = useCallback(async (): Promise<ClubPodSyncResult[]> => {
-    setCloudBusy(true);
-    try {
-      const results = await syncAllClubsAcross4Shards(
-        stateRef.current.clubs,
-        stateRef.current.players,
-        shards,
-        authUser?.uid
-      );
-      setPodSyncResults(results);
-      const okCount = results.filter((r) => r.ok).length;
-      if (okCount === results.length) {
-        pushToast('success', `All ${okCount}/4 club Firestore pod DBs synced (${stateRef.current.clubs.length} clubs).`);
-      } else {
-        pushToast('info', `Pod sync finished: ${okCount}/${results.length} external Firestore DBs writable.`);
-      }
-      return results;
-    } finally {
-      setCloudBusy(false);
-    }
-  }, [authUser?.uid, pushToast, shards]);
+    setPodSyncResults([]);
+    pushToast('info', 'All 16 clubs are currently synced directly on bd-fc-pro-1.');
+    return [];
+  }, [pushToast]);
 
   const syncTouchedClubsToPods = useCallback(
-    (clubsToSync: Club[], playersSnapshot: Player[]) => {
-      if (clubsToSync.length === 0) return;
-      Promise.all(
-        clubsToSync.map((c) => syncSingleClubToAssignedShard(c, playersSnapshot, authUser?.uid))
-      )
-        .then((results) => {
-          setPodSyncResults((prev) => {
-            const byId = new Map(prev.map((r) => [r.shardId, r]));
-            for (const r of results) {
-              byId.set(r.shardId, r);
-            }
-            return Array.from(byId.values());
-          });
-        })
-        .catch(() => {});
+    (_clubsToSync: Club[], _playersSnapshot: Player[]) => {
+      // Single-DB mode: all club updates already persist directly to bd-fc-pro-1
     },
-    [authUser?.uid]
+    []
   );
 
   const saveLeagueToCloudNow = useCallback(async () => {
@@ -830,15 +847,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         revisions: nextRev,
         lastPushAt: Date.now(),
       }));
-      syncAllClubsAcross4Shards(
-        stateRef.current.clubs,
-        stateRef.current.players,
-        shards,
-        authUser.uid
-      )
-        .then(setPodSyncResults)
-        .catch(() => {});
-      pushToast('success', `League synced to ${activeShard.name} + 4 Club Pod DBs.`);
+      pushToast('success', `League synced to ${activeShard.name}.`);
     } catch (error) {
       console.error(error);
       pushToast('error', 'Failed to sync league to Cloud Firestore.');
@@ -846,7 +855,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       saveInFlightRef.current = false;
       setCloudBusy(false);
     }
-  }, [activeDb, activeShard.name, activeShard.shardId, activeShard.status, authUser, getCacheKey, pushToast, shards, signInWithGoogle]);
+  }, [activeDb, activeShard.name, activeShard.shardId, activeShard.status, authUser, getCacheKey, pushToast, signInWithGoogle]);
 
   const forceRefreshFromCloud = useCallback(async () => {
     if (!authUser) {
@@ -1032,13 +1041,13 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, message: msg };
       }
       const managerLabel =
-        userProfile?.inGameName || userProfile?.displayName || authUser?.displayName || club.managerName;
+        userProfile?.inGameName || userProfile?.displayName || authUser?.displayName || 'Club Manager';
       const updatedClub: Club = {
         ...club,
         managerName: managerLabel,
         ownerUid: authUser?.uid || 'local-manager',
         budget: roundMoney(Math.max(0, club.budget - acquisitionFee)),
-        captainMode: club.captainMode || 'MANAGER',
+        captainMode: club.captainMode || 'SQUAD_PLAYER',
         captainUid: club.captainMode === 'MANAGER' ? authUser?.uid || 'local-manager' : club.captainUid,
       };
       const nextRevs = bumpRevisions(revisionsRef.current, ['clubs']);
@@ -1056,7 +1065,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       if (authUser) {
         resolveAndSyncUserRole(authUser, clubId).catch(console.error);
       }
-      const msg = `Club ownership claimed: ${club.name} managed by ${managerLabel}.`;
+      const msg = `You are now Club Manager of ${club.name} (${formatMoney(updatedClub.budget)} transfer budget).`;
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
@@ -1082,20 +1091,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, message: 'Selected player must belong to this club squad.' };
       }
 
-      let nextActive = [...club.activePlayerIds];
-      let nextBench = club.benchPlayerId;
-
-      if (!nextActive.includes(playerId)) {
-        if (nextActive.length < MAX_ACTIVE_SIZE) {
-          nextActive.push(playerId);
-          if (nextBench === playerId) nextBench = null;
-        } else {
-          const displaced = nextActive[nextActive.length - 1];
-          nextActive = [...nextActive.slice(0, MAX_ACTIVE_SIZE - 1), playerId];
-          nextBench = displaced;
-        }
-      }
-
+      const benchIds = getClubBenchIds(club);
       const resolvedCaptainUid =
         mode === 'MANAGER'
           ? club.ownerUid || authUser?.uid || 'local-manager'
@@ -1103,8 +1099,8 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
 
       const updatedClub: Club = {
         ...club,
-        activePlayerIds: nextActive,
-        benchPlayerId: nextBench,
+        benchPlayerIds: benchIds,
+        benchPlayerId: benchIds[0] || null,
         captainId: playerId,
         captainMode: mode,
         captainUid: resolvedCaptainUid,
@@ -1120,7 +1116,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         syncTouchedClubsToPods([updatedClub], stateRef.current.players);
       });
       const modeLabel = mode === 'MANAGER' ? 'Manager-Captain' : 'Squad Captain';
-      const msg = `${player.name} set as ${modeLabel} [C] for ${club.shortCode}.`;
+      const msg = `${player.name} selected as ${modeLabel} [C] for ${club.shortCode}.`;
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
@@ -1138,6 +1134,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       tier: CardTier;
       clubId: string | null;
       linkedUid?: string | null;
+      photoUrl?: string | null;
     }): ActionResult => {
       if (!canManageTournaments) {
         const msg = 'Only Admin or Master Admin can create and register new players.';
@@ -1165,20 +1162,27 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         matchesPlayed: 0,
         tier: input.tier,
         linkedUid: input.linkedUid || null,
+        photoUrl: sanitizePlayerPhotoUrl(input.photoUrl),
       };
 
       let updatedClub: Club | null = null;
       if (targetClub) {
+        const existingBench = getClubBenchIds(targetClub);
         if (targetClub.activePlayerIds.length < MAX_ACTIVE_SIZE) {
           updatedClub = {
             ...targetClub,
             activePlayerIds: [...targetClub.activePlayerIds, newPlayer.id],
+            benchPlayerIds: existingBench,
+            benchPlayerId: existingBench[0] || null,
             captainId: targetClub.captainId || newPlayer.id,
           };
         } else {
+          const nextBench = [...existingBench, newPlayer.id].slice(0, MAX_BENCH_SIZE);
           updatedClub = {
             ...targetClub,
-            benchPlayerId: newPlayer.id,
+            benchPlayerIds: nextBench,
+            benchPlayerId: nextBench[0] || null,
+            captainId: targetClub.captainId || newPlayer.id,
           };
         }
       }
@@ -1200,6 +1204,148 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
     [activeDb, canManageTournaments, pushToast, runCloudTask, state.clubs]
   );
 
+  const updatePlayerPhoto = useCallback(
+    (playerId: string, photoUrl: string | null): ActionResult => {
+      if (!canManageTournaments) {
+        const msg = 'Only Admin or Master Admin can upload player images.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+      const targetPlayer = state.players.find((p) => p.id === playerId);
+      if (!targetPlayer) {
+        return { ok: false, message: 'Player not found.' };
+      }
+      const cleanPhoto = photoUrl === null ? null : sanitizePlayerPhotoUrl(photoUrl);
+      if (photoUrl !== null && !cleanPhoto) {
+        const msg = 'Invalid image URL or oversized image file.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+
+      const nextRevs = bumpRevisions(revisionsRef.current, ['players']);
+      revisionsRef.current = nextRevs;
+      setState((prev) => ({
+        ...prev,
+        players: prev.players.map((p) =>
+          p.id === playerId ? { ...p, photoUrl: cleanPhoto } : p
+        ),
+      }));
+      runCloudTask((uid) => syncPlayerPhoto(uid, playerId, cleanPhoto, nextRevs, activeDb));
+      const msg = cleanPhoto
+        ? `Updated portrait image for ${targetPlayer.name}.`
+        : `Removed portrait image for ${targetPlayer.name}.`;
+      pushToast('success', msg);
+      return { ok: true, message: msg };
+    },
+    [activeDb, canManageTournaments, pushToast, runCloudTask, state.players]
+  );
+
+  const signIntoClubAsPlayer = useCallback(
+    (input: {
+      clubId: string;
+      name: string;
+      position: Position;
+      ovr: number;
+      nationality?: string;
+      slotPreference?: 'AUTO' | 'ACTIVE' | 'BENCH';
+    }): ActionResult => {
+      const targetClub = state.clubs.find((c) => c.id === input.clubId);
+      if (!targetClub) {
+        return { ok: false, message: 'Club not found.' };
+      }
+      if (getClubSquadCount(targetClub) >= MAX_SQUAD_SIZE) {
+        const msg = `${targetClub.name} already has ${MAX_SQUAD_SIZE}/${MAX_SQUAD_SIZE} signed players.`;
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+      const cleanName = input.name.trim();
+      if (cleanName.length < 2) {
+        const msg = 'Enter your In-Game Name (at least 2 characters) to sign into this club.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+
+      if (authUser) {
+        const alreadySignedHere = state.players.some(
+          (p) => p.clubId === targetClub.id && p.linkedUid === authUser.uid
+        );
+        if (alreadySignedHere) {
+          const msg = `You are already signed into ${targetClub.name}'s squad.`;
+          pushToast('info', msg);
+          return { ok: false, message: msg };
+        }
+      }
+
+      const clampedOvr = Math.max(50, Math.min(130, Math.round(Number(input.ovr) || 100)));
+      const derivedTier: CardTier =
+        clampedOvr >= 112 ? 'ICON' : clampedOvr >= 105 ? 'TOTY' : 'PRO';
+      const derivedValue = roundMoney(Math.max(100, Math.min(2500, Math.round((clampedOvr - 40) * 12))));
+      const safeNat =
+        (input.nationality || 'BD').trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) || 'BD';
+      const shortName = (cleanName.split(/\s+/).slice(-1)[0] || cleanName).slice(0, 18);
+
+      const newPlayer: Player = {
+        id: `pl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        name: cleanName.slice(0, 50),
+        shortName,
+        ovr: clampedOvr,
+        position: input.position,
+        nationality: safeNat.length >= 2 ? safeNat : 'BD',
+        clubId: targetClub.id,
+        baseValue: derivedValue,
+        marketValue: derivedValue,
+        listedForSale: false,
+        goals: 0,
+        matchesPlayed: 0,
+        tier: derivedTier,
+        linkedUid: authUser?.uid || null,
+      };
+
+      const existingBench = getClubBenchIds(targetClub);
+      const preferBench =
+        input.slotPreference === 'BENCH' && existingBench.length < MAX_BENCH_SIZE;
+      const canJoinActive =
+        !preferBench && targetClub.activePlayerIds.length < MAX_ACTIVE_SIZE;
+
+      const updatedClub: Club = canJoinActive
+        ? {
+            ...targetClub,
+            activePlayerIds: [...targetClub.activePlayerIds, newPlayer.id],
+            benchPlayerIds: existingBench,
+            benchPlayerId: existingBench[0] || null,
+            captainId: targetClub.captainId || newPlayer.id,
+          }
+        : {
+            ...targetClub,
+            benchPlayerIds: [...existingBench, newPlayer.id].slice(0, MAX_BENCH_SIZE),
+            benchPlayerId: existingBench[0] || newPlayer.id,
+            captainId: targetClub.captainId || newPlayer.id,
+          };
+
+      const nextRevs = bumpRevisions(revisionsRef.current, ['players', 'clubs']);
+      revisionsRef.current = nextRevs;
+      setState((prev) => ({
+        ...prev,
+        userClubId: targetClub.id,
+        players: [newPlayer, ...prev.players],
+        clubs: prev.clubs.map((c) => (c.id === targetClub.id ? updatedClub : c)),
+      }));
+      runCloudTask(async (uid) => {
+        await syncAdminPlayerCreate(uid, newPlayer, updatedClub, nextRevs, activeDb);
+        await syncLeagueSettings(uid, { userClubId: targetClub.id }, activeDb);
+      });
+      if (authUser) {
+        resolveAndSyncUserRole(authUser, targetClub.id).catch(console.error);
+      }
+
+      const slotLabel = canJoinActive ? 'Active 5 Lineup' : 'Bench Reserve';
+      const msg = `${newPlayer.name} signed into ${targetClub.name} (${slotLabel}).`;
+      pushToast('success', msg);
+      return { ok: true, message: msg };
+    },
+    [activeDb, authUser, pushToast, runCloudTask, state.clubs, state.players]
+  );
+
   const adminAssignPlayerToClub = useCallback(
     (playerId: string, targetClubId: string | null): ActionResult => {
       if (!canManageTournaments) {
@@ -1211,7 +1357,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       if (!player) return { ok: false, message: 'Player not found.' };
       const destClub = targetClubId ? state.clubs.find((c) => c.id === targetClubId) || null : null;
       if (destClub && destClub.id !== player.clubId && getClubSquadCount(destClub) >= MAX_SQUAD_SIZE) {
-        const msg = `${destClub.name} is full (6/6).`;
+        const msg = `${destClub.name} is full (${MAX_SQUAD_SIZE}/${MAX_SQUAD_SIZE}).`;
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
@@ -1220,32 +1366,41 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       const nextClubs = state.clubs.map((club) => {
         if (club.id === player.clubId && club.id !== targetClubId) {
           const nextActive = club.activePlayerIds.filter((id) => id !== playerId);
-          let nextBench = club.benchPlayerId === playerId ? null : club.benchPlayerId;
-          if (nextActive.length < MAX_ACTIVE_SIZE && nextBench) {
-            nextActive.push(nextBench);
-            nextBench = null;
+          const nextBenchIds = getClubBenchIds(club).filter((id) => id !== playerId);
+          if (nextActive.length < MAX_ACTIVE_SIZE && nextBenchIds.length > 0) {
+            const promoted = nextBenchIds.shift()!;
+            nextActive.push(promoted);
           }
+          const remainingRoster = [...nextActive, ...nextBenchIds];
           const updated: Club = {
             ...club,
             activePlayerIds: nextActive,
-            benchPlayerId: nextBench,
-            captainId: club.captainId === playerId ? nextActive[0] || null : club.captainId,
+            benchPlayerIds: nextBenchIds,
+            benchPlayerId: nextBenchIds[0] || null,
+            captainId:
+              club.captainId === playerId || (club.captainId && !remainingRoster.includes(club.captainId))
+                ? remainingRoster[0] || null
+                : club.captainId,
           };
           touchedClubs.push(updated);
           return updated;
         }
         if (destClub && club.id === destClub.id && player.clubId !== destClub.id) {
+          const existingBench = getClubBenchIds(club);
           const nextActive =
             club.activePlayerIds.length < MAX_ACTIVE_SIZE
               ? [...club.activePlayerIds, playerId]
               : club.activePlayerIds;
-          const nextBench =
-            club.activePlayerIds.length < MAX_ACTIVE_SIZE ? club.benchPlayerId : playerId;
+          const nextBenchIds =
+            club.activePlayerIds.length < MAX_ACTIVE_SIZE
+              ? existingBench
+              : [...existingBench, playerId].slice(0, MAX_BENCH_SIZE);
           const updated: Club = {
             ...club,
             activePlayerIds: nextActive,
-            benchPlayerId: nextBench,
-            captainId: club.captainId || nextActive[0] || null,
+            benchPlayerIds: nextBenchIds,
+            benchPlayerId: nextBenchIds[0] || null,
+            captainId: club.captainId || nextActive[0] || nextBenchIds[0] || null,
           };
           touchedClubs.push(updated);
           return updated;
@@ -1294,10 +1449,16 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       }
       const club = state.clubs.find((c) => c.id === clubId);
       if (!club) return { ok: false, message: 'Club not found.' };
-      if (!club.activePlayerIds.includes(playerId)) {
-        return { ok: false, message: 'Only an Active 5 player can be assigned Captain.' };
+      if (!getClubRosterIds(club).includes(playerId)) {
+        return { ok: false, message: 'Captain must be one of this club’s 7 squad players.' };
       }
-      const updatedClub: Club = { ...club, captainId: playerId };
+      const benchIds = getClubBenchIds(club);
+      const updatedClub: Club = {
+        ...club,
+        benchPlayerIds: benchIds,
+        benchPlayerId: benchIds[0] || null,
+        captainId: playerId,
+      };
       const nextRevs = bumpRevisions(revisionsRef.current, ['clubs']);
       revisionsRef.current = nextRevs;
       setState((prev) => ({
@@ -1309,7 +1470,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         syncTouchedClubsToPods([updatedClub], stateRef.current.players);
       });
       const p = state.players.find((pl) => pl.id === playerId);
-      const msg = `${p?.name || 'Player'} assigned as Captain [C] (1.5x bonus).`;
+      const msg = `${p?.name || 'Player'} selected as Club Captain [C] (1.5x goal growth).`;
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
@@ -1317,7 +1478,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
   );
 
   const swapBenchWithActive = useCallback(
-    (clubId: string, activePlayerId: string): ActionResult => {
+    (clubId: string, activePlayerId: string, benchPlayerId?: string): ActionResult => {
       if (!canManageClubOps) {
         const msg = 'Spectator role is read-only.';
         pushToast('error', msg);
@@ -1325,24 +1486,28 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       }
       const club = state.clubs.find((c) => c.id === clubId);
       if (!club) return { ok: false, message: 'Club not found.' };
-      if (!club.benchPlayerId) {
+      const benchIds = getClubBenchIds(club);
+      const incomingFromBench =
+        benchPlayerId && benchIds.includes(benchPlayerId) ? benchPlayerId : benchIds[0];
+      if (!incomingFromBench) {
         return { ok: false, message: 'No player currently on the bench to swap.' };
       }
       if (!club.activePlayerIds.includes(activePlayerId)) {
         return { ok: false, message: 'Selected player is not in the Active 5.' };
       }
 
-      const incomingFromBench = club.benchPlayerId;
       const nextActive = club.activePlayerIds.map((id) =>
         id === activePlayerId ? incomingFromBench : id
       );
-      const nextCaptain = club.captainId === activePlayerId ? incomingFromBench : club.captainId;
+      const nextBenchIds = benchIds.map((id) =>
+        id === incomingFromBench ? activePlayerId : id
+      );
 
       const updatedClub: Club = {
         ...club,
         activePlayerIds: nextActive,
-        benchPlayerId: activePlayerId,
-        captainId: nextCaptain,
+        benchPlayerIds: nextBenchIds,
+        benchPlayerId: nextBenchIds[0] || null,
       };
       const nextRevs = bumpRevisions(revisionsRef.current, ['clubs']);
       revisionsRef.current = nextRevs;
@@ -1358,9 +1523,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
 
       const inP = state.players.find((p) => p.id === incomingFromBench);
       const outP = state.players.find((p) => p.id === activePlayerId);
-      const captainNote =
-        club.captainId === activePlayerId ? ` Captaincy transferred to ${inP?.shortName}.` : '';
-      const msg = `Swapped ${inP?.shortName || 'Bench'} into Active 5 for ${outP?.shortName || 'Active'}.${captainNote}`;
+      const msg = `Swapped ${inP?.shortName || 'Bench'} into Active 5 for ${outP?.shortName || 'Active'}.`;
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
@@ -1368,25 +1531,30 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
   );
 
   const promoteBenchToActive = useCallback(
-    (clubId: string): ActionResult => {
+    (clubId: string, benchPlayerId?: string): ActionResult => {
       if (!canManageClubOps) {
         const msg = 'Spectator role is read-only.';
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
       const club = state.clubs.find((c) => c.id === clubId);
-      if (!club || !club.benchPlayerId) {
+      const benchIds = club ? getClubBenchIds(club) : [];
+      const targetBenchId =
+        benchPlayerId && benchIds.includes(benchPlayerId) ? benchPlayerId : benchIds[0];
+      if (!club || !targetBenchId) {
         return { ok: false, message: 'No bench player available.' };
       }
       if (club.activePlayerIds.length >= MAX_ACTIVE_SIZE) {
         return { ok: false, message: 'Active 5 is full. Choose an Active player to swap with.' };
       }
-      const nextActive = [...club.activePlayerIds, club.benchPlayerId];
-      const nextCaptain = club.captainId || club.benchPlayerId;
+      const nextActive = [...club.activePlayerIds, targetBenchId];
+      const nextBenchIds = benchIds.filter((id) => id !== targetBenchId);
+      const nextCaptain = club.captainId || targetBenchId;
       const updatedClub: Club = {
         ...club,
         activePlayerIds: nextActive,
-        benchPlayerId: null,
+        benchPlayerIds: nextBenchIds,
+        benchPlayerId: nextBenchIds[0] || null,
         captainId: nextCaptain,
       };
       const nextRevs = bumpRevisions(revisionsRef.current, ['clubs']);
@@ -1416,19 +1584,20 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       if (!club || !club.activePlayerIds.includes(activePlayerId)) {
         return { ok: false, message: 'Player is not in Active 5.' };
       }
-      if (club.benchPlayerId) {
-        return swapBenchWithActive(clubId, activePlayerId);
+      const benchIds = getClubBenchIds(club);
+      if (benchIds.length >= MAX_BENCH_SIZE) {
+        return swapBenchWithActive(clubId, activePlayerId, benchIds[0]);
       }
       if (club.activePlayerIds.length <= 1) {
         return { ok: false, message: 'Keep at least 1 player in your Active lineup.' };
       }
       const nextActive = club.activePlayerIds.filter((id) => id !== activePlayerId);
-      const nextCaptain = club.captainId === activePlayerId ? nextActive[0] : club.captainId;
+      const nextBenchIds = [...benchIds, activePlayerId];
       const updatedClub: Club = {
         ...club,
         activePlayerIds: nextActive,
-        benchPlayerId: activePlayerId,
-        captainId: nextCaptain,
+        benchPlayerIds: nextBenchIds,
+        benchPlayerId: nextBenchIds[0] || null,
       };
       const nextRevs = bumpRevisions(revisionsRef.current, ['clubs']);
       revisionsRef.current = nextRevs;
@@ -1438,7 +1607,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       }));
       runCloudTask((uid) => syncClubLineup(uid, updatedClub, nextRevs, activeDb));
       const p = state.players.find((pl) => pl.id === activePlayerId);
-      const msg = `Moved ${p?.shortName || 'player'} to Bench.`;
+      const msg = `Moved ${p?.shortName || 'player'} to Bench (${nextBenchIds.length}/${MAX_BENCH_SIZE}).`;
       pushToast('info', msg);
       return { ok: true, message: msg };
     },
@@ -1490,17 +1659,18 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
   );
 
   const removePlayerFromClubRoster = (club: Club, playerId: string, allPlayers: Player[]): Club => {
-    let nextActive = club.activePlayerIds.filter((id) => id !== playerId);
-    let nextBench = club.benchPlayerId === playerId ? null : club.benchPlayerId;
+    const nextActive = club.activePlayerIds.filter((id) => id !== playerId);
+    const nextBenchIds = getClubBenchIds(club).filter((id) => id !== playerId);
 
-    if (nextActive.length < MAX_ACTIVE_SIZE && nextBench) {
-      nextActive = [...nextActive, nextBench];
-      nextBench = null;
+    if (nextActive.length < MAX_ACTIVE_SIZE && nextBenchIds.length > 0) {
+      const promoted = nextBenchIds.shift()!;
+      nextActive.push(promoted);
     }
 
+    const remainingRoster = [...nextActive, ...nextBenchIds];
     let nextCaptain = club.captainId;
-    if (nextCaptain === playerId || (nextCaptain && !nextActive.includes(nextCaptain))) {
-      const sorted = [...nextActive].sort((a, b) => {
+    if (nextCaptain === playerId || (nextCaptain && !remainingRoster.includes(nextCaptain))) {
+      const sorted = [...remainingRoster].sort((a, b) => {
         const pa = allPlayers.find((p) => p.id === a);
         const pb = allPlayers.find((p) => p.id === b);
         return (pb?.ovr || 0) - (pa?.ovr || 0);
@@ -1511,24 +1681,26 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
     return {
       ...club,
       activePlayerIds: nextActive,
-      benchPlayerId: nextBench,
+      benchPlayerIds: nextBenchIds,
+      benchPlayerId: nextBenchIds[0] || null,
       captainId: nextCaptain,
     };
   };
 
   const addPlayerToClubRoster = (club: Club, playerId: string): Club => {
     const nextActive = [...club.activePlayerIds];
-    let nextBench = club.benchPlayerId;
+    const nextBenchIds = [...getClubBenchIds(club)];
     if (nextActive.length < MAX_ACTIVE_SIZE) {
       nextActive.push(playerId);
-    } else {
-      nextBench = playerId;
+    } else if (nextBenchIds.length < MAX_BENCH_SIZE) {
+      nextBenchIds.push(playerId);
     }
-    const nextCaptain = club.captainId || nextActive[0] || null;
+    const nextCaptain = club.captainId || nextActive[0] || nextBenchIds[0] || null;
     return {
       ...club,
       activePlayerIds: nextActive,
-      benchPlayerId: nextBench,
+      benchPlayerIds: nextBenchIds,
+      benchPlayerId: nextBenchIds[0] || null,
       captainId: nextCaptain,
     };
   };
@@ -1641,7 +1813,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, message: 'Player is under contract. Send a transfer offer instead.' };
       }
       if (getClubSquadCount(club) >= MAX_SQUAD_SIZE) {
-        const msg = `Squad cap reached (6/6). Sell or Quick Release a player in My Club first.`;
+        const msg = `Squad cap reached (${MAX_SQUAD_SIZE}/${MAX_SQUAD_SIZE}). Sell or Quick Release a player in Club first.`;
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
@@ -1726,13 +1898,13 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, message: 'You already own this player.' };
       }
       if (getClubSquadCount(buyer) >= MAX_SQUAD_SIZE) {
-        const msg = 'Squad cap reached (6/6). Free a roster slot in My Club before bidding.';
+        const msg = `Squad cap reached (${MAX_SQUAD_SIZE}/${MAX_SQUAD_SIZE}). Free a roster slot before bidding.`;
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
       const roundedOffer = roundMoney(offerAmount);
       if (roundedOffer < 1) {
-        return { ok: false, message: 'Offer must be at least $1.0M.' };
+        return { ok: false, message: 'Offer must be at least ৳1.' };
       }
       if (buyer.budget < roundedOffer) {
         const msg = `Insufficient funds (${formatMoney(buyer.budget)} available).`;
@@ -1823,7 +1995,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, message: 'Player is no longer owned by the selling club.' };
       }
       if (getClubSquadCount(buyer) >= MAX_SQUAD_SIZE) {
-        const msg = `${buyer.name} already has 6/6 players and cannot complete this signing.`;
+        const msg = `${buyer.name} already has ${MAX_SQUAD_SIZE}/${MAX_SQUAD_SIZE} players and cannot complete this signing.`;
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
@@ -2019,10 +2191,40 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
     [activeDb, canSimulateMatches, pushToast, runCloudTask, state, syncTouchedClubsToPods]
   );
 
+  const loadDemoPlayers = useCallback((): ActionResult => {
+    const { nextState, addedPlayers, touchedClubs } = mergeDemoPlayersIntoState(state);
+    if (addedPlayers.length === 0) {
+      const msg = 'All demo players are already loaded.';
+      pushToast('info', msg);
+      return { ok: true, message: msg };
+    }
+    const nextRevs = bumpRevisions(
+      revisionsRef.current,
+      touchedClubs.length > 0 ? ['players', 'clubs'] : ['players']
+    );
+    revisionsRef.current = nextRevs;
+    setState(nextState);
+    try {
+      window.localStorage.setItem(DEMO_SEED_FLAG_KEY, '1');
+    } catch {
+      // Ignore
+    }
+    runCloudTask(async (uid) => {
+      await syncDemoPlayersBatch(uid, addedPlayers, touchedClubs, nextRevs, activeDb);
+      if (touchedClubs.length > 0) {
+        syncTouchedClubsToPods(touchedClubs, nextState.players);
+      }
+    });
+    const msg = `Added ${addedPlayers.length} demo players across clubs and Free Agents.`;
+    pushToast('success', msg);
+    return { ok: true, message: msg };
+  }, [activeDb, pushToast, runCloudTask, state, syncTouchedClubsToPods]);
+
   const resetDemoData = useCallback(async () => {
     const fresh = createInitialSeedState();
     setState(fresh);
     try {
+      window.localStorage.setItem(DEMO_SEED_FLAG_KEY, '1');
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
     } catch {
       // Ignore
@@ -2046,9 +2248,6 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
           updatedAt: Date.now(),
           state: fresh,
         });
-        syncAllClubsAcross4Shards(fresh.clubs, fresh.players, shards, authUser.uid)
-          .then(setPodSyncResults)
-          .catch(() => {});
         pushToast('success', `League data reset locally and on ${activeShard.name}.`);
       } catch (error) {
         console.error(error);
@@ -2060,7 +2259,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
     } else {
       pushToast('success', '16-club league data reset to initial state.');
     }
-  }, [activeDb, activeShard.name, activeShard.shardId, activeShard.status, authUser, cloudSynced, getCacheKey, pushToast, shards]);
+  }, [activeDb, activeShard.name, activeShard.shardId, activeShard.status, authUser, cloudSynced, getCacheKey, pushToast]);
 
   const value = useMemo<LeagueContextValue>(
     () => ({
@@ -2109,6 +2308,8 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       buyOrClaimClub,
       delegateClubCaptain,
       adminAddPlayerToPool,
+      updatePlayerPhoto,
+      signIntoClubAsPlayer,
       adminAssignPlayerToClub,
       setCaptain,
       swapBenchWithActive,
@@ -2121,6 +2322,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       respondToOffer,
       toggleTransferWindow,
       recordMatchResult,
+      loadDemoPlayers,
       resetDemoData,
     }),
     [
@@ -2166,6 +2368,8 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       buyOrClaimClub,
       delegateClubCaptain,
       adminAddPlayerToPool,
+      updatePlayerPhoto,
+      signIntoClubAsPlayer,
       adminAssignPlayerToClub,
       setCaptain,
       swapBenchWithActive,
@@ -2178,6 +2382,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       respondToOffer,
       toggleTransferWindow,
       recordMatchResult,
+      loadDemoPlayers,
       resetDemoData,
     ]
   );

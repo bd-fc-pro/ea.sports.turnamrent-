@@ -294,7 +294,7 @@
     },
     "Club": {
       "title": "Club",
-      "description": "Esports club roster (5 active + 1 bench, 1 captain), budget, and league table stats.",
+      "description": "Esports club roster (7 players: 5 active + 2 bench, 1 captain selected by Club Manager), ৳5,000 starting budget, and league table stats.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -336,6 +336,10 @@
         "activePlayerIds": {
           "type": "array",
           "description": "Up to 5 active matchday player IDs."
+        },
+        "benchPlayerIds": {
+          "type": "array",
+          "description": "Up to 2 bench/reserve player IDs (7-player squad cap)."
         },
         "benchPlayerId": {
           "type": "string",
@@ -485,6 +489,11 @@
         "linkedUid": {
           "type": "string",
           "maxLength": 128
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 65000,
+          "description": "Optional compressed portrait image data URI or HTTPS URL uploaded by Admin."
         },
         "createdAt": {
           "type": "string",
@@ -922,7 +931,7 @@
     },
     "/leagues/{leagueId}/clubs/{clubId}": {
       "schema": { "$ref": "#/entities/Club" },
-      "description": "Clubs competing in the league with 6-player roster slots, budget, and standings."
+      "description": "Persisted claimed/active clubs with 7-player roster slots, ৳5,000 Taka budget, and standings."
     },
     "/leagues/{leagueId}/players/{playerId}": {
       "schema": { "$ref": "#/entities/Player" },

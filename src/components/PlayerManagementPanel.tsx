@@ -1,8 +1,10 @@
-import React, { useMemo, useState } from 'react';
-import { Crown, Search, ShieldCheck, UserPlus, Users } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Camera, Crown, Search, ShieldCheck, Trash2, Upload, UserPlus, Users } from 'lucide-react';
 import { CardTier, Position } from '../types/league';
+import { DEMO_PLAYER_IDS } from '../data/seedData';
 import { useLeague } from '../context/LeagueContext';
 import { formatMoney, getClubSquadCount, MAX_SQUAD_SIZE } from '../utils/leagueEngine';
+import { processPlayerPortraitFile } from '../utils/imageUpload';
 import { ClubCrest } from './ClubCrest';
 import { Button, StatusBadge, SurfaceCard } from './ui/Primitives';
 
@@ -15,17 +17,27 @@ export function PlayerManagementPanel() {
     canManageTournaments,
     adminAddPlayerToPool,
     adminAssignPlayerToClub,
+    updatePlayerPhoto,
+    loadDemoPlayers,
+    pushToast,
   } = useLeague();
+  const hasMissingDemoPlayers = DEMO_PLAYER_IDS.some(
+    (id) => !state.players.some((p) => p.id === id)
+  );
 
   const [name, setName] = useState('');
   const [shortName, setShortName] = useState('');
   const [position, setPosition] = useState<Position>('ATT');
   const [ovr, setOvr] = useState(104);
-  const [marketValue, setMarketValue] = useState(12.5);
+  const [marketValue, setMarketValue] = useState(500);
   const [tier, setTier] = useState<CardTier>('TOTY');
   const [nationality, setNationality] = useState('Bangladesh');
   const [targetClubId, setTargetClubId] = useState<string>('');
   const [linkedUid, setLinkedUid] = useState('');
+  const [photoUrl, setPhotoUrl] = useState<string>('');
+  const createFileRef = useRef<HTMLInputElement>(null);
+  const rowFileInputRef = useRef<HTMLInputElement>(null);
+  const [rowUploadPlayerId, setRowUploadPlayerId] = useState<string | null>(null);
 
   const [search, setSearch] = useState('');
   const [clubFilter, setClubFilter] = useState<string>('ALL');
@@ -57,15 +69,44 @@ export function PlayerManagementPanel() {
       ovr: Number(ovr) || 100,
       position,
       nationality: nationality.trim() || 'Bangladesh',
-      marketValue: Number(marketValue) || 10,
+      marketValue: Number(marketValue) || 500,
       tier,
       clubId: targetClubId || null,
       linkedUid: linkedUid.trim() || null,
+      photoUrl: photoUrl.trim() || null,
     });
     if (res.ok) {
       setName('');
       setShortName('');
       setLinkedUid('');
+      setPhotoUrl('');
+    }
+  };
+
+  const handleCreatePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const compressed = await processPlayerPortraitFile(file);
+      setPhotoUrl(compressed);
+      pushToast('success', 'Portrait ready for new player.');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Failed to process image.');
+    }
+  };
+
+  const handleRowPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const targetId = rowUploadPlayerId;
+    setRowUploadPlayerId(null);
+    if (!file || !targetId) return;
+    try {
+      const compressed = await processPlayerPortraitFile(file);
+      updatePlayerPhoto(targetId, compressed);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Failed to upload image.');
     }
   };
 
@@ -101,7 +142,15 @@ export function PlayerManagementPanel() {
               </h2>
             </div>
           </div>
-          <StatusBadge tone="indigo">{state.players.length} Total Players</StatusBadge>
+          <div className="flex flex-wrap items-center gap-2">
+            {hasMissingDemoPlayers && (
+              <Button size="xs" variant="secondary" onClick={loadDemoPlayers}>
+                <UserPlus className="w-3.5 h-3.5" />
+                Add Demo Players
+              </Button>
+            )}
+            <StatusBadge tone="indigo">{state.players.length} Total Players</StatusBadge>
+          </div>
         </div>
 
         <form onSubmit={handleCreatePlayer} className="space-y-4">
@@ -165,7 +214,7 @@ export function PlayerManagementPanel() {
 
             <div className="space-y-1">
               <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                OVR & Value ($M)
+                OVR & Value (৳ BDT)
               </label>
               <div className="grid grid-cols-2 gap-2">
                 <input
@@ -179,12 +228,12 @@ export function PlayerManagementPanel() {
                 />
                 <input
                   type="number"
-                  min={0.5}
-                  max={250}
-                  step={0.5}
+                  min={50}
+                  max={50000}
+                  step={50}
                   value={marketValue}
                   onChange={(e) => setMarketValue(Number(e.target.value))}
-                  aria-label="Market value in millions"
+                  aria-label="Market value in BDT Taka"
                   className="h-11 px-3 rounded-2xl nm-input text-xs font-mono font-bold"
                 />
               </div>
@@ -236,8 +285,57 @@ export function PlayerManagementPanel() {
             </div>
           </div>
 
-          <div className="flex justify-end">
-            <Button type="submit" size="sm" variant="primary">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-3 flex-1">
+              <div className="w-12 h-12 rounded-2xl nm-inset overflow-hidden flex items-center justify-center shrink-0">
+                {photoUrl ? (
+                  <img
+                    src={photoUrl}
+                    alt="New player preview"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover object-top"
+                  />
+                ) : (
+                  <Camera className="w-4 h-4 text-slate-400" />
+                )}
+              </div>
+              <input
+                ref={createFileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={handleCreatePhotoUpload}
+                className="hidden"
+              />
+              <Button
+                type="button"
+                size="xs"
+                variant="secondary"
+                onClick={() => createFileRef.current?.click()}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                {photoUrl ? 'Change Portrait' : 'Upload Player Image'}
+              </Button>
+              <input
+                type="url"
+                placeholder="Or paste HTTPS image URL..."
+                value={photoUrl.startsWith('data:') ? '' : photoUrl}
+                onChange={(e) => setPhotoUrl(e.target.value)}
+                aria-label="Player portrait URL"
+                className="h-9 px-3 rounded-xl nm-input text-xs font-medium flex-1 min-w-[180px]"
+              />
+              {photoUrl && (
+                <button
+                  type="button"
+                  onClick={() => setPhotoUrl('')}
+                  aria-label="Clear selected player portrait"
+                  className="p-2 rounded-xl nm-chip-btn text-rose-500 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <Button type="submit" size="sm" variant="primary" className="shrink-0">
               <UserPlus className="w-4 h-4" />
               Add Player to Pool
             </Button>
@@ -282,6 +380,14 @@ export function PlayerManagementPanel() {
           </div>
         </div>
 
+        <input
+          ref={rowFileInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          onChange={handleRowPhotoUpload}
+          className="hidden"
+        />
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[420px] overflow-y-auto pr-1">
           {filteredPlayers.map((p) => {
             const club = state.clubs.find((c) => c.id === p.clubId);
@@ -289,17 +395,25 @@ export function PlayerManagementPanel() {
             return (
               <div
                 key={p.id}
-                className="nm-inset rounded-2xl p-3.5 flex items-center justify-between gap-3"
+                className="nm-inset rounded-2xl p-3.5 flex items-center justify-between gap-2.5"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  {club ? (
+                  {p.photoUrl ? (
+                    <img
+                      src={p.photoUrl}
+                      alt={p.name}
+                      referrerPolicy="no-referrer"
+                      className="w-9 h-9 rounded-xl object-cover object-top border border-slate-300/60 dark:border-white/15 shrink-0"
+                    />
+                  ) : club ? (
                     <ClubCrest
                       shortCode={club.shortCode}
                       accentColor={club.accentColor}
+                      clubId={club.id}
                       size="sm"
                     />
                   ) : (
-                    <div className="w-9 h-9 rounded-xl bg-slate-200 dark:bg-white/10 flex items-center justify-center text-[10px] font-black text-slate-500">
+                    <div className="w-9 h-9 rounded-xl bg-slate-200 dark:bg-white/10 flex items-center justify-center text-[10px] font-black text-slate-500 shrink-0">
                       FA
                     </div>
                   )}
@@ -314,19 +428,44 @@ export function PlayerManagementPanel() {
                   </div>
                 </div>
 
-                <select
-                  value={p.clubId || ''}
-                  aria-label={`Assign ${p.name} to club`}
-                  onChange={(e) => adminAssignPlayerToClub(p.id, e.target.value || null)}
-                  className="h-9 px-2.5 rounded-xl nm-input text-[10px] font-black uppercase cursor-pointer shrink-0 max-w-[140px]"
-                >
-                  <option value="">Free Agent</option>
-                  {state.clubs.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.shortCode} ({getClubSquadCount(c)}/6)
-                    </option>
-                  ))}
-                </select>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    title={p.photoUrl ? 'Replace portrait photo' : 'Upload portrait photo'}
+                    aria-label={`Upload image for ${p.name}`}
+                    onClick={() => {
+                      setRowUploadPlayerId(p.id);
+                      rowFileInputRef.current?.click();
+                    }}
+                    className="w-9 h-9 rounded-xl nm-chip-btn flex items-center justify-center text-slate-600 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-sky-300 cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                  </button>
+                  {p.photoUrl && (
+                    <button
+                      type="button"
+                      title="Remove portrait photo"
+                      aria-label={`Remove image for ${p.name}`}
+                      onClick={() => updatePlayerPhoto(p.id, null)}
+                      className="w-9 h-9 rounded-xl nm-chip-btn flex items-center justify-center text-rose-500 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <select
+                    value={p.clubId || ''}
+                    aria-label={`Assign ${p.name} to club`}
+                    onChange={(e) => adminAssignPlayerToClub(p.id, e.target.value || null)}
+                    className="h-9 px-2.5 rounded-xl nm-input text-[10px] font-black uppercase cursor-pointer max-w-[124px]"
+                  >
+                    <option value="">Free Agent</option>
+                    {state.clubs.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.shortCode} ({getClubSquadCount(c)}/{MAX_SQUAD_SIZE})
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             );
           })}

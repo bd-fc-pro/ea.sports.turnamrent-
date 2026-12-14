@@ -25,7 +25,55 @@ import {
   LeagueSubcollectionKey,
 } from '../types/infrastructure';
 import { Club, LeagueState, Match, NewsItem, Player, TransferOffer } from '../types/league';
-import { BLUEPRINT_LIMITS, clampMoney, roundMoney, sanitizeId, truncateString } from '../utils/validation';
+import { createOfficial16Clubs } from '../data/seedData';
+import { getClubBenchIds, STARTING_BUDGET } from '../utils/leagueEngine';
+import {
+  BLUEPRINT_LIMITS,
+  clampMoney,
+  roundMoney,
+  sanitizeId,
+  sanitizePlayerPhotoUrl,
+  truncateString,
+} from '../utils/validation';
+
+function mergeWithOfficial16Clubs(remoteClubs: Club[]): Club[] {
+  const remoteMap = new Map(remoteClubs.map((c) => [c.id, c]));
+  return createOfficial16Clubs().map((baseClub) => {
+    const saved = remoteMap.get(baseClub.id);
+    if (!saved) return baseClub;
+    const activeIds = Array.isArray(saved.activePlayerIds)
+      ? saved.activePlayerIds.slice(0, BLUEPRINT_LIMITS.MAX_ACTIVE_PLAYERS)
+      : [];
+    const benchIds = getClubBenchIds(saved);
+    const isUntouchedLegacyClub =
+      !saved.ownerUid &&
+      activeIds.length === 0 &&
+      benchIds.length === 0 &&
+      !saved.played &&
+      typeof saved.budget === 'number' &&
+      saved.budget <= 150;
+
+    return {
+      ...baseClub,
+      ...saved,
+      budget: isUntouchedLegacyClub ? STARTING_BUDGET : saved.budget,
+      activePlayerIds: activeIds,
+      benchPlayerIds: benchIds,
+      benchPlayerId: benchIds[0] || null,
+      form: Array.isArray(saved.form) ? saved.form.slice(-BLUEPRINT_LIMITS.MAX_FORM_ENTRIES) : [],
+    };
+  });
+}
+
+function isClubPersisted(club: Club): boolean {
+  return Boolean(
+    club.ownerUid ||
+      club.activePlayerIds.length > 0 ||
+      getClubBenchIds(club).length > 0 ||
+      club.played > 0 ||
+      club.budget !== STARTING_BUDGET
+  );
+}
 
 export interface CloudLeagueMeta {
   seasonName: string;
@@ -126,16 +174,14 @@ export async function fetchCloudLeague(
     loadSubcollection<NewsItem>(targetDb, leagueId, uid, 'news'),
   ]);
 
-  if (clubs.length === 0 || players.length === 0) {
-    return null;
-  }
+  const mergedClubs = mergeWithOfficial16Clubs(clubs);
 
   const state: LeagueState = {
-    seasonName: String(leagueData.seasonName || 'BD FC PRO Season 1'),
+    seasonName: String(leagueData.seasonName || 'BD FC PRO · 16-Club Super League'),
     currentMatchday: Number(leagueData.currentMatchday || 1),
     transferWindowOpen: Boolean(leagueData.transferWindowOpen),
-    userClubId: String(leagueData.userClubId || clubs[0].id),
-    clubs,
+    userClubId: String(leagueData.userClubId || mergedClubs[0].id),
+    clubs: mergedClubs,
     players,
     matches: matches.sort((a, b) => a.matchday - b.matchday || a.id.localeCompare(b.id)),
     offers,
@@ -192,8 +238,8 @@ export async function fetchLeagueSubcollectionsDelta(
     currentMatchday: meta.currentMatchday,
     transferWindowOpen: meta.transferWindowOpen,
     userClubId: meta.userClubId,
-    clubs: clubs.length > 0 ? clubs : cachedState.clubs,
-    players: players.length > 0 ? players : cachedState.players,
+    clubs: changedKeys.includes('clubs') ? mergeWithOfficial16Clubs(clubs) : cachedState.clubs,
+    players: changedKeys.includes('players') ? players : cachedState.players,
     matches: [...matches].sort((a, b) => a.matchday - b.matchday || a.id.localeCompare(b.id)),
     offers,
     news,
@@ -248,8 +294,12 @@ function buildClubPayload(uid: string, club: Club) {
   const safeActiveIds = club.activePlayerIds
     .slice(0, BLUEPRINT_LIMITS.MAX_ACTIVE_PLAYERS)
     .map((id) => sanitizeId(id));
+  const safeBenchIds = getClubBenchIds(club)
+    .slice(0, BLUEPRINT_LIMITS.MAX_BENCH_PLAYERS)
+    .map((id) => sanitizeId(id));
+  const safeRosterIds = [...safeActiveIds, ...safeBenchIds];
   const safeCaptain =
-    club.captainId && safeActiveIds.includes(sanitizeId(club.captainId))
+    club.captainId && safeRosterIds.includes(sanitizeId(club.captainId))
       ? sanitizeId(club.captainId)
       : null;
   const safeForm = club.form
@@ -263,9 +313,10 @@ function buildClubPayload(uid: string, club: Club) {
     city: truncateString(club.city, BLUEPRINT_LIMITS.CITY_MAX) || 'Dhaka',
     managerName: truncateString(club.managerName, BLUEPRINT_LIMITS.MANAGER_NAME_MAX) || 'Manager',
     accentColor: BLUEPRINT_LIMITS.ACCENT_HEX_PATTERN.test(club.accentColor) ? club.accentColor : '#00F0FF',
-    budget: Math.max(0, Math.min(10000, roundMoney(club.budget))),
+    budget: Math.max(0, Math.min(100000, roundMoney(club.budget))),
     activePlayerIds: safeActiveIds,
-    benchPlayerId: club.benchPlayerId ? sanitizeId(club.benchPlayerId) : null,
+    benchPlayerIds: safeBenchIds,
+    benchPlayerId: safeBenchIds[0] || null,
     captainId: safeCaptain,
     ownerUid: club.ownerUid ? truncateString(club.ownerUid, 128) : null,
     captainUid: club.captainUid ? truncateString(club.captainUid, 128) : null,
@@ -302,6 +353,7 @@ function buildPlayerPayload(uid: string, player: Player) {
     matchesPlayed: Math.max(0, Math.min(500, Math.floor(player.matchesPlayed))),
     tier: player.tier,
     linkedUid: player.linkedUid ? truncateString(player.linkedUid, 128) : null,
+    photoUrl: sanitizePlayerPhotoUrl(player.photoUrl),
   };
 }
 
@@ -316,8 +368,8 @@ function buildMatchPayload(uid: string, match: Match) {
     status: match.status,
     goalscorers: match.goalscorers.slice(0, BLUEPRINT_LIMITS.MAX_GOALSCORERS),
     playedAt: match.playedAt ? truncateString(match.playedAt, BLUEPRINT_LIMITS.TIMESTAMP_MAX) : null,
-    homePrize: match.homePrize != null ? Math.max(0, Math.min(100, roundMoney(match.homePrize))) : null,
-    awayPrize: match.awayPrize != null ? Math.max(0, Math.min(100, roundMoney(match.awayPrize))) : null,
+    homePrize: match.homePrize != null ? Math.max(0, Math.min(5000, roundMoney(match.homePrize))) : null,
+    awayPrize: match.awayPrize != null ? Math.max(0, Math.min(5000, roundMoney(match.awayPrize))) : null,
   };
 }
 
@@ -437,9 +489,11 @@ export async function saveFullLeagueToCloud(
     }
   };
 
+  // Persist ONLY claimed/active clubs (the 16 static club cards live in app code)
+  const persistedClubs = state.clubs.filter(isClubPersisted);
   await runSubWrite(
     'clubs',
-    state.clubs.map((club) => (batch) =>
+    persistedClubs.map((club) => (batch) =>
       batch.set(doc(targetDb, 'leagues', leagueId, 'clubs', sanitizeId(club.id)), {
         ...buildClubPayload(uid, club),
         createdAt: serverTimestamp(),
@@ -516,6 +570,26 @@ export async function syncLeagueSettings(
   }
 }
 
+async function queueClubUpsert(
+  targetDb: Firestore,
+  leagueId: string,
+  uid: string,
+  club: Club,
+  updateFields: Record<string, unknown>
+): Promise<(batch: ReturnType<typeof writeBatch>) => void> {
+  const clubRef = doc(targetDb, 'leagues', leagueId, 'clubs', sanitizeId(club.id));
+  const existingSnap = await getDoc(clubRef);
+  if (!existingSnap.exists()) {
+    return (batch) =>
+      batch.set(clubRef, {
+        ...buildClubPayload(uid, club),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+  }
+  return (batch) => batch.update(clubRef, updateFields);
+}
+
 export async function syncClubLineup(
   uid: string,
   club: Club,
@@ -526,15 +600,30 @@ export async function syncClubLineup(
   const clubId = sanitizeId(club.id);
   const path = `leagues/${leagueId}/clubs/${clubId}`;
   try {
-    const batch = writeBatch(targetDb);
-    batch.update(doc(targetDb, 'leagues', leagueId, 'clubs', clubId), {
-      activePlayerIds: club.activePlayerIds.slice(0, BLUEPRINT_LIMITS.MAX_ACTIVE_PLAYERS),
-      benchPlayerId: club.benchPlayerId ? sanitizeId(club.benchPlayerId) : null,
-      captainId: club.captainId && club.activePlayerIds.includes(club.captainId) ? sanitizeId(club.captainId) : null,
+    const safeActive = club.activePlayerIds
+      .slice(0, BLUEPRINT_LIMITS.MAX_ACTIVE_PLAYERS)
+      .map((id) => sanitizeId(id));
+    const safeBench = getClubBenchIds(club)
+      .slice(0, BLUEPRINT_LIMITS.MAX_BENCH_PLAYERS)
+      .map((id) => sanitizeId(id));
+    const safeRoster = [...safeActive, ...safeBench];
+    const safeCap =
+      club.captainId && safeRoster.includes(sanitizeId(club.captainId))
+        ? sanitizeId(club.captainId)
+        : null;
+
+    const clubOp = await queueClubUpsert(targetDb, leagueId, uid, club, {
+      activePlayerIds: safeActive,
+      benchPlayerIds: safeBench,
+      benchPlayerId: safeBench[0] || null,
+      captainId: safeCap,
       captainUid: club.captainUid ? truncateString(club.captainUid, 128) : null,
       captainMode: club.captainMode || 'SQUAD_PLAYER',
       updatedAt: serverTimestamp(),
     });
+
+    const batch = writeBatch(targetDb);
+    clubOp(batch);
     batch.update(doc(targetDb, 'leagues', leagueId), {
       revisions: nextRevisions,
       lastClientId: getClientInstanceId(),
@@ -556,16 +645,24 @@ export async function syncClubOwnershipUpdate(
   const clubId = sanitizeId(club.id);
   const path = `leagues/${leagueId}/clubs/${clubId}`;
   try {
-    const batch = writeBatch(targetDb);
-    batch.update(doc(targetDb, 'leagues', leagueId, 'clubs', clubId), {
-      budget: Math.max(0, roundMoney(club.budget)),
+    const safeRoster = [...club.activePlayerIds, ...getClubBenchIds(club)].map((id) => sanitizeId(id));
+    const safeCap =
+      club.captainId && safeRoster.includes(sanitizeId(club.captainId))
+        ? sanitizeId(club.captainId)
+        : null;
+
+    const clubOp = await queueClubUpsert(targetDb, leagueId, uid, club, {
+      budget: Math.max(0, Math.min(100000, roundMoney(club.budget))),
       managerName: truncateString(club.managerName, BLUEPRINT_LIMITS.MANAGER_NAME_MAX) || 'Manager',
       ownerUid: club.ownerUid ? truncateString(club.ownerUid, 128) : null,
       captainUid: club.captainUid ? truncateString(club.captainUid, 128) : null,
       captainMode: club.captainMode || 'SQUAD_PLAYER',
-      captainId: club.captainId && club.activePlayerIds.includes(club.captainId) ? sanitizeId(club.captainId) : null,
+      captainId: safeCap,
       updatedAt: serverTimestamp(),
     });
+
+    const batch = writeBatch(targetDb);
+    clubOp(batch);
     batch.update(doc(targetDb, 'leagues', leagueId), {
       revisions: nextRevisions,
       lastClientId: getClientInstanceId(),
@@ -587,21 +684,36 @@ export async function syncAdminPlayerCreate(
   const leagueId = getLeagueDocId(uid);
   const playerId = sanitizeId(player.id);
   try {
+    let clubOp: ((batch: ReturnType<typeof writeBatch>) => void) | null = null;
+    if (updatedClub) {
+      const safeActive = updatedClub.activePlayerIds
+        .slice(0, BLUEPRINT_LIMITS.MAX_ACTIVE_PLAYERS)
+        .map((id) => sanitizeId(id));
+      const safeBench = getClubBenchIds(updatedClub)
+        .slice(0, BLUEPRINT_LIMITS.MAX_BENCH_PLAYERS)
+        .map((id) => sanitizeId(id));
+      const safeRoster = [...safeActive, ...safeBench];
+      const safeCap =
+        updatedClub.captainId && safeRoster.includes(sanitizeId(updatedClub.captainId))
+          ? sanitizeId(updatedClub.captainId)
+          : null;
+      clubOp = await queueClubUpsert(targetDb, leagueId, uid, updatedClub, {
+        activePlayerIds: safeActive,
+        benchPlayerIds: safeBench,
+        benchPlayerId: safeBench[0] || null,
+        captainId: safeCap,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
     const batch = writeBatch(targetDb);
     batch.set(doc(targetDb, 'leagues', leagueId, 'players', playerId), {
       ...buildPlayerPayload(uid, player),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    if (updatedClub) {
-      batch.update(doc(targetDb, 'leagues', leagueId, 'clubs', sanitizeId(updatedClub.id)), {
-        activePlayerIds: updatedClub.activePlayerIds.slice(0, BLUEPRINT_LIMITS.MAX_ACTIVE_PLAYERS),
-        benchPlayerId: updatedClub.benchPlayerId ? sanitizeId(updatedClub.benchPlayerId) : null,
-        captainId: updatedClub.captainId && updatedClub.activePlayerIds.includes(updatedClub.captainId)
-          ? sanitizeId(updatedClub.captainId)
-          : null,
-        updatedAt: serverTimestamp(),
-      });
+    if (clubOp) {
+      clubOp(batch);
     }
     batch.update(doc(targetDb, 'leagues', leagueId), {
       revisions: nextRevisions,
@@ -611,6 +723,93 @@ export async function syncAdminPlayerCreate(
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `leagues/${leagueId}/players/${playerId}`);
+  }
+}
+
+export async function syncDemoPlayersBatch(
+  uid: string,
+  players: Player[],
+  touchedClubs: Club[],
+  nextRevisions: LeagueRevisions,
+  targetDb: Firestore = primaryDb
+): Promise<void> {
+  if (players.length === 0) return;
+  const leagueId = getLeagueDocId(uid);
+  try {
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+    for (const player of players) {
+      const playerId = sanitizeId(player.id);
+      ops.push((batch) =>
+        batch.set(doc(targetDb, 'leagues', leagueId, 'players', playerId), {
+          ...buildPlayerPayload(uid, player),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+
+    for (const club of touchedClubs) {
+      const safeActive = club.activePlayerIds
+        .slice(0, BLUEPRINT_LIMITS.MAX_ACTIVE_PLAYERS)
+        .map((id) => sanitizeId(id));
+      const safeBench = getClubBenchIds(club)
+        .slice(0, BLUEPRINT_LIMITS.MAX_BENCH_PLAYERS)
+        .map((id) => sanitizeId(id));
+      const safeRoster = [...safeActive, ...safeBench];
+      const safeCap =
+        club.captainId && safeRoster.includes(sanitizeId(club.captainId))
+          ? sanitizeId(club.captainId)
+          : null;
+
+      const clubOp = await queueClubUpsert(targetDb, leagueId, uid, club, {
+        activePlayerIds: safeActive,
+        benchPlayerIds: safeBench,
+        benchPlayerId: safeBench[0] || null,
+        captainId: safeCap,
+        updatedAt: serverTimestamp(),
+      });
+      ops.push(clubOp);
+    }
+
+    ops.push((batch) =>
+      batch.update(doc(targetDb, 'leagues', leagueId), {
+        revisions: nextRevisions,
+        lastClientId: getClientInstanceId(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await commitChunked(targetDb, ops, 12);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `leagues/${leagueId}/players`);
+  }
+}
+
+export async function syncPlayerPhoto(
+  uid: string,
+  playerId: string,
+  photoUrl: string | null,
+  nextRevisions: LeagueRevisions,
+  targetDb: Firestore = primaryDb
+): Promise<void> {
+  const leagueId = getLeagueDocId(uid);
+  const safePlayerId = sanitizeId(playerId);
+  const path = `leagues/${leagueId}/players/${safePlayerId}`;
+  try {
+    const batch = writeBatch(targetDb);
+    batch.update(doc(targetDb, 'leagues', leagueId, 'players', safePlayerId), {
+      photoUrl: sanitizePlayerPhotoUrl(photoUrl),
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(targetDb, 'leagues', leagueId), {
+      revisions: nextRevisions,
+      lastClientId: getClientInstanceId(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -654,16 +853,32 @@ export async function syncTransferExecution(
 ): Promise<void> {
   const leagueId = getLeagueDocId(uid);
   try {
+    const clubOps = await Promise.all(
+      params.clubs.map((club) => {
+        const safeActive = club.activePlayerIds
+          .slice(0, BLUEPRINT_LIMITS.MAX_ACTIVE_PLAYERS)
+          .map((id) => sanitizeId(id));
+        const safeBench = getClubBenchIds(club)
+          .slice(0, BLUEPRINT_LIMITS.MAX_BENCH_PLAYERS)
+          .map((id) => sanitizeId(id));
+        const safeRoster = [...safeActive, ...safeBench];
+        const safeCap =
+          club.captainId && safeRoster.includes(sanitizeId(club.captainId))
+            ? sanitizeId(club.captainId)
+            : null;
+        return queueClubUpsert(targetDb, leagueId, uid, club, {
+          budget: Math.max(0, Math.min(100000, roundMoney(club.budget))),
+          activePlayerIds: safeActive,
+          benchPlayerIds: safeBench,
+          benchPlayerId: safeBench[0] || null,
+          captainId: safeCap,
+          updatedAt: serverTimestamp(),
+        });
+      })
+    );
+
     const batch = writeBatch(targetDb);
-    params.clubs.forEach((club) => {
-      batch.update(doc(targetDb, 'leagues', leagueId, 'clubs', sanitizeId(club.id)), {
-        budget: Math.max(0, roundMoney(club.budget)),
-        activePlayerIds: club.activePlayerIds.slice(0, BLUEPRINT_LIMITS.MAX_ACTIVE_PLAYERS),
-        benchPlayerId: club.benchPlayerId ? sanitizeId(club.benchPlayerId) : null,
-        captainId: club.captainId && club.activePlayerIds.includes(club.captainId) ? sanitizeId(club.captainId) : null,
-        updatedAt: serverTimestamp(),
-      });
-    });
+    clubOps.forEach((op) => op(batch));
 
     batch.update(doc(targetDb, 'leagues', leagueId, 'players', sanitizeId(params.player.id)), {
       clubId: params.player.clubId ? sanitizeId(params.player.clubId) : null,
@@ -785,10 +1000,10 @@ export async function syncMatchResult(
       })
     );
 
-    params.clubs.forEach((club) => {
-      ops.push((batch) =>
-        batch.update(doc(targetDb, 'leagues', leagueId, 'clubs', sanitizeId(club.id)), {
-          budget: Math.max(0, roundMoney(club.budget)),
+    const clubOps = await Promise.all(
+      params.clubs.map((club) =>
+        queueClubUpsert(targetDb, leagueId, uid, club, {
+          budget: Math.max(0, Math.min(100000, roundMoney(club.budget))),
           played: club.played,
           won: club.won,
           drawn: club.drawn,
@@ -799,8 +1014,9 @@ export async function syncMatchResult(
           form: club.form.slice(-BLUEPRINT_LIMITS.MAX_FORM_ENTRIES),
           updatedAt: serverTimestamp(),
         })
-      );
-    });
+      )
+    );
+    clubOps.forEach((op) => ops.push(op));
 
     params.players.forEach((player) => {
       ops.push((batch) =>

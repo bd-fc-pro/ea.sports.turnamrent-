@@ -164,7 +164,7 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
               {userClub.name}
             </div>
             <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-              {getClubSquadCount(userClub)}/6 squad · {formatMoney(userClub.budget)}
+              {getClubSquadCount(userClub)}/7 squad · {formatMoney(userClub.budget)}
             </div>
           </div>
 

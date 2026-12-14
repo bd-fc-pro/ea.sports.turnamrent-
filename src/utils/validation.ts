@@ -22,8 +22,10 @@ export const BLUEPRINT_LIMITS = {
   DETAIL_MAX: 280,
   TIMESTAMP_MAX: 40,
   HIGHLIGHT_MAX: 40,
+  PLAYER_PHOTO_URL_MAX: 65000,
   MAX_ACTIVE_PLAYERS: 5,
-  MAX_SQUAD_SIZE: 6,
+  MAX_BENCH_PLAYERS: 2,
+  MAX_SQUAD_SIZE: 7,
   MAX_FORM_ENTRIES: 5,
   MAX_GOALSCORERS: 25,
 } as const;
@@ -41,11 +43,24 @@ export function roundMoney(val: number): number {
   return Math.round(val * 100) / 100;
 }
 
-export function clampMoney(val: number, min = 0.5, max = 500): number {
+export function clampMoney(val: number, min = 1, max = 50000): number {
   const rounded = roundMoney(val);
   return Math.min(max, Math.max(min, rounded));
 }
 
 export function isValidBlueprintId(id: string, maxLen: number = BLUEPRINT_LIMITS.ID_MAX): boolean {
   return id.length >= 1 && id.length <= maxLen && BLUEPRINT_LIMITS.ID_PATTERN.test(id);
+}
+
+export function sanitizePlayerPhotoUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > BLUEPRINT_LIMITS.PLAYER_PHOTO_URL_MAX) return null;
+  if (
+    /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed) ||
+    /^https:\/\/[^\s"'<>]+$/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return null;
 }

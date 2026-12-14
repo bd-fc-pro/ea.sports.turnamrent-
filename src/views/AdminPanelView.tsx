@@ -221,7 +221,7 @@ export function AdminPanelView({
             Admin, Players & RBAC
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Admins run the Match Engine and Player Pool; Master Admins control Multi-DB shards, RBAC user roles, and global alerts.
+            Admins run the Match Engine and Player Pool; Master Admins control Database & Cache, RBAC user roles, and global alerts.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -271,7 +271,7 @@ export function AdminPanelView({
           }`}
         >
           <Database className="w-3.5 h-3.5" />
-          Multi-DB
+          Database
         </button>
         <button
           type="button"
@@ -787,7 +787,7 @@ export function AdminPanelView({
                     2. Automated Prize Money
                   </div>
                   <p className="text-emerald-600 dark:text-emerald-400 mt-1 font-mono font-bold">
-                    Win: +$5.0M · Draw: +$2.0M · Goal: +$1.0M
+                    Win: +৳500 · Draw: +৳200 · Goal: +৳100
                   </p>
                 </div>
                 <div className="nm-inset rounded-2xl p-3.5">
@@ -797,15 +797,15 @@ export function AdminPanelView({
                   <p className="text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
                     Goalscorers gain{' '}
                     <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                      +$1.5M
+                      +৳150
                     </span>{' '}
                     per goal, or{' '}
                     <span className="font-mono font-bold text-amber-600 dark:text-amber-300">
-                      +$2.25M
+                      +৳225
                     </span>{' '}
                     (1.5x) if Captain [C]. Winning Active 5 players gain{' '}
                     <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                      +$0.5M
+                      +৳50
                     </span>{' '}
                     each.
                   </p>

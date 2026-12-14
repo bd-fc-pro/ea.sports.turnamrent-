@@ -1,23 +1,34 @@
 import { Club, FormResult, GoalEvent, LeagueState, Match, MatchImpactSummary, NewsItem, Player } from '../types/league';
 import { roundMoney } from './validation';
 
-export const MAX_SQUAD_SIZE = 6;
+export const MAX_SQUAD_SIZE = 7;
 export const MAX_ACTIVE_SIZE = 5;
-export const STARTING_BUDGET = 100;
+export const MAX_BENCH_SIZE = 2;
+export const STARTING_BUDGET = 5000;
 export const QUICK_RELEASE_RATE = 0.8;
 
-export function formatMoney(millions: number): string {
-  const abs = Math.abs(millions);
-  const formatted = Number.isInteger(abs) ? abs.toFixed(1) : abs.toFixed(2).replace(/0$/, '');
-  return `${millions < 0 ? '-' : ''}$${formatted}M`;
+export function formatMoney(amount: number): string {
+  const abs = Math.abs(amount);
+  const rounded = Math.round(abs * 100) / 100;
+  const formatted = Number.isInteger(rounded)
+    ? rounded.toLocaleString('en-US')
+    : rounded.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  return `${amount < 0 ? '-' : ''}৳${formatted}`;
+}
+
+export function getClubBenchIds(club: Club): string[] {
+  if (Array.isArray(club.benchPlayerIds)) {
+    return Array.from(new Set(club.benchPlayerIds.filter(Boolean))).slice(0, MAX_BENCH_SIZE);
+  }
+  return club.benchPlayerId ? [club.benchPlayerId] : [];
 }
 
 export function getClubRosterIds(club: Club): string[] {
-  return [...club.activePlayerIds, ...(club.benchPlayerId ? [club.benchPlayerId] : [])];
+  return Array.from(new Set([...club.activePlayerIds, ...getClubBenchIds(club)]));
 }
 
 export function getClubSquadCount(club: Club): number {
-  return club.activePlayerIds.length + (club.benchPlayerId ? 1 : 0);
+  return getClubRosterIds(club).length;
 }
 
 export function sortStandings(clubs: Club[]): Club[] {
@@ -81,9 +92,9 @@ export function computeMatchSimulation(
   const homeResult: FormResult = isHomeWin ? 'W' : isDraw ? 'D' : 'L';
   const awayResult: FormResult = isAwayWin ? 'W' : isDraw ? 'D' : 'L';
 
-  // Prize Money: +$5M Win, +$2M Draw, +$1M per goal
-  const homePrize = roundMoney((isHomeWin ? 5 : isDraw ? 2 : 0) + params.homeScore * 1);
-  const awayPrize = roundMoney((isAwayWin ? 5 : isDraw ? 2 : 0) + params.awayScore * 1);
+  // Prize Money: +৳500 Win, +৳200 Draw, +৳100 per goal
+  const homePrize = roundMoney((isHomeWin ? 500 : isDraw ? 200 : 0) + params.homeScore * 100);
+  const awayPrize = roundMoney((isAwayWin ? 500 : isDraw ? 200 : 0) + params.awayScore * 100);
 
   const playerMap = new Map(state.players.map((p) => [p.id, { ...p }]));
   const goalEvents: GoalEvent[] = [];
@@ -96,7 +107,7 @@ export function computeMatchSimulation(
     const player = playerMap.get(playerId);
     if (!player) return;
     const isCaptain = club.captainId === playerId;
-    const goalBoost = isCaptain ? 2.25 : 1.5;
+    const goalBoost = isCaptain ? 225 : 150;
     player.goals += 1;
     player.marketValue = roundMoney(player.marketValue + goalBoost);
     goalEvents.push({
@@ -122,14 +133,14 @@ export function computeMatchSimulation(
   params.homeGoalScorerIds.forEach((pid) => applyGoal(pid, homeClub));
   params.awayGoalScorerIds.forEach((pid) => applyGoal(pid, awayClub));
 
-  // Active 5 match appearances & winning Active 5 +$0.5M bonus
+  // Active 5 match appearances & winning Active 5 +৳50 bonus
   const applyAppearanceAndWinBonus = (club: Club, won: boolean) => {
     club.activePlayerIds.forEach((pid) => {
       const player = playerMap.get(pid);
       if (!player) return;
       player.matchesPlayed += 1;
       if (won) {
-        player.marketValue = roundMoney(player.marketValue + 0.5);
+        player.marketValue = roundMoney(player.marketValue + 50);
         const entry = valueChangesMap.get(player.id) || {
           playerName: player.name,
           clubShortCode: club.shortCode,
@@ -138,7 +149,7 @@ export function computeMatchSimulation(
           wonBonus: false,
           isCaptain: club.captainId === pid,
         };
-        entry.delta = roundMoney(entry.delta + 0.5);
+        entry.delta = roundMoney(entry.delta + 50);
         entry.wonBonus = true;
         valueChangesMap.set(player.id, entry);
       }

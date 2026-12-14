@@ -22,14 +22,15 @@ export interface Player {
   position: Position;
   nationality: string;
   clubId: string | null;
-  baseValue: number; // In $ millions (e.g. 34.0 = $34.0M)
-  marketValue: number; // In $ millions
+  baseValue: number; // In BDT Taka (e.g. 500 = ৳500)
+  marketValue: number; // In BDT Taka
   listedForSale: boolean;
-  askingPrice?: number; // In $ millions
+  askingPrice?: number; // In BDT Taka
   goals: number;
   matchesPlayed: number;
   tier: CardTier;
   linkedUid?: string | null;
+  photoUrl?: string | null;
 }
 
 export interface Club {
@@ -39,10 +40,11 @@ export interface Club {
   city: string;
   managerName: string;
   accentColor: string;
-  budget: number; // In $ millions
+  budget: number; // In BDT Taka (starting ৳5,000 per club)
   activePlayerIds: string[]; // Max 5 active matchday players
-  benchPlayerId: string | null; // Max 1 bench player
-  captainId: string | null; // Must be one of activePlayerIds
+  benchPlayerIds?: string[]; // Max 2 bench/reserve players (total 7-player squad)
+  benchPlayerId: string | null; // Mirror of benchPlayerIds[0] for legacy 5v5 compatibility
+  captainId: string | null; // Any 1 of the club's 7 squad players selected by the Club Manager
   ownerUid?: string | null;
   captainUid?: string | null;
   captainMode?: 'MANAGER' | 'SQUAD_PLAYER';

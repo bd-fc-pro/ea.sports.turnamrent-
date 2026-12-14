@@ -538,8 +538,7 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                               {club.name}
                             </div>
                             <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                              {count}/6 squad · {formatMoney(club.budget)}
-                              {club.databaseProjectId ? ` · ${club.databaseProjectId}` : ''}
+                              {count}/7 squad · {formatMoney(club.budget)}
                             </div>
                           </div>
                         </div>

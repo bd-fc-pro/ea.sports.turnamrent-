@@ -298,6 +298,72 @@
   background: rgba(255, 122, 69, 0.6);
 }
 
+/* Frosted contrast controls inside the dark royal-blue PlayerCard panel */
+.royal-card-actions button {
+  box-shadow: none !important;
+  background-image: none !important;
+}
+
+.royal-card-actions .nm-chip-btn {
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #f1f5f9;
+}
+
+.royal-card-actions .nm-chip-btn:hover {
+  background: rgba(255, 255, 255, 0.17);
+  border-color: rgba(125, 211, 252, 0.5);
+  color: #ffffff;
+}
+
+.royal-card-actions button[class*="from-amber-"] {
+  background: rgba(251, 191, 36, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+.royal-card-actions button[class*="from-amber-"]:hover {
+  background: rgba(251, 191, 36, 0.28);
+  color: #fef3c7;
+}
+
+.royal-card-actions button[class*="from-rose-"] {
+  background: rgba(244, 63, 94, 0.16);
+  border: 1px solid rgba(251, 113, 133, 0.36);
+  color: #fecdd3;
+}
+
+.royal-card-actions button[class*="from-rose-"]:hover {
+  background: rgba(244, 63, 94, 0.3);
+  border-color: rgba(251, 113, 133, 0.6);
+  color: #ffffff;
+}
+
+.royal-card-actions button[class*="from-indigo-"],
+.royal-card-actions button[class*="from-[#ff7a45]"] {
+  background: rgba(56, 189, 248, 0.2);
+  border: 1px solid rgba(125, 211, 252, 0.45);
+  color: #e0f2fe;
+}
+
+.royal-card-actions button[class*="from-indigo-"]:hover,
+.royal-card-actions button[class*="from-[#ff7a45]"]:hover {
+  background: rgba(56, 189, 248, 0.32);
+  color: #ffffff;
+}
+
+.royal-card-actions .nm-input {
+  background: rgba(7, 19, 54, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #f8fafc;
+  box-shadow: none;
+}
+
+.royal-card-actions .nm-input option {
+  background: #0b1c4d;
+  color: #ffffff;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

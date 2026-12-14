@@ -264,8 +264,7 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
               </h1>
 
               <p className="text-sm text-slate-200/90 max-w-xl leading-relaxed">
-                16-club · 6-player squad FC Mobile pro league synced across 4 Firestore pods. Command
-                your Active 5, empower your Captain with 1.5x multipliers, and dominate live transfers.
+                16-club · 7-player squad FC Mobile pro league powered by BD FC PRO Cloud. Every club starts with ৳5,000 to build its squad, appoint a Captain, and dominate live transfers.
               </p>
 
               <div className="flex flex-wrap items-center gap-2.5 pt-1">

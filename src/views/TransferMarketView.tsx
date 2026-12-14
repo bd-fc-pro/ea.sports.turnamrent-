@@ -9,6 +9,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { NavTab, Player, Position } from '../types/league';
+import { DEMO_PLAYER_IDS } from '../data/seedData';
 import { useLeague } from '../context/LeagueContext';
 import { formatMoney, getClubSquadCount, MAX_SQUAD_SIZE } from '../utils/leagueEngine';
 import { PlayerCard } from '../components/PlayerCard';
@@ -23,7 +24,10 @@ type StatusFilter = 'ALL' | 'FREE_AGENTS' | 'LISTED';
 type SortMode = 'VALUE_DESC' | 'OVR_DESC';
 
 export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
-  const { state, userClub, signFreeAgent, sendTransferOffer } = useLeague();
+  const { state, userClub, signFreeAgent, sendTransferOffer, loadDemoPlayers } = useLeague();
+  const hasMissingDemoPlayers = DEMO_PLAYER_IDS.some(
+    (id) => !state.players.some((p) => p.id === id)
+  );
 
   const [searchQuery, setSearchQuery] = useState('');
   const [positionFilter, setPositionFilter] = useState<'ALL' | Position>('ALL');
@@ -94,7 +98,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
 
     const parsed = parseFloat(offerAmount);
     if (Number.isNaN(parsed) || parsed < 1) {
-      setModalError('Enter a valid transfer offer of at least $1.0M.');
+      setModalError('Enter a valid transfer offer of at least ৳1.');
       return;
     }
 
@@ -185,7 +189,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
               <strong className="font-black text-amber-600 dark:text-amber-300">
                 {userClub.name}
               </strong>{' '}
-              is at the 6-player roster cap (6/6). Accept an incoming bid or Quick Release a player in My Club to free a slot.
+              is at the {MAX_SQUAD_SIZE}-player roster cap ({MAX_SQUAD_SIZE}/{MAX_SQUAD_SIZE}). Accept an incoming bid or Quick Release a player in Club to free a slot.
             </p>
           </div>
           <Button size="sm" variant="premium" onClick={() => onNavigate('my-club')}>
@@ -282,7 +286,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Clear your search query or switch position and status filters.
           </p>
-          <div className="pt-2">
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
             <Button
               variant="primary"
               size="sm"
@@ -294,10 +298,16 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
             >
               Reset Filters
             </Button>
+            {hasMissingDemoPlayers && (
+              <Button variant="secondary" size="sm" onClick={loadDemoPlayers}>
+                <UserPlus className="w-3.5 h-3.5" />
+                Load Demo Players
+              </Button>
+            )}
           </div>
         </SurfaceCard>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {filteredPlayers.map((player) => {
             const ownerClub = player.clubId
               ? state.clubs.find((c) => c.id === player.clubId) || null
@@ -453,14 +463,14 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                   htmlFor="offer-amount-input"
                   className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400"
                 >
-                  Your Transfer Bid ($ Millions)
+                  Your Transfer Bid (৳ BDT)
                 </label>
                 <div className="flex items-center gap-2">
                   <input
                     id="offer-amount-input"
                     type="number"
-                    step="0.5"
-                    min="1"
+                    step="50"
+                    min="50"
                     max={userClub.budget}
                     value={offerAmount}
                     onChange={(e) => setOfferAmount(e.target.value)}
@@ -469,7 +479,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => setOfferAmount(selectedPlayer.marketValue.toFixed(1))}
+                    onClick={() => setOfferAmount(String(Math.round(selectedPlayer.marketValue)))}
                   >
                     Val
                   </Button>
@@ -477,7 +487,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                     <Button
                       size="sm"
                       variant="premium"
-                      onClick={() => setOfferAmount(selectedPlayer.askingPrice!.toFixed(1))}
+                      onClick={() => setOfferAmount(String(Math.round(selectedPlayer.askingPrice!)))}
                     >
                       Ask
                     </Button>
@@ -502,7 +512,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                   <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
                   <span>
                     {modalError ||
-                      'Your club already has 6/6 players. Sell or Quick Release a player in My Club before signing a 7th.'}
+                      `Your club already has ${MAX_SQUAD_SIZE}/${MAX_SQUAD_SIZE} players. Sell or Quick Release a player in Club before signing another.`}
                   </span>
                 </div>
                 {squadFull && (

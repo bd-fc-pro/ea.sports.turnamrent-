@@ -1,18 +1,45 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { getClubBrandAsset } from '../data/clubBranding';
 
 interface ClubCrestProps {
   shortCode: string;
   accentColor: string;
+  clubId?: string;
   size?: 'sm' | 'md' | 'lg';
+  className?: string;
 }
 
-export function ClubCrest({ shortCode, accentColor, size = 'md' }: ClubCrestProps) {
+export function ClubCrest({ shortCode, accentColor, clubId, size = 'md', className = '' }: ClubCrestProps) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const brand = getClubBrandAsset(clubId || shortCode) || getClubBrandAsset(shortCode);
+
   const dims =
     size === 'sm'
       ? 'w-8 h-8 text-[9.5px]'
       : size === 'lg'
       ? 'w-14 h-14 text-sm'
       : 'w-10 h-10 text-[11px]';
+
+  const pad = size === 'sm' ? 'p-1' : size === 'lg' ? 'p-2' : 'p-1.5';
+  const radius = size === 'lg' ? 'rounded-2xl' : 'rounded-xl';
+
+  if (brand?.logoUrl && !imgFailed) {
+    return (
+      <div
+        className={`${dims} ${pad} ${radius} relative shrink-0 inline-flex items-center justify-center select-none bg-white/95 dark:bg-white/95 shadow-md ring-1 ${brand.badgeRingClass} ${className}`}
+        aria-hidden="true"
+      >
+        <img
+          src={brand.logoUrl}
+          alt={`${shortCode} official crest`}
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          onError={() => setImgFailed(true)}
+          className="w-full h-full object-contain drop-shadow-sm"
+        />
+      </div>
+    );
+  }
 
   return (
     <div

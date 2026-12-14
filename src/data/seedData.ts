@@ -1,8 +1,8 @@
-import { Club, LeagueState } from '../types/league';
+import { Club, LeagueState, Player } from '../types/league';
 
 const OFFICIAL_16_CLUBS: Club[] = [
   // =========================================================================
-  // POD 1 (bdfc-2db · shard-db2-epl): Manchester United, Arsenal, Liverpool, Manchester City
+  // ENGLAND (EPL): Manchester United, Arsenal, Liverpool, Manchester City
   // =========================================================================
   {
     id: 'manchester-united',
@@ -11,12 +11,13 @@ const OFFICIAL_16_CLUBS: Club[] = [
     city: 'Manchester',
     managerName: 'Unassigned',
     accentColor: '#DA291C',
-    budget: 100.0,
+    budget: 5000,
     activePlayerIds: [],
+    benchPlayerIds: [],
     benchPlayerId: null,
     captainId: null,
-    shardId: 'shard-db2-epl',
-    databaseProjectId: 'bdfc-2db',
+    shardId: 'primary-core',
+    databaseProjectId: 'bd-fc-pro-1',
     played: 0,
     won: 0,
     drawn: 0,
@@ -33,12 +34,13 @@ const OFFICIAL_16_CLUBS: Club[] = [
     city: 'London',
     managerName: 'Unassigned',
     accentColor: '#EF0107',
-    budget: 100.0,
+    budget: 5000,
     activePlayerIds: [],
+    benchPlayerIds: [],
     benchPlayerId: null,
     captainId: null,
-    shardId: 'shard-db2-epl',
-    databaseProjectId: 'bdfc-2db',
+    shardId: 'primary-core',
+    databaseProjectId: 'bd-fc-pro-1',
     played: 0,
     won: 0,
     drawn: 0,
@@ -55,12 +57,13 @@ const OFFICIAL_16_CLUBS: Club[] = [
     city: 'Liverpool',
     managerName: 'Unassigned',
     accentColor: '#C8102E',
-    budget: 100.0,
+    budget: 5000,
     activePlayerIds: [],
+    benchPlayerIds: [],
     benchPlayerId: null,
     captainId: null,
-    shardId: 'shard-db2-epl',
-    databaseProjectId: 'bdfc-2db',
+    shardId: 'primary-core',
+    databaseProjectId: 'bd-fc-pro-1',
     played: 0,
     won: 0,
     drawn: 0,
@@ -77,12 +80,13 @@ const OFFICIAL_16_CLUBS: Club[] = [
     city: 'Manchester',
     managerName: 'Unassigned',
     accentColor: '#38BDF8',
-    budget: 100.0,
+    budget: 5000,
     activePlayerIds: [],
+    benchPlayerIds: [],
     benchPlayerId: null,
     captainId: null,
-    shardId: 'shard-db2-epl',
-    databaseProjectId: 'bdfc-2db',
+    shardId: 'primary-core',
+    databaseProjectId: 'bd-fc-pro-1',
     played: 0,
     won: 0,
     drawn: 0,
@@ -94,7 +98,7 @@ const OFFICIAL_16_CLUBS: Club[] = [
   },
 
   // =========================================================================
-  // POD 2 (bdfc-db3 · shard-db3-laliga): Real Madrid, FC Barcelona, Atlético Madrid, Sevilla FC
+  // SPAIN (La Liga): Real Madrid, FC Barcelona, Atlético Madrid, Sevilla FC
   // =========================================================================
   {
     id: 'real-madrid',
@@ -103,12 +107,13 @@ const OFFICIAL_16_CLUBS: Club[] = [
     city: 'Madrid',
     managerName: 'Unassigned',
     accentColor: '#EAB308',
-    budget: 100.0,
+    budget: 5000,
     activePlayerIds: [],
+    benchPlayerIds: [],
     benchPlayerId: null,
     captainId: null,
-    shardId: 'shard-db3-laliga',
-    databaseProjectId: 'bdfc-db3',
+    shardId: 'primary-core',
+    databaseProjectId: 'bd-fc-pro-1',
     played: 0,
     won: 0,
     drawn: 0,
@@ -125,12 +130,13 @@ const OFFICIAL_16_CLUBS: Club[] = [
     city: 'Barcelona',
     managerName: 'Unassigned',
     accentColor: '#2563EB',
-    budget: 100.0,
+    budget: 5000,
     activePlayerIds: [],
+    benchPlayerIds: [],
     benchPlayerId: null,
     captainId: null,
-    shardId: 'shard-db3-laliga',
-    databaseProjectId: 'bdfc-db3',
+    shardId: 'primary-core',
+    databaseProjectId: 'bd-fc-pro-1',
     played: 0,
     won: 0,
     drawn: 0,
@@ -147,12 +153,13 @@ const OFFICIAL_16_CLUBS: Club[] = [
     city: 'Madrid',
     managerName: 'Unassigned',
     accentColor: '#CB3524',
-    budget: 100.0,
+    budget: 5000,
     activePlayerIds: [],
+    benchPlayerIds: [],
     benchPlayerId: null,
     captainId: null,
-    shardId: 'shard-db3-laliga',
-    databaseProjectId: 'bdfc-db3',
+    shardId: 'primary-core',
+    databaseProjectId: 'bd-fc-pro-1',
     played: 0,
     won: 0,
     drawn: 0,
@@ -169,12 +176,13 @@ const OFFICIAL_16_CLUBS: Club[] = [
     city: 'Seville',
     managerName: 'Unassigned',
     accentColor: '#D41B2C',
-    budget: 100.0,
+    budget: 5000,
     activePlayerIds: [],
+    benchPlayerIds: [],
     benchPlayerId: null,
     captainId: null,
-    shardId: 'shard-db3-laliga',
-    databaseProjectId: 'bdfc-db3',
+    shardId: 'primary-core',
+    databaseProjectId: 'bd-fc-pro-1',
     played: 0,
     won: 0,
     drawn: 0,
@@ -186,7 +194,7 @@ const OFFICIAL_16_CLUBS: Club[] = [
   },
 
   // =========================================================================
-  // POD 3 (bdfc-db4 · shard-db4-seriea): Juventus, AC Milan, Inter Milan, SSC Napoli
+  // ITALY (Serie A): Juventus, AC Milan, Inter Milan, SSC Napoli
   // =========================================================================
   {
     id: 'juventus',
@@ -195,12 +203,13 @@ const OFFICIAL_16_CLUBS: Club[] = [
     city: 'Turin',
     managerName: 'Unassigned',
     accentColor: '#0EA5E9',
-    budget: 100.0,
+    budget: 5000,
     activePlayerIds: [],
+    benchPlayerIds: [],
     benchPlayerId: null,
     captainId: null,
-    shardId: 'shard-db4-seriea',
-    databaseProjectId: 'bdfc-db4',
+    shardId: 'primary-core',
+    databaseProjectId: 'bd-fc-pro-1',
     played: 0,
     won: 0,
     drawn: 0,
@@ -217,12 +226,13 @@ const OFFICIAL_16_CLUBS: Club[] = [
     city: 'Milan',
     managerName: 'Unassigned',
     accentColor: '#FB090B',
-    budget: 100.0,
+    budget: 5000,
     activePlayerIds: [],
+    benchPlayerIds: [],
     benchPlayerId: null,
     captainId: null,
-    shardId: 'shard-db4-seriea',
-    databaseProjectId: 'bdfc-db4',
+    shardId: 'primary-core',
+    databaseProjectId: 'bd-fc-pro-1',
     played: 0,
     won: 0,
     drawn: 0,
@@ -239,12 +249,13 @@ const OFFICIAL_16_CLUBS: Club[] = [
     city: 'Milan',
     managerName: 'Unassigned',
     accentColor: '#1D4ED8',
-    budget: 100.0,
+    budget: 5000,
     activePlayerIds: [],
+    benchPlayerIds: [],
     benchPlayerId: null,
     captainId: null,
-    shardId: 'shard-db4-seriea',
-    databaseProjectId: 'bdfc-db4',
+    shardId: 'primary-core',
+    databaseProjectId: 'bd-fc-pro-1',
     played: 0,
     won: 0,
     drawn: 0,
@@ -261,12 +272,13 @@ const OFFICIAL_16_CLUBS: Club[] = [
     city: 'Naples',
     managerName: 'Unassigned',
     accentColor: '#008CD2',
-    budget: 100.0,
+    budget: 5000,
     activePlayerIds: [],
+    benchPlayerIds: [],
     benchPlayerId: null,
     captainId: null,
-    shardId: 'shard-db4-seriea',
-    databaseProjectId: 'bdfc-db4',
+    shardId: 'primary-core',
+    databaseProjectId: 'bd-fc-pro-1',
     played: 0,
     won: 0,
     drawn: 0,
@@ -278,7 +290,7 @@ const OFFICIAL_16_CLUBS: Club[] = [
   },
 
   // =========================================================================
-  // POD 4 (bdfc-db5 · shard-db5-bundes-psg): Bayern Munich, Borussia Dortmund, Bayer Leverkusen, PSG
+  // GERMANY & FRANCE: Bayern Munich, Borussia Dortmund, Bayer Leverkusen, PSG
   // =========================================================================
   {
     id: 'bayern-munich',
@@ -287,12 +299,13 @@ const OFFICIAL_16_CLUBS: Club[] = [
     city: 'Munich',
     managerName: 'Unassigned',
     accentColor: '#DC052D',
-    budget: 100.0,
+    budget: 5000,
     activePlayerIds: [],
+    benchPlayerIds: [],
     benchPlayerId: null,
     captainId: null,
-    shardId: 'shard-db5-bundes-psg',
-    databaseProjectId: 'bdfc-db5',
+    shardId: 'primary-core',
+    databaseProjectId: 'bd-fc-pro-1',
     played: 0,
     won: 0,
     drawn: 0,
@@ -309,12 +322,13 @@ const OFFICIAL_16_CLUBS: Club[] = [
     city: 'Dortmund',
     managerName: 'Unassigned',
     accentColor: '#EAB308',
-    budget: 100.0,
+    budget: 5000,
     activePlayerIds: [],
+    benchPlayerIds: [],
     benchPlayerId: null,
     captainId: null,
-    shardId: 'shard-db5-bundes-psg',
-    databaseProjectId: 'bdfc-db5',
+    shardId: 'primary-core',
+    databaseProjectId: 'bd-fc-pro-1',
     played: 0,
     won: 0,
     drawn: 0,
@@ -331,12 +345,13 @@ const OFFICIAL_16_CLUBS: Club[] = [
     city: 'Leverkusen',
     managerName: 'Unassigned',
     accentColor: '#E32221',
-    budget: 100.0,
+    budget: 5000,
     activePlayerIds: [],
+    benchPlayerIds: [],
     benchPlayerId: null,
     captainId: null,
-    shardId: 'shard-db5-bundes-psg',
-    databaseProjectId: 'bdfc-db5',
+    shardId: 'primary-core',
+    databaseProjectId: 'bd-fc-pro-1',
     played: 0,
     won: 0,
     drawn: 0,
@@ -353,12 +368,13 @@ const OFFICIAL_16_CLUBS: Club[] = [
     city: 'Paris',
     managerName: 'Unassigned',
     accentColor: '#4F46E5',
-    budget: 100.0,
+    budget: 5000,
     activePlayerIds: [],
+    benchPlayerIds: [],
     benchPlayerId: null,
     captainId: null,
-    shardId: 'shard-db5-bundes-psg',
-    databaseProjectId: 'bdfc-db5',
+    shardId: 'primary-core',
+    databaseProjectId: 'bd-fc-pro-1',
     played: 0,
     won: 0,
     drawn: 0,
@@ -370,20 +386,271 @@ const OFFICIAL_16_CLUBS: Club[] = [
   },
 ];
 
-export function createInitialSeedState(): LeagueState {
+const DEMO_PLAYERS_TEMPLATE: Array<{ player: Player; preferredSlot: 'ACTIVE' | 'BENCH' | 'FREE'; isCaptain?: boolean }> = [
+  // Manchester United (3 Active + 1 Bench, 3 open slots for signing/transfers)
+  {
+    player: {
+      id: 'demo-bruno',
+      name: 'Bruno Fernandes',
+      shortName: 'Fernandes',
+      ovr: 106,
+      position: 'MID',
+      nationality: 'POR',
+      clubId: 'manchester-united',
+      baseValue: 640,
+      marketValue: 740,
+      listedForSale: false,
+      goals: 5,
+      matchesPlayed: 7,
+      tier: 'TOTY',
+    },
+    preferredSlot: 'ACTIVE',
+    isCaptain: true,
+  },
+  {
+    player: {
+      id: 'demo-martinez',
+      name: 'Lisandro Martinez',
+      shortName: 'Martinez',
+      ovr: 104,
+      position: 'DEF',
+      nationality: 'ARG',
+      clubId: 'manchester-united',
+      baseValue: 520,
+      marketValue: 590,
+      listedForSale: false,
+      goals: 1,
+      matchesPlayed: 7,
+      tier: 'PRO',
+    },
+    preferredSlot: 'ACTIVE',
+  },
+  {
+    player: {
+      id: 'demo-mainoo',
+      name: 'Kobbie Mainoo',
+      shortName: 'Mainoo',
+      ovr: 101,
+      position: 'MID',
+      nationality: 'ENG',
+      clubId: 'manchester-united',
+      baseValue: 410,
+      marketValue: 470,
+      listedForSale: false,
+      goals: 2,
+      matchesPlayed: 6,
+      tier: 'PRO',
+    },
+    preferredSlot: 'ACTIVE',
+  },
+  {
+    player: {
+      id: 'demo-onana',
+      name: 'Andre Onana',
+      shortName: 'Onana',
+      ovr: 102,
+      position: 'GK',
+      nationality: 'CMR',
+      clubId: 'manchester-united',
+      baseValue: 430,
+      marketValue: 450,
+      listedForSale: false,
+      goals: 0,
+      matchesPlayed: 7,
+      tier: 'PRO',
+    },
+    preferredSlot: 'BENCH',
+  },
+
+  // Real Madrid (2 Active stars)
+  {
+    player: {
+      id: 'demo-mbappe',
+      name: 'Kylian Mbappe',
+      shortName: 'Mbappe',
+      ovr: 109,
+      position: 'ATT',
+      nationality: 'FRA',
+      clubId: 'real-madrid',
+      baseValue: 780,
+      marketValue: 920,
+      listedForSale: false,
+      goals: 6,
+      matchesPlayed: 8,
+      tier: 'ICON',
+    },
+    preferredSlot: 'ACTIVE',
+    isCaptain: true,
+  },
+  {
+    player: {
+      id: 'demo-bellingham',
+      name: 'Jude Bellingham',
+      shortName: 'Bellingham',
+      ovr: 107,
+      position: 'MID',
+      nationality: 'ENG',
+      clubId: 'real-madrid',
+      baseValue: 700,
+      marketValue: 810,
+      listedForSale: false,
+      goals: 4,
+      matchesPlayed: 8,
+      tier: 'TOTY',
+    },
+    preferredSlot: 'ACTIVE',
+  },
+
+  // Free Agents (Transfer Market ready to sign)
+  {
+    player: {
+      id: 'demo-yamal',
+      name: 'Lamine Yamal',
+      shortName: 'Yamal',
+      ovr: 105,
+      position: 'ATT',
+      nationality: 'ESP',
+      clubId: null,
+      baseValue: 580,
+      marketValue: 650,
+      listedForSale: false,
+      goals: 4,
+      matchesPlayed: 6,
+      tier: 'TOTY',
+    },
+    preferredSlot: 'FREE',
+  },
+  {
+    player: {
+      id: 'demo-van-dijk',
+      name: 'Virgil van Dijk',
+      shortName: 'Van Dijk',
+      ovr: 107,
+      position: 'DEF',
+      nationality: 'NED',
+      clubId: null,
+      baseValue: 660,
+      marketValue: 730,
+      listedForSale: false,
+      goals: 2,
+      matchesPlayed: 8,
+      tier: 'ICON',
+    },
+    preferredSlot: 'FREE',
+  },
+];
+
+export const DEMO_PLAYER_IDS = DEMO_PLAYERS_TEMPLATE.map((item) => item.player.id);
+
+export function createDemoPlayers(): Player[] {
+  return DEMO_PLAYERS_TEMPLATE.map((item) => ({ ...item.player }));
+}
+
+export function mergeDemoPlayersIntoState(baseState: LeagueState): {
+  nextState: LeagueState;
+  addedPlayers: Player[];
+  touchedClubs: Club[];
+} {
+  const existingIds = new Set(baseState.players.map((p) => p.id));
+  const addedPlayers: Player[] = [];
+  const touchedClubIds = new Set<string>();
+
+  const nextClubs = baseState.clubs.map((c) => {
+    const benchIds = Array.isArray(c.benchPlayerIds)
+      ? [...c.benchPlayerIds]
+      : c.benchPlayerId
+      ? [c.benchPlayerId]
+      : [];
+    return {
+      ...c,
+      activePlayerIds: [...c.activePlayerIds],
+      benchPlayerIds: benchIds,
+      benchPlayerId: benchIds[0] || null,
+    };
+  });
+
+  const clubMap = new Map(nextClubs.map((c) => [c.id, c]));
+
+  for (const entry of DEMO_PLAYERS_TEMPLATE) {
+    if (existingIds.has(entry.player.id)) continue;
+
+    const candidate: Player = { ...entry.player };
+    if (candidate.clubId) {
+      const targetClub = clubMap.get(candidate.clubId);
+      if (targetClub) {
+        const currentBench = targetClub.benchPlayerIds || [];
+        const totalSquad = targetClub.activePlayerIds.length + currentBench.length;
+        if (totalSquad >= 7) {
+          candidate.clubId = null;
+        } else if (entry.preferredSlot === 'BENCH' && currentBench.length < 2) {
+          currentBench.push(candidate.id);
+          targetClub.benchPlayerIds = currentBench;
+          targetClub.benchPlayerId = currentBench[0] || null;
+          if (!targetClub.captainId || entry.isCaptain) {
+            targetClub.captainId = candidate.id;
+          }
+          touchedClubIds.add(targetClub.id);
+        } else if (targetClub.activePlayerIds.length < 5) {
+          targetClub.activePlayerIds.push(candidate.id);
+          if (!targetClub.captainId || entry.isCaptain) {
+            targetClub.captainId = candidate.id;
+          }
+          touchedClubIds.add(targetClub.id);
+        } else if (currentBench.length < 2) {
+          currentBench.push(candidate.id);
+          targetClub.benchPlayerIds = currentBench;
+          targetClub.benchPlayerId = currentBench[0] || null;
+          if (!targetClub.captainId || entry.isCaptain) {
+            targetClub.captainId = candidate.id;
+          }
+          touchedClubIds.add(targetClub.id);
+        } else {
+          candidate.clubId = null;
+        }
+      } else {
+        candidate.clubId = null;
+      }
+    }
+
+    addedPlayers.push(candidate);
+  }
+
+  if (addedPlayers.length === 0) {
+    return { nextState: baseState, addedPlayers: [], touchedClubs: [] };
+  }
+
   return {
+    nextState: {
+      ...baseState,
+      players: [...baseState.players, ...addedPlayers],
+      clubs: nextClubs,
+    },
+    addedPlayers,
+    touchedClubs: nextClubs.filter((c) => touchedClubIds.has(c.id)),
+  };
+}
+
+export function createOfficial16Clubs(): Club[] {
+  return OFFICIAL_16_CLUBS.map((club) => ({
+    ...club,
+    activePlayerIds: [],
+    benchPlayerIds: [],
+    benchPlayerId: null,
+    form: [],
+  }));
+}
+
+export function createInitialSeedState(): LeagueState {
+  const base: LeagueState = {
     seasonName: 'BD FC PRO · 16-Club Super League',
     currentMatchday: 1,
     transferWindowOpen: true,
     userClubId: 'manchester-united',
-    clubs: OFFICIAL_16_CLUBS.map((club) => ({
-      ...club,
-      activePlayerIds: [],
-      form: [],
-    })),
+    clubs: createOfficial16Clubs(),
     players: [],
     matches: [],
     offers: [],
     news: [],
   };
+  return mergeDemoPlayersIntoState(base).nextState;
 }
