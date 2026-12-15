@@ -23,22 +23,13 @@ export function BottomDock({
   unreadOffersCount = 0,
   pendingMatchesCount = 0,
 }: BottomDockProps) {
-  const { authUser, userRole } = useLeague();
-
-  const isControlRole = Boolean(
-    authUser &&
-      (userRole === 'SUPER_ADMIN' ||
-        userRole === 'LEAGUE_ADMIN' ||
-        userRole === 'CLUB_MANAGER' ||
-        userRole === 'CAPTAIN' ||
-        userRole === 'MODERATOR')
-  );
+  const { canManageSystem } = useLeague();
 
   const dockItems: DockItem[] = [
     { id: 'arena', label: 'Home', icon: Home },
     { id: 'my-club', label: 'Club', icon: Shield },
     { id: 'tournaments', label: 'Tournament', icon: Trophy },
-    isControlRole
+    canManageSystem
       ? { id: 'admin', label: 'Control Panel', shortLabel: 'Control', icon: SlidersHorizontal }
       : { id: 'my-matches', label: 'My Match', icon: Swords },
     { id: 'market', label: 'Market', icon: Store },

@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Camera, Crown, Search, ShieldCheck, Trash2, Upload, UserPlus, Users } from 'lucide-react';
-import { CardTier, Position } from '../types/league';
+import { CardTier, Position, SigningMode } from '../types/league';
 import { DEMO_PLAYER_IDS } from '../data/seedData';
 import { useLeague } from '../context/LeagueContext';
 import { formatMoney, getClubSquadCount, MAX_SQUAD_SIZE } from '../utils/leagueEngine';
@@ -17,6 +17,7 @@ export function PlayerManagementPanel() {
     canManageTournaments,
     adminAddPlayerToPool,
     adminAssignPlayerToClub,
+    updatePlayerSigningMode,
     updatePlayerPhoto,
     loadDemoPlayers,
     pushToast,
@@ -33,6 +34,8 @@ export function PlayerManagementPanel() {
   const [tier, setTier] = useState<CardTier>('TOTY');
   const [nationality, setNationality] = useState('Bangladesh');
   const [targetClubId, setTargetClubId] = useState<string>('');
+  const [signingMode, setSigningMode] = useState<SigningMode>('OPEN');
+  const [fixedPrice, setFixedPrice] = useState<number>(600);
   const [linkedUid, setLinkedUid] = useState('');
   const [photoUrl, setPhotoUrl] = useState<string>('');
   const createFileRef = useRef<HTMLInputElement>(null);
@@ -74,6 +77,8 @@ export function PlayerManagementPanel() {
       clubId: targetClubId || null,
       linkedUid: linkedUid.trim() || null,
       photoUrl: photoUrl.trim() || null,
+      signingMode,
+      fixedPrice: signingMode === 'FIXED' ? Number(fixedPrice) || Number(marketValue) || 600 : null,
     });
     if (res.ok) {
       setName('');
@@ -240,7 +245,7 @@ export function PlayerManagementPanel() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 items-end">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 items-end">
             <div className="space-y-1">
               <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
                 Assign to Club (or Free Agent)
@@ -257,6 +262,35 @@ export function PlayerManagementPanel() {
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                Signing Pool Mode
+              </label>
+              <div className="flex gap-1.5">
+                <select
+                  value={signingMode}
+                  onChange={(e) => setSigningMode(e.target.value as SigningMode)}
+                  className="flex-1 h-11 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
+                >
+                  <option value="OPEN">Open Free Agent</option>
+                  <option value="FIXED">Fixed Price (1/Club)</option>
+                  <option value="AUCTION">Auction Pool</option>
+                </select>
+                {signingMode === 'FIXED' && (
+                  <input
+                    type="number"
+                    min={50}
+                    max={50000}
+                    step={50}
+                    value={fixedPrice}
+                    onChange={(e) => setFixedPrice(Number(e.target.value))}
+                    aria-label="Fixed Price in BDT"
+                    className="w-24 h-11 px-2.5 rounded-2xl nm-input text-xs font-mono font-bold"
+                  />
+                )}
+              </div>
             </div>
 
             <div className="space-y-1">
@@ -424,6 +458,9 @@ export function PlayerManagementPanel() {
                     </div>
                     <div className="text-[10px] font-mono text-slate-400">
                       {p.ovr} OVR · {p.position} · {formatMoney(p.marketValue)}
+                      {p.clubId === null && p.signingMode && p.signingMode !== 'OPEN'
+                        ? ` · ${p.signingMode === 'FIXED' ? `Fixed ${formatMoney(p.fixedPrice || p.marketValue)}` : 'Auction'}`
+                        : ''}
                     </div>
                   </div>
                 </div>
@@ -451,6 +488,24 @@ export function PlayerManagementPanel() {
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
+                  )}
+                  {p.clubId === null && (
+                    <select
+                      value={p.signingMode || 'OPEN'}
+                      aria-label={`Signing mode for ${p.name}`}
+                      onChange={(e) =>
+                        updatePlayerSigningMode(
+                          p.id,
+                          e.target.value as SigningMode,
+                          p.fixedPrice ?? p.marketValue
+                        )
+                      }
+                      className="h-9 px-2 rounded-xl nm-input text-[9.5px] font-black uppercase cursor-pointer"
+                    >
+                      <option value="OPEN">Open</option>
+                      <option value="FIXED">Fixed</option>
+                      <option value="AUCTION">Auction</option>
+                    </select>
                   )}
                   <select
                     value={p.clubId || ''}

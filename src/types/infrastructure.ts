@@ -13,7 +13,7 @@ export type UserRole =
 export const USER_ROLE_LABELS: Record<UserRole, string> = {
   SUPER_ADMIN: 'Master Admin',
   LEAGUE_ADMIN: 'Admin',
-  CLUB_MANAGER: 'Club Manager',
+  CLUB_MANAGER: 'Manager',
   REFEREE: 'Referee',
   CAPTAIN: 'Captain',
   PLAYER: 'Player',
@@ -23,29 +23,38 @@ export const USER_ROLE_LABELS: Record<UserRole, string> = {
 
 export const USER_ROLE_DESCRIPTIONS: Record<UserRole, string> = {
   SUPER_ADMIN:
-    'Master Admin: full system panel access (RBAC roles, Multi-DB shards, Global Alerts, tournaments, clubs & overrides).',
+    'Master Admin: exclusive website Control Panel access (assign user roles, Database & Cache, Global Alerts, Match Engine & Player Pool).',
   LEAGUE_ADMIN:
-    'Admin: create and manage tournaments, manage player pool & transfers, schedule Club Ties, and run Match Engine.',
+    'Admin: create and manage tournaments, approve registrations, schedule 5v5 Club Ties, and resolve match disputes.',
   CLUB_MANAGER:
-    'Club Manager: acquire/manage a club, sign/add squad players (max 6), and appoint or serve as Club Captain.',
+    'Manager: acquire and manage a club, handle squad lineups & transfers, and appoint Club Captain.',
   REFEREE:
     'Referee: verify H2H screenshot proofs, resolve reported or disputed matches, and lock official scores.',
   CAPTAIN:
-    'Captain: select Active 5 + 1 Sub for club ties, map 1v1 opponent pairings, and deploy matchday fixtures.',
+    'Captain: select Active 5 + Bench for club ties, map 1v1 opponent pairings, and deploy matchday fixtures.',
   PLAYER:
-    'Player: compete in deployed 1v1 H2H fixtures, submit match scores with proof, and confirm/dispute results.',
+    'Player (Default): sign into a club squad, compete in 1v1 H2H matches, and report or confirm match scores.',
   MODERATOR: 'Oversee transfer window operations and review match & market activity.',
   SPECTATOR: 'Read-only access to Arena standings, fixtures, live market prices, and transfer news.',
 };
 
 export const PRIMARY_ROLE_HIERARCHY: UserRole[] = [
-  'SUPER_ADMIN',
-  'LEAGUE_ADMIN',
+  'PLAYER',
   'CLUB_MANAGER',
   'REFEREE',
+  'LEAGUE_ADMIN',
   'CAPTAIN',
-  'PLAYER',
+  'SUPER_ADMIN',
 ];
+
+export const BDFC_IN_GAME_LEAGUES = [
+  'BDFC WARBORN',
+  'BDFC VANGUARD',
+  'BDFC FALCON',
+  'BDFC SUPREME',
+] as const;
+
+export type BdfcInGameLeague = (typeof BDFC_IN_GAME_LEAGUES)[number];
 
 export type CompetitiveAccountType = 'player' | 'publisher' | 'admin';
 
@@ -57,6 +66,7 @@ export interface UserProfileRecord {
   assignedClubId?: string | null;
   selectedClubId: string;
   accountType?: CompetitiveAccountType;
+  bdfcLeague?: BdfcInGameLeague | null;
   inGameName?: string;
   inGameUID?: string;
   ovr?: number;

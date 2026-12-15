@@ -18,8 +18,16 @@ import {
   ClubTieBoardRecord,
   ClubTieRecord,
   ClubTieStatus,
+  CompetitionCategory,
+  TeamFormatSize,
 } from '../types/tournament';
 import { sanitizeId, truncateString } from '../utils/validation';
+
+function clampTeamSize(raw: unknown): TeamFormatSize {
+  const n = Number(raw);
+  if (n === 4 || n === 5 || n === 6 || n === 7) return n;
+  return 5;
+}
 
 const LOCAL_TIES_KEY = 'bd_fc_pro_club_ties_v3_clean';
 
@@ -82,13 +90,18 @@ export function subscribeCloudClubTies(
     (snap) => {
       const list: ClubTieRecord[] = snap.docs.map((d) => {
         const data = d.data();
+        const teamSize = clampTeamSize(data.teamSize);
         return {
           id: String(data.id || d.id),
           tieCode: String(data.tieCode || 'TIE-0000'),
-          title: String(data.title || 'Club 5v5 Tie'),
+          title: String(data.title || `Club ${teamSize}v${teamSize} Tie`),
           matchday: Number(data.matchday || 1),
+          teamSize,
+          competitionType: (data.competitionType || 'BDFC_LEAGUE') as CompetitionCategory,
           tournamentId: data.tournamentId ? String(data.tournamentId) : null,
           creatorUid: String(data.creatorUid || ''),
+          refereeUid: data.refereeUid ? String(data.refereeUid) : null,
+          refereeName: data.refereeName ? String(data.refereeName) : null,
           homeClubId: String(data.homeClubId || ''),
           homeClubName: String(data.homeClubName || 'Home Club'),
           homeShortCode: String(data.homeShortCode || 'HOM'),
@@ -103,9 +116,19 @@ export function subscribeCloudClubTies(
           awayCaptainName: String(data.awayCaptainName || 'Captain'),
           homeActiveIds: Array.isArray(data.homeActiveIds) ? data.homeActiveIds.map(String) : [],
           homeBenchId: data.homeBenchId ? String(data.homeBenchId) : null,
+          homeBenchIds: Array.isArray(data.homeBenchIds)
+            ? data.homeBenchIds.map(String)
+            : data.homeBenchId
+            ? [String(data.homeBenchId)]
+            : [],
           homeDeployed: Boolean(data.homeDeployed),
           awayActiveIds: Array.isArray(data.awayActiveIds) ? data.awayActiveIds.map(String) : [],
           awayBenchId: data.awayBenchId ? String(data.awayBenchId) : null,
+          awayBenchIds: Array.isArray(data.awayBenchIds)
+            ? data.awayBenchIds.map(String)
+            : data.awayBenchId
+            ? [String(data.awayBenchId)]
+            : [],
           awayDeployed: Boolean(data.awayDeployed),
           pairingOrderAwayIds: Array.isArray(data.pairingOrderAwayIds)
             ? data.pairingOrderAwayIds.map(String)
@@ -143,7 +166,7 @@ export async function fetchClubTieBoards(
         return {
           id: String(data.id || d.id),
           tieId: String(data.tieId || tieId),
-          boardNumber: Number(data.boardNumber || 1) as 1 | 2 | 3 | 4 | 5,
+          boardNumber: Number(data.boardNumber || 1) as ClubTieBoardRecord['boardNumber'],
           homePlayerId: String(data.homePlayerId || ''),
           homePlayerName: String(data.homePlayerName || 'Home Player'),
           homePlayerUid: data.homePlayerUid ? String(data.homePlayerUid) : null,
@@ -174,6 +197,10 @@ export async function createClubTieRecord(
   params: {
     title: string;
     matchday: number;
+    teamSize?: TeamFormatSize;
+    competitionType?: CompetitionCategory;
+    refereeUid?: string | null;
+    refereeName?: string | null;
     homeClub: Club;
     awayClub: Club;
     allPlayers: Player[];
@@ -182,19 +209,40 @@ export async function createClubTieRecord(
 ): Promise<ClubTieRecord> {
   const tieId = sanitizeId(`tie-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`);
   const tieCode = generateTieCode();
+  const teamSize = clampTeamSize(params.teamSize || 5);
+  const competitionType: CompetitionCategory = params.competitionType || 'BDFC_LEAGUE';
 
   const homeCap = params.allPlayers.find((p) => p.id === params.homeClub.captainId);
   const awayCap = params.allPlayers.find((p) => p.id === params.awayClub.captainId);
+
+  const getInitialActiveAndBench = (club: Club) => {
+    const rosterIds = Array.from(
+      new Set([
+        ...club.activePlayerIds,
+        ...(Array.isArray(club.benchPlayerIds) ? club.benchPlayerIds : club.benchPlayerId ? [club.benchPlayerId] : []),
+      ])
+    );
+    const active = rosterIds.slice(0, teamSize);
+    const bench = rosterIds.slice(teamSize, 7);
+    return { active, bench };
+  };
+
+  const homeSplit = getInitialActiveAndBench(params.homeClub);
+  const awaySplit = getInitialActiveAndBench(params.awayClub);
 
   const record: ClubTieRecord = {
     id: tieId,
     tieCode,
     title:
       truncateString(params.title.trim(), 80) ||
-      `MD ${params.matchday} · ${params.homeClub.shortCode} vs ${params.awayClub.shortCode}`,
+      `MD ${params.matchday} · ${params.homeClub.shortCode} vs ${params.awayClub.shortCode} (${teamSize}v${teamSize})`,
     matchday: Math.max(1, Math.min(50, Math.round(params.matchday || 1))),
+    teamSize,
+    competitionType,
     tournamentId: null,
     creatorUid,
+    refereeUid: params.refereeUid ? truncateString(params.refereeUid, 128) : null,
+    refereeName: params.refereeName ? truncateString(params.refereeName, 60) : null,
     homeClubId: params.homeClub.id,
     homeClubName: params.homeClub.name,
     homeShortCode: params.homeClub.shortCode,
@@ -207,13 +255,15 @@ export async function createClubTieRecord(
     awayManagerUid: params.awayClub.ownerUid || null,
     awayCaptainUid: params.awayClub.captainUid || params.awayClub.ownerUid || null,
     awayCaptainName: awayCap?.name || params.awayClub.managerName,
-    homeActiveIds: params.homeClub.activePlayerIds.slice(0, 5),
-    homeBenchId: params.homeClub.benchPlayerId || null,
+    homeActiveIds: homeSplit.active,
+    homeBenchId: homeSplit.bench[0] || null,
+    homeBenchIds: homeSplit.bench,
     homeDeployed: false,
-    awayActiveIds: params.awayClub.activePlayerIds.slice(0, 5),
-    awayBenchId: params.awayClub.benchPlayerId || null,
+    awayActiveIds: awaySplit.active,
+    awayBenchId: awaySplit.bench[0] || null,
+    awayBenchIds: awaySplit.bench,
     awayDeployed: false,
-    pairingOrderAwayIds: params.awayClub.activePlayerIds.slice(0, 5),
+    pairingOrderAwayIds: awaySplit.active,
     status: 'LINEUP_OPEN',
     homeWins: 0,
     awayWins: 0,
@@ -236,8 +286,12 @@ export async function createClubTieRecord(
       tieCode: record.tieCode,
       title: record.title,
       matchday: record.matchday,
+      teamSize: record.teamSize,
+      competitionType: record.competitionType,
       tournamentId: null,
       creatorUid: record.creatorUid,
+      refereeUid: record.refereeUid,
+      refereeName: record.refereeName,
       homeClubId: record.homeClubId,
       homeClubName: record.homeClubName,
       homeShortCode: record.homeShortCode,
@@ -252,9 +306,11 @@ export async function createClubTieRecord(
       awayCaptainName: record.awayCaptainName,
       homeActiveIds: record.homeActiveIds,
       homeBenchId: record.homeBenchId,
+      homeBenchIds: record.homeBenchIds || [],
       homeDeployed: false,
       awayActiveIds: record.awayActiveIds,
       awayBenchId: record.awayBenchId,
+      awayBenchIds: record.awayBenchIds || [],
       awayDeployed: false,
       pairingOrderAwayIds: record.pairingOrderAwayIds,
       status: 'LINEUP_OPEN',
@@ -270,6 +326,37 @@ export async function createClubTieRecord(
   }
 }
 
+export async function assignRefereeToClubTie(
+  targetDb: Firestore,
+  tie: ClubTieRecord,
+  refereeUid: string | null,
+  refereeName: string | null
+): Promise<ClubTieRecord> {
+  const updated: ClubTieRecord = {
+    ...tie,
+    refereeUid: refereeUid ? truncateString(refereeUid, 128) : null,
+    refereeName: refereeName ? truncateString(refereeName, 60) : null,
+  };
+
+  if (tie.isSandbox) {
+    const store = loadLocalTieStore();
+    store.ties = store.ties.map((t) => (t.id === tie.id ? updated : t));
+    saveLocalTieStore(store);
+    return updated;
+  }
+
+  try {
+    await updateDoc(doc(targetDb, 'clubTies', tie.id), {
+      refereeUid: updated.refereeUid,
+      refereeName: updated.refereeName,
+      updatedAt: serverTimestamp(),
+    });
+    return updated;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `clubTies/${tie.id}`);
+  }
+}
+
 export async function deployCaptainTieLineup(
   targetDb: Firestore,
   tie: ClubTieRecord,
@@ -277,26 +364,38 @@ export async function deployCaptainTieLineup(
   input: {
     activePlayerIds: string[];
     benchPlayerId: string | null;
+    benchPlayerIds?: string[];
     pairingOrderAwayIds: string[];
   },
   allPlayers: Player[]
 ): Promise<{ updatedTie: ClubTieRecord; boards: ClubTieBoardRecord[] }> {
-  const nextHomeActive = side === 'home' ? input.activePlayerIds.slice(0, 5) : tie.homeActiveIds;
-  const nextAwayActive = side === 'away' ? input.activePlayerIds.slice(0, 5) : tie.awayActiveIds;
-  const nextHomeBench = side === 'home' ? input.benchPlayerId : tie.homeBenchId || null;
-  const nextAwayBench = side === 'away' ? input.benchPlayerId : tie.awayBenchId || null;
+  const size = clampTeamSize(tie.teamSize || 5);
+  const benchLimit = Math.max(0, 7 - size);
+  const nextBenchIds = Array.isArray(input.benchPlayerIds)
+    ? input.benchPlayerIds.slice(0, benchLimit)
+    : input.benchPlayerId
+    ? [input.benchPlayerId]
+    : [];
+
+  const nextHomeActive = side === 'home' ? input.activePlayerIds.slice(0, size) : tie.homeActiveIds.slice(0, size);
+  const nextAwayActive = side === 'away' ? input.activePlayerIds.slice(0, size) : tie.awayActiveIds.slice(0, size);
+  const nextHomeBenchIds = side === 'home' ? nextBenchIds : tie.homeBenchIds || (tie.homeBenchId ? [tie.homeBenchId] : []);
+  const nextAwayBenchIds = side === 'away' ? nextBenchIds : tie.awayBenchIds || (tie.awayBenchId ? [tie.awayBenchId] : []);
+  const nextHomeBench = nextHomeBenchIds[0] || null;
+  const nextAwayBench = nextAwayBenchIds[0] || null;
   const nextHomeDeployed = side === 'home' ? true : tie.homeDeployed;
   const nextAwayDeployed = side === 'away' ? true : tie.awayDeployed;
   const nextPairingAway =
-    input.pairingOrderAwayIds.length === 5
-      ? input.pairingOrderAwayIds.slice(0, 5)
-      : nextAwayActive.slice(0, 5);
+    input.pairingOrderAwayIds.length === size
+      ? input.pairingOrderAwayIds.slice(0, size)
+      : nextAwayActive.slice(0, size);
 
-  const shouldBuildBoards = nextHomeActive.length === 5 && nextPairingAway.length === 5;
+  const shouldBuildBoards = nextHomeActive.length === size && nextPairingAway.length === size;
   const nextStatus: ClubTieStatus = shouldBuildBoards ? 'DEPLOYED' : 'LINEUP_OPEN';
 
+  const boardIndices = Array.from({ length: size }, (_, i) => (i + 1) as ClubTieBoardRecord['boardNumber']);
   const boards: ClubTieBoardRecord[] = shouldBuildBoards
-    ? ([1, 2, 3, 4, 5] as const).map((boardNumber, idx) => {
+    ? boardIndices.map((boardNumber, idx) => {
         const hp = allPlayers.find((p) => p.id === nextHomeActive[idx]);
         const ap = allPlayers.find((p) => p.id === nextPairingAway[idx]);
         return {
@@ -325,11 +424,14 @@ export async function deployCaptainTieLineup(
 
   const updatedTie: ClubTieRecord = {
     ...tie,
+    teamSize: size,
     homeActiveIds: nextHomeActive,
     homeBenchId: nextHomeBench,
+    homeBenchIds: nextHomeBenchIds,
     homeDeployed: nextHomeDeployed,
     awayActiveIds: nextAwayActive,
     awayBenchId: nextAwayBench,
+    awayBenchIds: nextAwayBenchIds,
     awayDeployed: nextAwayDeployed,
     pairingOrderAwayIds: nextPairingAway,
     status: nextStatus,
@@ -358,10 +460,12 @@ export async function deployCaptainTieLineup(
     if (side === 'home') {
       tieUpdates.homeActiveIds = nextHomeActive;
       tieUpdates.homeBenchId = nextHomeBench;
+      tieUpdates.homeBenchIds = nextHomeBenchIds;
       tieUpdates.homeDeployed = true;
     } else {
       tieUpdates.awayActiveIds = nextAwayActive;
       tieUpdates.awayBenchId = nextAwayBench;
+      tieUpdates.awayBenchIds = nextAwayBenchIds;
       tieUpdates.awayDeployed = true;
     }
     batch.update(doc(targetDb, 'clubTies', tie.id), tieUpdates);
@@ -486,7 +590,8 @@ export async function confirmOrDisputeClubTieBoard(
     store.boards[tie.id] = nextBoards;
     const homeWins = nextBoards.filter((b) => b.status === 'completed' && b.winnerSide === 'home').length;
     const awayWins = nextBoards.filter((b) => b.status === 'completed' && b.winnerSide === 'away').length;
-    const allDone = nextBoards.length === 5 && nextBoards.every((b) => b.status === 'completed');
+    const targetCount = clampTeamSize(tie.teamSize || 5);
+    const allDone = nextBoards.length >= targetCount && nextBoards.every((b) => b.status === 'completed');
     const updatedTie: ClubTieRecord = {
       ...tie,
       homeWins,
@@ -516,7 +621,8 @@ export async function confirmOrDisputeClubTieBoard(
     const allBoards = await fetchClubTieBoards(targetDb, tie.id, false);
     const homeWins = allBoards.filter((b) => b.status === 'completed' && b.winnerSide === 'home').length;
     const awayWins = allBoards.filter((b) => b.status === 'completed' && b.winnerSide === 'away').length;
-    const allDone = allBoards.length === 5 && allBoards.every((b) => b.status === 'completed');
+    const targetCount = clampTeamSize(tie.teamSize || 5);
+    const allDone = allBoards.length >= targetCount && allBoards.every((b) => b.status === 'completed');
     const winnerClubId = allDone
       ? homeWins > awayWins
         ? tie.homeClubId
@@ -574,7 +680,8 @@ export async function resolveClubTieBoardAsReferee(
     store.boards[tie.id] = nextBoards;
     const homeWins = nextBoards.filter((b) => b.status === 'completed' && b.winnerSide === 'home').length;
     const awayWins = nextBoards.filter((b) => b.status === 'completed' && b.winnerSide === 'away').length;
-    const allDone = nextBoards.length === 5 && nextBoards.every((b) => b.status === 'completed');
+    const targetCount = clampTeamSize(tie.teamSize || 5);
+    const allDone = nextBoards.length >= targetCount && nextBoards.every((b) => b.status === 'completed');
     const updatedTie: ClubTieRecord = {
       ...tie,
       homeWins,
@@ -606,7 +713,8 @@ export async function resolveClubTieBoardAsReferee(
     const allBoards = await fetchClubTieBoards(targetDb, tie.id, false);
     const homeWins = allBoards.filter((b) => b.status === 'completed' && b.winnerSide === 'home').length;
     const awayWins = allBoards.filter((b) => b.status === 'completed' && b.winnerSide === 'away').length;
-    const allDone = allBoards.length === 5 && allBoards.every((b) => b.status === 'completed');
+    const targetCount = clampTeamSize(tie.teamSize || 5);
+    const allDone = allBoards.length >= targetCount && allBoards.every((b) => b.status === 'completed');
     const winnerClubId = allDone
       ? homeWins > awayWins
         ? tie.homeClubId

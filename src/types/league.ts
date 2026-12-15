@@ -14,6 +14,8 @@ export type NavTab =
   | 'admin'
   | 'profile';
 
+export type SigningMode = 'OPEN' | 'FIXED' | 'AUCTION';
+
 export interface Player {
   id: string;
   name: string;
@@ -26,11 +28,39 @@ export interface Player {
   marketValue: number; // In BDT Taka
   listedForSale: boolean;
   askingPrice?: number; // In BDT Taka
+  signingMode?: SigningMode;
+  fixedPrice?: number | null;
   goals: number;
   matchesPlayed: number;
   tier: CardTier;
   linkedUid?: string | null;
   photoUrl?: string | null;
+}
+
+export type AuctionStatus = 'ACTIVE' | 'SOLD' | 'CANCELLED';
+
+export interface PlayerAuctionRecord {
+  id: string;
+  playerId: string;
+  playerName: string;
+  playerOvr: number;
+  playerPosition: Position;
+  playerTier: CardTier;
+  playerPhotoUrl?: string | null;
+  startingPrice: number;
+  currentBid: number;
+  minIncrement: number;
+  highestBidderClubId?: string | null;
+  highestBidderClubName?: string | null;
+  highestBidderClubShort?: string | null;
+  highestBidderUid?: string | null;
+  bidCount: number;
+  status: AuctionStatus;
+  postedByUid: string;
+  postedByName: string;
+  endsAtLabel?: string | null;
+  isSandbox?: boolean;
+  createdAtMs: number;
 }
 
 export interface Club {
@@ -45,6 +75,7 @@ export interface Club {
   benchPlayerIds?: string[]; // Max 2 bench/reserve players (total 7-player squad)
   benchPlayerId: string | null; // Mirror of benchPlayerIds[0] for legacy 5v5 compatibility
   captainId: string | null; // Any 1 of the club's 7 squad players selected by the Club Manager
+  fixedPricePlayerId?: string | null; // Limit: max 1 fixed-price signing per club
   ownerUid?: string | null;
   captainUid?: string | null;
   captainMode?: 'MANAGER' | 'SQUAD_PLAYER';

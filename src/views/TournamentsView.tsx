@@ -9,6 +9,7 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
+import { COMPETITION_PRESETS, CompetitionCategory, getCompetitionLabel } from '../types/tournament';
 import { useLeague } from '../context/LeagueContext';
 import { useTournaments } from '../context/TournamentContext';
 import { Button, StatusBadge, SurfaceCard } from '../components/ui/Primitives';
@@ -20,6 +21,7 @@ export function TournamentsView() {
   const [tab, setTab] = useState<'discover' | 'my-arena'>('discover');
   const [searchQuery, setSearchQuery] = useState('');
   const [formatFilter, setFormatFilter] = useState<'all' | 'group_knockout' | 'knockout'>('all');
+  const [competitionFilter, setCompetitionFilter] = useState<'all' | CompetitionCategory>('all');
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -30,14 +32,16 @@ export function TournamentsView() {
         if (!isMine) return false;
       }
       if (formatFilter !== 'all' && t.format !== formatFilter) return false;
+      if (competitionFilter !== 'all' && (t.competitionType || 'BDFC_LEAGUE') !== competitionFilter) return false;
       if (!q) return true;
       return (
         t.title.toLowerCase().includes(q) ||
         t.organizerName.toLowerCase().includes(q) ||
-        t.shortCode.toLowerCase().includes(q)
+        t.shortCode.toLowerCase().includes(q) ||
+        getCompetitionLabel(t.competitionType).toLowerCase().includes(q)
       );
     });
-  }, [allTournaments, authUser, formatFilter, searchQuery, tab]);
+  }, [allTournaments, authUser, competitionFilter, formatFilter, searchQuery, tab]);
 
   return (
     <div className="space-y-7">
@@ -88,23 +92,35 @@ export function TournamentsView() {
           </button>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 md:max-w-lg">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 md:max-w-2xl">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search title, organizer, or Cup ID..."
+              placeholder="Search title, competition, or Cup ID..."
               className="w-full h-11 pl-10 pr-4 rounded-2xl nm-input text-xs font-semibold"
             />
           </div>
           <select
+            value={competitionFilter}
+            onChange={(e) => setCompetitionFilter(e.target.value as 'all' | CompetitionCategory)}
+            className="h-11 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
+          >
+            <option value="all">All Competitions</option>
+            {COMPETITION_PRESETS.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+          <select
             value={formatFilter}
             onChange={(e) => setFormatFilter(e.target.value as 'all' | 'group_knockout' | 'knockout')}
-            className="h-11 px-3.5 rounded-2xl nm-input text-xs font-bold cursor-pointer"
+            className="h-11 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
           >
-            <option value="all">All Formats</option>
+            <option value="all">All Stages</option>
             <option value="group_knockout">Group + KO</option>
             <option value="knockout">Direct Knockout</option>
           </select>
@@ -185,6 +201,12 @@ export function TournamentsView() {
                 )}
 
                 <div className="flex flex-wrap items-center gap-1.5">
+                  <StatusBadge tone="indigo">
+                    {getCompetitionLabel(cup.competitionType)}
+                  </StatusBadge>
+                  <StatusBadge tone="violet">
+                    {cup.teamSize || 5}v{cup.teamSize || 5}
+                  </StatusBadge>
                   <StatusBadge tone="slate">
                     {cup.format === 'group_knockout' ? 'Group + KO' : 'Knockout'}
                   </StatusBadge>

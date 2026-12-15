@@ -318,6 +318,7 @@ function buildClubPayload(uid: string, club: Club) {
     benchPlayerIds: safeBenchIds,
     benchPlayerId: safeBenchIds[0] || null,
     captainId: safeCaptain,
+    fixedPricePlayerId: club.fixedPricePlayerId ? sanitizeId(club.fixedPricePlayerId) : null,
     ownerUid: club.ownerUid ? truncateString(club.ownerUid, 128) : null,
     captainUid: club.captainUid ? truncateString(club.captainUid, 128) : null,
     captainMode: club.captainMode || 'SQUAD_PLAYER',
@@ -349,6 +350,8 @@ function buildPlayerPayload(uid: string, player: Player) {
     marketValue: clampMoney(player.marketValue),
     listedForSale: Boolean(player.listedForSale),
     askingPrice: player.askingPrice != null ? clampMoney(player.askingPrice) : null,
+    signingMode: player.signingMode || 'OPEN',
+    fixedPrice: player.fixedPrice != null ? clampMoney(player.fixedPrice) : null,
     goals: Math.max(0, Math.min(500, Math.floor(player.goals))),
     matchesPlayed: Math.max(0, Math.min(500, Math.floor(player.matchesPlayed))),
     tier: player.tier,
@@ -872,6 +875,7 @@ export async function syncTransferExecution(
           benchPlayerIds: safeBench,
           benchPlayerId: safeBench[0] || null,
           captainId: safeCap,
+          fixedPricePlayerId: club.fixedPricePlayerId ? sanitizeId(club.fixedPricePlayerId) : null,
           updatedAt: serverTimestamp(),
         });
       })
@@ -884,6 +888,8 @@ export async function syncTransferExecution(
       clubId: params.player.clubId ? sanitizeId(params.player.clubId) : null,
       listedForSale: Boolean(params.player.listedForSale),
       askingPrice: params.player.askingPrice != null ? clampMoney(params.player.askingPrice) : null,
+      signingMode: params.player.signingMode || 'OPEN',
+      fixedPrice: params.player.fixedPrice != null ? clampMoney(params.player.fixedPrice) : null,
       updatedAt: serverTimestamp(),
     });
 

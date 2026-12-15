@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Award, Check, Globe, MessageCircle, Shield, UserCheck } from 'lucide-react';
+import { Award, Check, Globe, MessageCircle, Shield, Trophy, UserCheck } from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
+import {
+  BDFC_IN_GAME_LEAGUES,
+  BdfcInGameLeague,
+  USER_ROLE_LABELS,
+} from '../types/infrastructure';
 import { CLUB_CREST_PRESETS, isValidFbOrMessengerUrl } from '../types/tournament';
 import { ClubCrest } from './ClubCrest';
 import { Button, ModalShell, StatusBadge } from './ui/Primitives';
@@ -9,6 +14,7 @@ export function ProfileSetupModal() {
   const {
     authUser,
     userProfile,
+    userRole,
     profileModalOpen,
     setProfileModalOpen,
     saveCompetitiveProfile,
@@ -16,6 +22,7 @@ export function ProfileSetupModal() {
   } = useLeague();
 
   const [accountType, setAccountType] = useState<'player' | 'publisher'>('player');
+  const [bdfcLeague, setBdfcLeague] = useState<BdfcInGameLeague>('BDFC WARBORN');
   const [inGameName, setInGameName] = useState('');
   const [inGameUID, setInGameUID] = useState('');
   const [ovr, setOvr] = useState<number>(106);
@@ -29,6 +36,7 @@ export function ProfileSetupModal() {
   useEffect(() => {
     if (!profileModalOpen) return;
     setAccountType(userProfile?.accountType === 'publisher' ? 'publisher' : 'player');
+    setBdfcLeague(userProfile?.bdfcLeague || 'BDFC WARBORN');
     setInGameName(userProfile?.inGameName || authUser?.displayName || '');
     setInGameUID(userProfile?.inGameUID || '');
     setOvr(userProfile?.ovr || 106);
@@ -60,6 +68,7 @@ export function ProfileSetupModal() {
     await saveCompetitiveProfile({
       displayName: inGameName.trim(),
       accountType: userProfile?.role === 'SUPER_ADMIN' ? 'admin' : accountType,
+      bdfcLeague,
       inGameName: inGameName.trim(),
       inGameUID: inGameUID.trim(),
       ovr: Number(ovr) || 105,
@@ -83,11 +92,19 @@ export function ProfileSetupModal() {
       maxWidthClass="max-w-xl"
     >
       <form onSubmit={handleSubmit} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
-        {/* Account Type Selector */}
-        <div className="space-y-1.5">
-          <div className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-            Account Role Mode
+        {/* Assigned System Role + Account Mode */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+              Assigned Role &amp; Profile Mode
+            </span>
+            <StatusBadge tone={userRole === 'SUPER_ADMIN' ? 'amber' : 'indigo'}>
+              {USER_ROLE_LABELS[userRole]} {userRole === 'PLAYER' ? '(Default)' : ''}
+            </StatusBadge>
           </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            All accounts start as Player. Admin, Manager, and Referee roles are granted by the Master Admin.
+          </p>
           <div className="nm-inset rounded-2xl p-1.5 grid grid-cols-2 gap-1.5">
             <button
               type="button"
@@ -187,6 +204,37 @@ export function ProfileSetupModal() {
                 ))}
               </select>
             </div>
+          </div>
+        </div>
+
+        {/* Select Your BDFC In-Game League */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+              <Trophy className="w-3.5 h-3.5 text-amber-500" />
+              Select Your BDFC League *
+            </label>
+            <StatusBadge tone="amber">{bdfcLeague}</StatusBadge>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {BDFC_IN_GAME_LEAGUES.map((lg) => {
+              const active = bdfcLeague === lg;
+              return (
+                <button
+                  key={lg}
+                  type="button"
+                  onClick={() => setBdfcLeague(lg)}
+                  className={`py-2.5 px-3 rounded-xl text-[11px] font-black uppercase tracking-wider text-left flex items-center justify-between gap-2 border transition-all cursor-pointer ${
+                    active
+                      ? 'bg-gradient-to-r from-indigo-600 to-violet-600 dark:from-[#ff7a45] dark:to-[#ec4899] text-white border-transparent shadow-sm'
+                      : 'nm-inset border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <span className="truncate">{lg}</span>
+                  {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                </button>
+              );
+            })}
           </div>
         </div>
 

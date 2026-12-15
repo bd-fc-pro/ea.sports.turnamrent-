@@ -1010,6 +1010,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                   isCaptain={isCaptain}
                   compact
                   actions={
+                    canManageClubOps ? (
                     <div className="w-full space-y-2">
                       <div className="grid grid-cols-2 gap-1.5">
                         <Button
@@ -1064,6 +1065,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                         </Button>
                       </div>
                     </div>
+                    ) : undefined
                   }
                 />
               );
@@ -1124,6 +1126,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                   isBench
                   compact
                   actions={
+                    canManageClubOps ? (
                     <div className="w-full space-y-2">
                       {activePlayers.length >= MAX_ACTIVE_SIZE && (
                         <select
@@ -1194,6 +1197,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                         </Button>
                       </div>
                     </div>
+                    ) : undefined
                   }
                 />
               );

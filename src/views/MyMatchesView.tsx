@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Calendar,
   Check,
   CheckCircle2,
   Clock,
@@ -15,16 +16,24 @@ import {
 import {
   ClubTieBoardRecord,
   ClubTieRecord,
+  COMPETITION_PRESETS,
+  CompetitionCategory,
   getClubPreset,
+  getCompetitionLabel,
+  TeamFormatSize,
   TournamentMatchRecord,
   TournamentMatchStatus,
 } from '../types/tournament';
+import { UserProfileRecord } from '../types/infrastructure';
+import { listUserProfiles } from '../services/rbacService';
 import { useLeague } from '../context/LeagueContext';
 import { useTournaments } from '../context/TournamentContext';
 import { ClubCrest } from '../components/ClubCrest';
 import { ClubTieDeployModal } from '../components/ClubTieDeployModal';
 import { ScoreReportModal } from '../components/ScoreReportModal';
 import { Button, StatusBadge, SurfaceCard } from '../components/ui/Primitives';
+
+const TIE_FORMATS: TeamFormatSize[] = [4, 5, 6, 7];
 
 type ModalTarget =
   | {
@@ -71,6 +80,7 @@ export function MyMatchesView() {
   const {
     state,
     authUser,
+    userProfile,
     canManageSystem,
     canManageTournaments,
     canActAsReferee,
@@ -89,6 +99,8 @@ export function MyMatchesView() {
     resolveDisputeAsHost,
     decideRegistration,
     createClubTie,
+    generateLeagueMatchdayTies,
+    assignTieReferee,
     deployClubTieLineup,
     reportTieBoard,
     confirmOrDisputeTieBoard,
@@ -100,17 +112,45 @@ export function MyMatchesView() {
   const [modalTarget, setModalTarget] = useState<ModalTarget | null>(null);
   const [deployTargetTie, setDeployTargetTie] = useState<ClubTieRecord | null>(null);
 
-  // Schedule new 5v5 Club Tie form state
+  // Schedule new Club Tie form state (4v4, 5v5, 6v6, 7v7 + Competitions + Referee)
   const [showScheduleForm, setShowScheduleForm] = useState(false);
-  const [tieTitle, setTieTitle] = useState('BD Pro Club Clash 5v5');
+  const [tieTitle, setTieTitle] = useState('Premier League Club Clash');
   const [tieMatchday, setTieMatchday] = useState(state.currentMatchday);
+  const [tieTeamSize, setTieTeamSize] = useState<TeamFormatSize>(5);
+  const [tieCompetition, setTieCompetition] = useState<CompetitionCategory>('PREMIER_LEAGUE');
   const [homeClubId, setHomeClubId] = useState(state.clubs[0]?.id || '');
   const [awayClubId, setAwayClubId] = useState(state.clubs[1]?.id || '');
+  const [refereeUid, setRefereeUid] = useState('');
+  const [refereeName, setRefereeName] = useState('');
+  const [officialDirectory, setOfficialDirectory] = useState<UserProfileRecord[]>([]);
+
+  useEffect(() => {
+    if (!canManageSystem || !authUser) return;
+    listUserProfiles()
+      .then((users) => {
+        setOfficialDirectory(
+          users.filter(
+            (u) => u.role === 'REFEREE' || u.role === 'LEAGUE_ADMIN' || u.role === 'SUPER_ADMIN'
+          )
+        );
+      })
+      .catch(() => {});
+  }, [authUser, canManageSystem]);
 
   const visibleMatches = useMemo(() => {
     if (statusFilter === 'all') return myMatches;
     return myMatches.filter((m) => m.status === statusFilter);
   }, [myMatches, statusFilter]);
+
+  const isAssignedRefOnTie = (tie: ClubTieRecord) =>
+    Boolean(authUser && tie.refereeUid && tie.refereeUid === authUser.uid);
+
+  const canScheduleTie = canManageTournaments || canManageSystem;
+  const canUseRefereeDesk =
+    canActAsReferee ||
+    canManageTournaments ||
+    canManageSystem ||
+    allClubTies.some((t) => isAssignedRefOnTie(t));
 
   const refereeBoardQueue = useMemo(() => {
     const rows: Array<{ tie: ClubTieRecord; board: ClubTieBoardRecord }> = [];
@@ -125,8 +165,6 @@ export function MyMatchesView() {
     return rows;
   }, [allClubTies, tieBoardsById]);
 
-  const canScheduleTie = canManageTournaments || canManageSystem || !authUser;
-  const canUseRefereeDesk = canActAsReferee || canManageTournaments || canManageSystem || !authUser;
   const commandQueueCount =
     pendingApprovalsQueue.length + disputedMatchesQueue.length + refereeBoardQueue.length;
   const showCommandCenter = canUseRefereeDesk || commandQueueCount > 0;
@@ -137,11 +175,26 @@ export function MyMatchesView() {
     const away = state.clubs.find((c) => c.id === awayClubId && c.id !== homeClubId);
     if (!home || !away) return;
     await createClubTie({
-      title: tieTitle.trim() || `${home.shortCode} vs ${away.shortCode} 5v5`,
+      title: tieTitle.trim() || `${home.shortCode} vs ${away.shortCode} ${tieTeamSize}v${tieTeamSize}`,
       matchday: Number(tieMatchday) || state.currentMatchday,
+      teamSize: tieTeamSize,
+      competitionType: tieCompetition,
+      refereeUid: refereeUid.trim() || null,
+      refereeName: refereeName.trim() || null,
       homeClub: home,
       awayClub: away,
       isSandbox: !authUser,
+    });
+    setShowScheduleForm(false);
+  };
+
+  const handleGenerateRoundRobin = async () => {
+    await generateLeagueMatchdayTies({
+      matchday: Number(tieMatchday) || state.currentMatchday,
+      teamSize: tieTeamSize,
+      competitionType: tieCompetition,
+      refereeUid: refereeUid.trim() || null,
+      refereeName: refereeName.trim() || null,
     });
     setShowScheduleForm(false);
   };
@@ -152,13 +205,13 @@ export function MyMatchesView() {
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-[#ff7a45]">
-            5v5 Club Deployment & H2H Center
+            4v4 – 7v7 Club Ties & H2H Center
           </span>
           <h1 className="text-3xl sm:text-4xl font-black uppercase italic tracking-tighter text-slate-900 dark:text-slate-50 mt-0.5">
             Matchday Ties & H2H
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Captains deploy 5v5 club lineups, players report 1v1 H2H scores with proof, and Referees resolve disputes.
+            Captains deploy 4v4, 5v5, 6v6, or 7v7 club lineups from 7-player squads; assigned Referees oversee fair results.
           </p>
         </div>
 
@@ -172,7 +225,7 @@ export function MyMatchesView() {
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            5v5 Ties ({allClubTies.length})
+            Club Ties ({allClubTies.length})
           </button>
           <button
             type="button"
@@ -201,7 +254,7 @@ export function MyMatchesView() {
         </div>
       </div>
 
-      {/* SECTION 1: 5v5 CLUB VS CLUB TIES & CAPTAIN DEPLOYMENT */}
+      {/* SECTION 1: MULTI-FORMAT CLUB VS CLUB TIES & CAPTAIN DEPLOYMENT */}
       {section === 'ties' && (
         <div className="space-y-5">
           {canScheduleTie && (
@@ -209,10 +262,10 @@ export function MyMatchesView() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <span className="text-[9.5px] font-black uppercase tracking-widest text-indigo-600 dark:text-[#ff7a45]">
-                    Club vs Club 5v5 Tie Engine
+                    Club vs Club 4v4–7v7 Tie Engine
                   </span>
                   <h2 className="text-lg font-black uppercase italic text-slate-900 dark:text-white">
-                    Schedule New Club Tie
+                    Schedule Club Ties & League Rounds
                   </h2>
                 </div>
                 <Button
@@ -221,77 +274,191 @@ export function MyMatchesView() {
                   onClick={() => setShowScheduleForm((v) => !v)}
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  {showScheduleForm ? 'Hide Form' : 'New 5v5 Tie'}
+                  {showScheduleForm ? 'Hide Scheduler' : 'Schedule Tie / Round'}
                 </Button>
               </div>
 
               {showScheduleForm && (
-                <form onSubmit={handleCreateTie} className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end pt-2">
-                  <div className="sm:col-span-2 space-y-1">
-                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                      Tie Title
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={tieTitle}
-                      onChange={(e) => setTieTitle(e.target.value)}
-                      className="w-full h-11 px-3.5 rounded-2xl nm-input text-xs font-bold"
-                    />
+                <form onSubmit={handleCreateTie} className="space-y-3.5 pt-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                        Competition League / Cup
+                      </label>
+                      <select
+                        value={tieCompetition}
+                        onChange={(e) => setTieCompetition(e.target.value as CompetitionCategory)}
+                        className="w-full h-11 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
+                      >
+                        {COMPETITION_PRESETS.map((comp) => (
+                          <option key={comp.id} value={comp.id}>
+                            {comp.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                        Match Format (Active + Bench)
+                      </label>
+                      <div className="nm-inset rounded-2xl p-1 grid grid-cols-4 gap-1">
+                        {TIE_FORMATS.map((sz) => (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => setTieTeamSize(sz)}
+                            className={`py-2 rounded-xl text-[10px] font-black uppercase cursor-pointer transition-all ${
+                              tieTeamSize === sz
+                                ? 'bg-indigo-600 dark:bg-[#ff7a45] text-white shadow-sm'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {sz}v{sz}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                        Tie Title
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={tieTitle}
+                        onChange={(e) => setTieTitle(e.target.value)}
+                        className="w-full h-11 px-3.5 rounded-2xl nm-input text-xs font-bold"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                        Matchday #
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={50}
+                        value={tieMatchday}
+                        onChange={(e) => setTieMatchday(Number(e.target.value))}
+                        className="w-full h-11 px-3.5 rounded-2xl nm-input text-xs font-mono font-bold"
+                      />
+                    </div>
                   </div>
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                      Home Club
-                    </label>
-                    <select
-                      value={homeClubId}
-                      onChange={(e) => {
-                        setHomeClubId(e.target.value);
-                        if (e.target.value === awayClubId) {
-                          const alt = state.clubs.find((c) => c.id !== e.target.value);
-                          if (alt) setAwayClubId(alt.id);
-                        }
-                      }}
-                      className="w-full h-11 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
-                    >
-                      {state.clubs.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} ({c.shortCode})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                      Away Club
-                    </label>
-                    <select
-                      value={awayClubId}
-                      onChange={(e) => setAwayClubId(e.target.value)}
-                      className="w-full h-11 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
-                    >
-                      {state.clubs
-                        .filter((c) => c.id !== homeClubId)
-                        .map((c) => (
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                        Home Club
+                      </label>
+                      <select
+                        value={homeClubId}
+                        onChange={(e) => {
+                          setHomeClubId(e.target.value);
+                          if (e.target.value === awayClubId) {
+                            const alt = state.clubs.find((c) => c.id !== e.target.value);
+                            if (alt) setAwayClubId(alt.id);
+                          }
+                        }}
+                        className="w-full h-11 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
+                      >
+                        {state.clubs.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.name} ({c.shortCode})
                           </option>
                         ))}
-                    </select>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      min={1}
-                      max={99}
-                      value={tieMatchday}
-                      onChange={(e) => setTieMatchday(Number(e.target.value))}
-                      aria-label="Matchday"
-                      className="w-16 h-11 px-2.5 rounded-2xl nm-input text-xs font-mono font-bold text-center"
-                    />
-                    <Button type="submit" size="sm" variant="primary" className="flex-1">
-                      Create Tie
-                    </Button>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                        Away Club
+                      </label>
+                      <select
+                        value={awayClubId}
+                        onChange={(e) => setAwayClubId(e.target.value)}
+                        className="w-full h-11 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
+                      >
+                        {state.clubs
+                          .filter((c) => c.id !== homeClubId)
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.shortCode})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                        Assign Official Referee
+                      </label>
+                      {officialDirectory.length > 0 ? (
+                        <select
+                          value={refereeUid}
+                          onChange={(e) => {
+                            const chosen = officialDirectory.find((u) => u.uid === e.target.value);
+                            setRefereeUid(e.target.value);
+                            setRefereeName(
+                              chosen ? chosen.inGameName || chosen.displayName : ''
+                            );
+                          }}
+                          className="w-full h-11 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
+                        >
+                          <option value="">Open Referee Pool</option>
+                          {officialDirectory.map((u) => (
+                            <option key={u.uid} value={u.uid}>
+                              {u.inGameName || u.displayName} ({u.role.replace('_', ' ')})
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            placeholder="Referee name..."
+                            value={refereeName}
+                            onChange={(e) => setRefereeName(e.target.value)}
+                            className="flex-1 h-11 px-3 rounded-2xl nm-input text-xs font-bold"
+                          />
+                          {authUser && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRefereeUid(authUser.uid);
+                                setRefereeName(
+                                  userProfile?.inGameName ||
+                                    userProfile?.displayName ||
+                                    authUser.displayName ||
+                                    'Official Referee'
+                                );
+                              }}
+                              className="px-2.5 h-11 rounded-2xl nm-chip-btn text-[9px] font-black uppercase cursor-pointer"
+                            >
+                              Me
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Button type="submit" size="sm" variant="primary" className="flex-1">
+                        Create Tie
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={handleGenerateRoundRobin}
+                        title="Auto-pair all 16 clubs into 8 league ties for this matchday"
+                      >
+                        <Calendar className="w-3.5 h-3.5" />
+                        8 Ties (16 Clubs)
+                      </Button>
+                    </div>
                   </div>
                 </form>
               )}
@@ -302,10 +469,10 @@ export function MyMatchesView() {
             <SurfaceCard className="p-10 text-center space-y-3">
               <Users className="w-9 h-9 text-indigo-500 mx-auto" />
               <div className="text-lg font-black uppercase italic text-slate-900 dark:text-white">
-                No 5v5 Club Ties Scheduled
+                No Club Ties Scheduled Yet
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                Admins can schedule a Club-vs-Club 5v5 Tie above so Captains can pick Active 5 + 1 Sub and deploy live H2H boards.
+                Admins can schedule a single 4v4–7v7 Club Tie or auto-generate an entire 16-club Matchday round above.
               </p>
             </SurfaceCard>
           ) : (
@@ -314,6 +481,7 @@ export function MyMatchesView() {
                 const boards = tieBoardsById[tie.id] || [];
                 const homePreset = getClubPreset(tie.homeClubId);
                 const awayPreset = getClubPreset(tie.awayClubId);
+                const tieSize = tie.teamSize || 5;
                 const tieTone =
                   tie.status === 'COMPLETED'
                     ? 'emerald'
@@ -330,7 +498,19 @@ export function MyMatchesView() {
                           <span className="font-mono text-[10px] font-black text-indigo-600 dark:text-[#ff7a45]">
                             {tie.tieCode} · MD {tie.matchday}
                           </span>
+                          <StatusBadge tone="indigo">
+                            {getCompetitionLabel(tie.competitionType)}
+                          </StatusBadge>
+                          <StatusBadge tone="violet">
+                            {tieSize}v{tieSize} ({7 - tieSize} Sub)
+                          </StatusBadge>
                           <StatusBadge tone={tieTone}>{tie.status.replace('_', ' ')}</StatusBadge>
+                          {tie.refereeName && (
+                            <StatusBadge tone="emerald">
+                              <Shield className="w-3 h-3" />
+                              Ref: {tie.refereeName}
+                            </StatusBadge>
+                          )}
                           {tie.isSandbox && <StatusBadge tone="violet">SANDBOX</StatusBadge>}
                         </div>
                         <h3 className="text-xl font-black uppercase italic text-slate-900 dark:text-white">
@@ -339,6 +519,30 @@ export function MyMatchesView() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
+                        {canScheduleTie && officialDirectory.length > 0 && (
+                          <select
+                            value={tie.refereeUid || ''}
+                            aria-label={`Assign referee for ${tie.tieCode}`}
+                            onChange={(e) => {
+                              const refUser = officialDirectory.find(
+                                (u) => u.uid === e.target.value
+                              );
+                              assignTieReferee(
+                                tie,
+                                refUser ? refUser.uid : null,
+                                refUser ? refUser.inGameName || refUser.displayName : null
+                              );
+                            }}
+                            className="h-9 px-2.5 rounded-xl nm-input text-[10px] font-bold cursor-pointer"
+                          >
+                            <option value="">Assign Referee...</option>
+                            {officialDirectory.map((u) => (
+                              <option key={u.uid} value={u.uid}>
+                                Ref: {u.inGameName || u.displayName}
+                              </option>
+                            ))}
+                          </select>
+                        )}
                         {(canDeployLineups || !authUser || tie.isSandbox) && (
                           <Button
                             size="sm"
@@ -347,7 +551,7 @@ export function MyMatchesView() {
                           >
                             <Crown className="w-3.5 h-3.5" />
                             {tie.status === 'LINEUP_OPEN'
-                              ? 'Deploy Lineup & Pairings'
+                              ? `Deploy ${tieSize}v${tieSize} Lineup`
                               : 'Update Captain Deployment'}
                           </Button>
                         )}
@@ -384,7 +588,7 @@ export function MyMatchesView() {
                             : tie.awayWins}
                         </div>
                         <div className="text-[9px] font-black uppercase tracking-widest text-slate-400">
-                          Board Wins (Bo5)
+                          Board Wins (Bo{tieSize})
                         </div>
                       </div>
 
@@ -406,14 +610,14 @@ export function MyMatchesView() {
                       </div>
                     </div>
 
-                    {/* 5 Deployed 1v1 H2H Boards */}
+                    {/* Deployed 1v1 H2H Boards */}
                     {boards.length === 0 ? (
                       <div className="nm-inset rounded-2xl p-6 text-center space-y-2">
                         <div className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-                          Awaiting Captain Lineup Deployment
+                          Awaiting Captain {tieSize}v{tieSize} Lineup Deployment
                         </div>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Captain selects 5 starters + 1 sub and maps 1v1 opponent pairings to unlock Boards 1–5.
+                          Captain selects {tieSize} starters + {7 - tieSize} sub{7 - tieSize === 1 ? '' : 's'} and maps 1v1 opponent pairings to unlock Boards 1–{tieSize}.
                         </p>
                       </div>
                     ) : (
@@ -426,7 +630,7 @@ export function MyMatchesView() {
                             (!authUser || board.reportedByUid !== authUser.uid || tie.isSandbox);
                           const canRefResolveBoard =
                             (board.status === 'reported' || board.status === 'disputed') &&
-                            canUseRefereeDesk;
+                            (canUseRefereeDesk || isAssignedRefOnTie(tie));
 
                           const boardTone =
                             board.status === 'completed'

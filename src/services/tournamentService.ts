@@ -18,11 +18,13 @@ import { db as primaryDb, handleFirestoreError, OperationType } from '../lib/fir
 import {
   AnnouncementItemRecord,
   AnnouncementTone,
+  CompetitionCategory,
   GroupStandingRow,
   NotificationItemRecord,
   NotificationType,
   RegistrationStatus,
   RewardSplit,
+  TeamFormatSize,
   TournamentEntryType,
   TournamentFormat,
   TournamentMatchRecord,
@@ -135,6 +137,8 @@ export function subscribeCloudTournaments(
           organizerName: String(data.organizerName || 'Organizer'),
           creatorUid: String(data.creatorUid || ''),
           format: (data.format || 'knockout') as TournamentFormat,
+          competitionType: (data.competitionType || 'BDFC_LEAGUE') as CompetitionCategory,
+          teamSize: (data.teamSize === 4 || data.teamSize === 5 || data.teamSize === 6 || data.teamSize === 7 ? data.teamSize : 5) as TeamFormatSize,
           maxSlots: (data.maxSlots === 8 || data.maxSlots === 16 || data.maxSlots === 32 ? data.maxSlots : 16) as 8 | 16 | 32,
           entryType: (data.entryType || 'public') as TournamentEntryType,
           inviteKey: data.inviteKey ? String(data.inviteKey) : null,
@@ -172,6 +176,8 @@ export async function createTournamentRecord(
     description?: string;
     organizerName: string;
     format: TournamentFormat;
+    competitionType?: CompetitionCategory;
+    teamSize?: TeamFormatSize;
     maxSlots: 8 | 16 | 32;
     entryType: TournamentEntryType;
     prizePool?: string;
@@ -186,6 +192,11 @@ export async function createTournamentRecord(
   const id = sanitizeId(`cup-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, BLUEPRINT_LIMITS.ID_MAX);
   const shortCode = generateShortCode('BDFP');
   const inviteKey = input.entryType === 'invited' ? generateInviteKey() : null;
+  const teamSize: TeamFormatSize =
+    input.teamSize === 4 || input.teamSize === 5 || input.teamSize === 6 || input.teamSize === 7
+      ? input.teamSize
+      : 5;
+  const competitionType: CompetitionCategory = input.competitionType || 'BDFC_LEAGUE';
 
   const record: TournamentRecord = {
     id,
@@ -195,6 +206,8 @@ export async function createTournamentRecord(
     organizerName: truncateString(input.organizerName, 60) || 'Club Host',
     creatorUid,
     format: input.format,
+    competitionType,
+    teamSize,
     maxSlots: input.maxSlots,
     entryType: input.entryType,
     inviteKey,
@@ -233,6 +246,8 @@ export async function createTournamentRecord(
       organizerName: record.organizerName,
       creatorUid: record.creatorUid,
       format: record.format,
+      competitionType: record.competitionType,
+      teamSize: record.teamSize,
       maxSlots: record.maxSlots,
       entryType: record.entryType,
       inviteKey: record.inviteKey,

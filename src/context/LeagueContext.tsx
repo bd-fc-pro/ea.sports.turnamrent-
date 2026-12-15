@@ -10,6 +10,7 @@ import React, {
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -19,6 +20,7 @@ import {
 import { auth, getClientInstanceId, googleProvider } from '../lib/firebase';
 import { createInitialSeedState, mergeDemoPlayersIntoState } from '../data/seedData';
 import {
+  BdfcInGameLeague,
   DatabaseShardDomain,
   DatabaseShardMode,
   DatabaseShardRecord,
@@ -36,9 +38,19 @@ import {
   MatchImpactSummary,
   NewsItem,
   Player,
+  PlayerAuctionRecord,
   Position,
+  SigningMode,
   TransferOffer,
 } from '../types/league';
+import { db as primaryDb } from '../lib/firebase';
+import {
+  createPlayerAuctionRecord,
+  finalizeAuctionStatusRecord,
+  loadLocalAuctions,
+  placeAuctionBidRecord,
+  subscribeCloudAuctions,
+} from '../services/auctionService';
 import {
   computeMatchSimulation,
   formatMoney,
@@ -188,9 +200,11 @@ interface LeagueContextValue {
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   signUpWithEmail: (email: string, password: string, displayName: string) => Promise<{ ok: boolean; error?: string }>;
+  resetPassword: (email: string) => Promise<{ ok: boolean; error?: string }>;
   saveCompetitiveProfile: (input: {
     displayName?: string;
     accountType: 'player' | 'publisher' | 'admin';
+    bdfcLeague?: BdfcInGameLeague | null;
     inGameName: string;
     inGameUID: string;
     ovr: number;
@@ -247,7 +261,14 @@ interface LeagueContextValue {
     clubId: string | null;
     linkedUid?: string | null;
     photoUrl?: string | null;
+    signingMode?: SigningMode;
+    fixedPrice?: number | null;
   }) => ActionResult;
+  updatePlayerSigningMode: (
+    playerId: string,
+    signingMode: SigningMode,
+    fixedPrice?: number | null
+  ) => ActionResult;
   updatePlayerPhoto: (playerId: string, photoUrl: string | null) => ActionResult;
   signIntoClubAsPlayer: (input: {
     clubId: string;
@@ -265,6 +286,15 @@ interface LeagueContextValue {
   toggleListForSale: (playerId: string, askingPrice?: number) => ActionResult;
   quickReleasePlayer: (playerId: string) => ActionResult;
   signFreeAgent: (playerId: string) => ActionResult;
+  auctions: PlayerAuctionRecord[];
+  postPlayerAuction: (input: {
+    playerId: string;
+    startingPrice: number;
+    minIncrement: number;
+    endsAtLabel?: string;
+  }) => Promise<ActionResult>;
+  placeAuctionBid: (auctionId: string, bidAmount: number) => Promise<ActionResult>;
+  closePlayerAuction: (auctionId: string, decision: 'SOLD' | 'CANCELLED') => Promise<ActionResult>;
   sendTransferOffer: (playerId: string, offerAmount: number) => ActionResult;
   respondToOffer: (offerId: string, decision: 'ACCEPTED' | 'REJECTED') => ActionResult;
   toggleTransferWindow: () => void;
@@ -316,6 +346,16 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [cloudAuctions, setCloudAuctions] = useState<PlayerAuctionRecord[]>([]);
+  const [localAuctionsTick, setLocalAuctionsTick] = useState(0);
+
+  const auctions = useMemo(() => {
+    void localAuctionsTick;
+    const localList = loadLocalAuctions();
+    return [...cloudAuctions, ...localList].sort(
+      (a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)
+    );
+  }, [cloudAuctions, localAuctionsTick]);
 
   const [syncLoader, setSyncLoader] = useState<SyncLoaderMetrics>({
     cacheSource: 'LOCAL_STORAGE',
@@ -346,16 +386,16 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
   const activeDb = useMemo(() => getFirestoreForShard(activeShard), [activeShard]);
 
   const userRole: UserRole = useMemo(() => {
-    if (!authUser) return 'CLUB_MANAGER'; // Local sandbox guest manages local squad
-    return userProfile?.role || 'CLUB_MANAGER';
+    if (!authUser) return 'PLAYER';
+    return userProfile?.role || 'PLAYER';
   }, [authUser, userProfile]);
 
-  const canSimulateMatches = !authUser || canAccessAdminMatchEngine(userRole);
-  const canManageTournaments = !authUser || canManageTournamentsAndPlayers(userRole);
-  const canToggleWindow = !authUser || canManageTransferWindow(userRole);
-  const canManageClubOps = !authUser || canManageClubsAndTransfers(userRole);
-  const canDeployLineups = !authUser || canDeployClubLineup(userRole);
-  const canActAsRefereeFlag = !authUser || canActAsReferee(userRole);
+  const canSimulateMatches = Boolean(authUser && canAccessAdminMatchEngine(userRole));
+  const canManageTournaments = Boolean(authUser && canManageTournamentsAndPlayers(userRole));
+  const canToggleWindow = Boolean(authUser && canManageTransferWindow(userRole));
+  const canManageClubOps = Boolean(authUser && canManageClubsAndTransfers(userRole));
+  const canDeployLineups = Boolean(authUser && canDeployClubLineup(userRole));
+  const canActAsRefereeFlag = Boolean(authUser && canActAsReferee(userRole));
   const canManageSystem = Boolean(authUser && canManageClusterAndRbac(userRole));
 
   const pushToast = useCallback((tone: ToastNotice['tone'], message: string) => {
@@ -444,6 +484,15 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
     });
     return unsubscribe;
   }, []);
+
+  // Subscribe to Live Player Auctions
+  useEffect(() => {
+    if (!authReady || !authUser) {
+      setCloudAuctions([]);
+      return;
+    }
+    return subscribeCloudAuctions(primaryDb, setCloudAuctions);
+  }, [authReady, authUser]);
 
   // Subscribe to multi-database shard registry (only after server role is verified)
   useEffect(() => {
@@ -750,10 +799,34 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
     [hydrateAfterAuthUser, pushToast]
   );
 
+  const resetPassword = useCallback(
+    async (email: string): Promise<{ ok: boolean; error?: string }> => {
+      const cleanEmail = email.trim();
+      if (!cleanEmail) {
+        const msg = 'Enter your email address first to receive a password reset link.';
+        return { ok: false, error: msg };
+      }
+      try {
+        setCloudBusy(true);
+        await sendPasswordResetEmail(auth, cleanEmail);
+        pushToast('success', `Password reset link sent to ${cleanEmail}.`);
+        return { ok: true };
+      } catch (err) {
+        const msg = mapAuthError(err);
+        pushToast('error', msg);
+        return { ok: false, error: msg };
+      } finally {
+        setCloudBusy(false);
+      }
+    },
+    [pushToast]
+  );
+
   const saveCompetitiveProfile = useCallback(
     async (input: {
       displayName?: string;
       accountType: 'player' | 'publisher' | 'admin';
+      bdfcLeague?: BdfcInGameLeague | null;
       inGameName: string;
       inGameUID: string;
       ovr: number;
@@ -1135,6 +1208,8 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       clubId: string | null;
       linkedUid?: string | null;
       photoUrl?: string | null;
+      signingMode?: SigningMode;
+      fixedPrice?: number | null;
     }): ActionResult => {
       if (!canManageTournaments) {
         const msg = 'Only Admin or Master Admin can create and register new players.';
@@ -1147,6 +1222,12 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
+      const mode: SigningMode = input.signingMode || 'OPEN';
+      const baseVal = roundMoney(Math.max(1, input.marketValue));
+      const fixedFee =
+        mode === 'FIXED'
+          ? roundMoney(Math.max(1, input.fixedPrice ?? baseVal))
+          : null;
       const newPlayer: Player = {
         id: `pl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
         name: input.name.trim(),
@@ -1155,9 +1236,11 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         position: input.position,
         nationality: (input.nationality.trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) || 'BD'),
         clubId: targetClub ? targetClub.id : null,
-        baseValue: roundMoney(Math.max(1, input.marketValue)),
-        marketValue: roundMoney(Math.max(1, input.marketValue)),
+        baseValue: baseVal,
+        marketValue: fixedFee ?? baseVal,
         listedForSale: false,
+        signingMode: mode,
+        fixedPrice: fixedFee,
         goals: 0,
         matchesPlayed: 0,
         tier: input.tier,
@@ -1197,11 +1280,46 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
           : prev.clubs,
       }));
       runCloudTask((uid) => syncAdminPlayerCreate(uid, newPlayer, updatedClub, nextRevs, activeDb));
-      const msg = `${newPlayer.name} (${newPlayer.ovr} ${newPlayer.position}) added to ${targetClub ? targetClub.name : 'Free Agents'}.`;
+      const msg = `${newPlayer.name} (${newPlayer.ovr} ${newPlayer.position}) added to ${targetClub ? targetClub.name : `${mode} Free Agent Pool`}.`;
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
     [activeDb, canManageTournaments, pushToast, runCloudTask, state.clubs]
+  );
+
+  const updatePlayerSigningMode = useCallback(
+    (playerId: string, signingMode: SigningMode, fixedPrice?: number | null): ActionResult => {
+      if (!canManageTournaments) {
+        const msg = 'Only Admin or Master Admin can change signing pools.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+      const targetPlayer = state.players.find((p) => p.id === playerId);
+      if (!targetPlayer) return { ok: false, message: 'Player not found.' };
+
+      const nextFixed =
+        signingMode === 'FIXED'
+          ? roundMoney(Math.max(1, fixedPrice ?? targetPlayer.fixedPrice ?? targetPlayer.marketValue))
+          : null;
+      const updatedPlayer: Player = {
+        ...targetPlayer,
+        signingMode,
+        fixedPrice: nextFixed,
+      };
+      const nextRevs = bumpRevisions(revisionsRef.current, ['players']);
+      revisionsRef.current = nextRevs;
+      setState((prev) => ({
+        ...prev,
+        players: prev.players.map((p) => (p.id === playerId ? updatedPlayer : p)),
+      }));
+      runCloudTask((uid) =>
+        syncTransferExecution(uid, { clubs: [], player: updatedPlayer, nextRevisions: nextRevs }, activeDb)
+      );
+      const msg = `${targetPlayer.name} moved to ${signingMode} pool${nextFixed ? ` (${formatMoney(nextFixed)})` : ''}.`;
+      pushToast('success', msg);
+      return { ok: true, message: msg };
+    },
+    [activeDb, canManageTournaments, pushToast, runCloudTask, state.players]
   );
 
   const updatePlayerPhoto = useCallback(
@@ -1797,7 +1915,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
   const signFreeAgent = useCallback(
     (playerId: string): ActionResult => {
       if (!canManageClubOps) {
-        const msg = 'Spectator role is read-only.';
+        const msg = 'Only Club Managers or Admins can sign free agents.';
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
@@ -1812,13 +1930,29 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       if (player.clubId !== null) {
         return { ok: false, message: 'Player is under contract. Send a transfer offer instead.' };
       }
+      if (player.signingMode === 'AUCTION') {
+        const msg = `${player.name} is reserved for Live Player Auction. Place your bid in the Auctions tab.`;
+        pushToast('info', msg);
+        return { ok: false, message: msg };
+      }
+      if (player.signingMode === 'FIXED' && club.fixedPricePlayerId) {
+        const existingFixed = state.players.find((p) => p.id === club.fixedPricePlayerId);
+        const msg = `Fixed-Price Limit Reached: ${club.name} already signed 1 Fixed-Price player${existingFixed ? ` (${existingFixed.shortName})` : ''}. Use Live Auctions or Transfer Bids for extra signings.`;
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
       if (getClubSquadCount(club) >= MAX_SQUAD_SIZE) {
         const msg = `Squad cap reached (${MAX_SQUAD_SIZE}/${MAX_SQUAD_SIZE}). Sell or Quick Release a player in Club first.`;
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
-      if (club.budget < player.marketValue) {
-        const msg = `Insufficient budget (${formatMoney(club.budget)} available, need ${formatMoney(player.marketValue)}).`;
+      const signingFee = roundMoney(
+        player.signingMode === 'FIXED' && player.fixedPrice
+          ? player.fixedPrice
+          : player.marketValue
+      );
+      if (club.budget < signingFee) {
+        const msg = `Insufficient budget (${formatMoney(club.budget)} available, need ${formatMoney(signingFee)}).`;
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
@@ -1826,7 +1960,9 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       const rosterUpdated = addPlayerToClubRoster(club, playerId);
       const updatedClub: Club = {
         ...rosterUpdated,
-        budget: roundMoney(rosterUpdated.budget - player.marketValue),
+        budget: roundMoney(rosterUpdated.budget - signingFee),
+        fixedPricePlayerId:
+          player.signingMode === 'FIXED' ? player.id : rosterUpdated.fixedPricePlayerId ?? null,
       };
       const updatedPlayer: Player = {
         ...player,
@@ -1837,10 +1973,10 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       const newsItem: NewsItem = {
         id: `news-${Date.now()}`,
         type: 'TRANSFER',
-        headline: `${club.name} signed ${player.name} for ${formatMoney(player.marketValue)}`,
-        detail: `${player.ovr} OVR ${player.position} joins from the Free Agent market.`,
+        headline: `${club.name} signed ${player.name} for ${formatMoney(signingFee)}`,
+        detail: `${player.ovr} OVR ${player.position} joins from the ${player.signingMode === 'FIXED' ? 'Fixed-Price (1/Club)' : 'Free Agent'} market.`,
         timestamp: 'Just now',
-        highlightValue: formatMoney(player.marketValue),
+        highlightValue: formatMoney(signingFee),
       };
 
       const nextRevs = bumpRevisions(revisionsRef.current, ['clubs', 'players', 'news']);
@@ -1870,11 +2006,220 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         );
       });
 
-      const msg = `Signed ${player.name} for ${formatMoney(player.marketValue)}!`;
+      const msg = `Signed ${player.name} for ${formatMoney(signingFee)}!`;
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
     [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs, state.players, state.transferWindowOpen, syncTouchedClubsToPods, userClub.id]
+  );
+
+  const postPlayerAuction = useCallback(
+    async (input: {
+      playerId: string;
+      startingPrice: number;
+      minIncrement: number;
+      endsAtLabel?: string;
+    }): Promise<ActionResult> => {
+      if (!canManageTournaments) {
+        const msg = 'Only Admin or Master Admin can post Player Auctions.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+      const player = state.players.find((p) => p.id === input.playerId);
+      if (!player) return { ok: false, message: 'Player not found.' };
+      if (player.clubId !== null) {
+        const msg = 'Only Free Agents / Auction Pool players can be listed in a Live Auction.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+      if (auctions.some((a) => a.playerId === player.id && a.status === 'ACTIVE')) {
+        const msg = `${player.name} already has an active auction.`;
+        pushToast('info', msg);
+        return { ok: false, message: msg };
+      }
+
+      const useSandbox = !authUser;
+      try {
+        if (player.signingMode !== 'AUCTION') {
+          const nextPlayer: Player = { ...player, signingMode: 'AUCTION', fixedPrice: null };
+          const nextRevs = bumpRevisions(revisionsRef.current, ['players']);
+          revisionsRef.current = nextRevs;
+          setState((prev) => ({
+            ...prev,
+            players: prev.players.map((p) => (p.id === player.id ? nextPlayer : p)),
+          }));
+          runCloudTask((uid) =>
+            syncTransferExecution(uid, { clubs: [], player: nextPlayer, nextRevisions: nextRevs }, activeDb)
+          );
+        }
+        await createPlayerAuctionRecord(primaryDb, {
+          player,
+          startingPrice: input.startingPrice,
+          minIncrement: input.minIncrement,
+          endsAtLabel: input.endsAtLabel,
+          postedByUid: authUser?.uid || 'sandbox-admin',
+          postedByName: userProfile?.displayName || authUser?.displayName || 'League Admin',
+          isSandbox: useSandbox,
+        });
+        if (useSandbox) {
+          setLocalAuctionsTick((v) => v + 1);
+        }
+        const msg = `Live Auction posted for ${player.name} (Start: ${formatMoney(input.startingPrice)})!`;
+        pushToast('success', msg);
+        return { ok: true, message: msg };
+      } catch (err) {
+        console.error(err);
+        const msg = err instanceof Error ? err.message : 'Failed to post Player Auction.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+    },
+    [activeDb, auctions, authUser, canManageTournaments, pushToast, runCloudTask, state.players, userProfile?.displayName]
+  );
+
+  const placeAuctionBid = useCallback(
+    async (auctionId: string, bidAmount: number): Promise<ActionResult> => {
+      if (!canManageClubOps) {
+        const msg = 'Only Club Managers or Admins can place bids in Player Auctions.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+      if (!state.transferWindowOpen) {
+        const msg = 'Transfer Window is CLOSED. Auction bidding is locked.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+      const auction = auctions.find((a) => a.id === auctionId);
+      if (!auction || auction.status !== 'ACTIVE') {
+        return { ok: false, message: 'This auction is no longer active.' };
+      }
+      if (getClubSquadCount(userClub) >= MAX_SQUAD_SIZE) {
+        const msg = `${userClub.name} has reached the ${MAX_SQUAD_SIZE}-player squad limit.`;
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+      if (userClub.budget < bidAmount) {
+        const msg = `Insufficient ${userClub.shortCode} budget (${formatMoney(userClub.budget)} available).`;
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+
+      try {
+        await placeAuctionBidRecord(
+          primaryDb,
+          auction,
+          userClub,
+          authUser?.uid || 'local-manager',
+          bidAmount
+        );
+        if (auction.isSandbox) {
+          setLocalAuctionsTick((v) => v + 1);
+        }
+        const msg = `${userClub.shortCode} bid ${formatMoney(bidAmount)} for ${auction.playerName}!`;
+        pushToast('success', msg);
+        return { ok: true, message: msg };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Bid failed.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+    },
+    [auctions, authUser?.uid, canManageClubOps, pushToast, state.transferWindowOpen, userClub]
+  );
+
+  const closePlayerAuction = useCallback(
+    async (auctionId: string, decision: 'SOLD' | 'CANCELLED'): Promise<ActionResult> => {
+      if (!canManageTournaments) {
+        const msg = 'Only Admin or Master Admin can close or award Player Auctions.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+      const auction = auctions.find((a) => a.id === auctionId);
+      if (!auction || auction.status !== 'ACTIVE') {
+        return { ok: false, message: 'Auction is already finalized.' };
+      }
+
+      if (decision === 'CANCELLED' || !auction.highestBidderClubId) {
+        await finalizeAuctionStatusRecord(primaryDb, auction, 'CANCELLED');
+        if (auction.isSandbox) setLocalAuctionsTick((v) => v + 1);
+        const msg = `Auction closed without sale for ${auction.playerName}.`;
+        pushToast('info', msg);
+        return { ok: true, message: msg };
+      }
+
+      const winningClub = state.clubs.find((c) => c.id === auction.highestBidderClubId);
+      const player = state.players.find((p) => p.id === auction.playerId);
+      if (!winningClub || !player) {
+        return { ok: false, message: 'Winning club or player record could not be located.' };
+      }
+      if (getClubSquadCount(winningClub) >= MAX_SQUAD_SIZE) {
+        const msg = `${winningClub.name} is already at ${MAX_SQUAD_SIZE}/${MAX_SQUAD_SIZE} squad cap.`;
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+      if (winningClub.budget < auction.currentBid) {
+        const msg = `${winningClub.name} no longer has ${formatMoney(auction.currentBid)}.`;
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+
+      const rosterUpdated = addPlayerToClubRoster(winningClub, player.id);
+      const updatedClub: Club = {
+        ...rosterUpdated,
+        budget: roundMoney(rosterUpdated.budget - auction.currentBid),
+      };
+      const updatedPlayer: Player = {
+        ...player,
+        clubId: winningClub.id,
+        marketValue: roundMoney(auction.currentBid),
+        listedForSale: false,
+        askingPrice: undefined,
+        signingMode: 'OPEN',
+        fixedPrice: null,
+      };
+      const newsItem: NewsItem = {
+        id: `news-${Date.now()}`,
+        type: 'TRANSFER',
+        headline: `AUCTION SOLD: ${player.name} joins ${winningClub.name} for ${formatMoney(auction.currentBid)}`,
+        detail: `Won after ${auction.bidCount} bids in live BDFC Player Auction.`,
+        timestamp: 'Just now',
+        highlightValue: `SOLD ${formatMoney(auction.currentBid)}`,
+      };
+      const nextRevs = bumpRevisions(revisionsRef.current, ['clubs', 'players', 'news']);
+      revisionsRef.current = nextRevs;
+
+      setState((prev) => ({
+        ...prev,
+        clubs: prev.clubs.map((c) => (c.id === winningClub.id ? updatedClub : c)),
+        players: prev.players.map((p) => (p.id === player.id ? updatedPlayer : p)),
+        news: [newsItem, ...prev.news].slice(0, 30),
+      }));
+
+      await finalizeAuctionStatusRecord(primaryDb, auction, 'SOLD');
+      if (auction.isSandbox) setLocalAuctionsTick((v) => v + 1);
+
+      runCloudTask(async (uid) => {
+        await syncTransferExecution(
+          uid,
+          {
+            clubs: [updatedClub],
+            player: updatedPlayer,
+            newsItem,
+            nextRevisions: nextRevs,
+          },
+          activeDb
+        );
+        syncTouchedClubsToPods(
+          [updatedClub],
+          stateRef.current.players.map((p) => (p.id === player.id ? updatedPlayer : p))
+        );
+      });
+
+      const msg = `SOLD! ${player.name} awarded to ${winningClub.name} for ${formatMoney(auction.currentBid)}.`;
+      pushToast('success', msg);
+      return { ok: true, message: msg };
+    },
+    [activeDb, auctions, canManageTournaments, pushToast, runCloudTask, state.clubs, state.players, syncTouchedClubsToPods]
   );
 
   const sendTransferOffer = useCallback(
@@ -2288,6 +2633,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       signInWithGoogle,
       signInWithEmail,
       signUpWithEmail,
+      resetPassword,
       saveCompetitiveProfile,
       signOutAccount,
       saveLeagueToCloudNow,
@@ -2308,6 +2654,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       buyOrClaimClub,
       delegateClubCaptain,
       adminAddPlayerToPool,
+      updatePlayerSigningMode,
       updatePlayerPhoto,
       signIntoClubAsPlayer,
       adminAssignPlayerToClub,
@@ -2318,6 +2665,10 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       toggleListForSale,
       quickReleasePlayer,
       signFreeAgent,
+      auctions,
+      postPlayerAuction,
+      placeAuctionBid,
+      closePlayerAuction,
       sendTransferOffer,
       respondToOffer,
       toggleTransferWindow,
@@ -2349,6 +2700,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       signInWithGoogle,
       signInWithEmail,
       signUpWithEmail,
+      resetPassword,
       saveCompetitiveProfile,
       signOutAccount,
       saveLeagueToCloudNow,
@@ -2368,6 +2720,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       buyOrClaimClub,
       delegateClubCaptain,
       adminAddPlayerToPool,
+      updatePlayerSigningMode,
       updatePlayerPhoto,
       signIntoClubAsPlayer,
       adminAssignPlayerToClub,
@@ -2378,6 +2731,10 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       toggleListForSale,
       quickReleasePlayer,
       signFreeAgent,
+      auctions,
+      postPlayerAuction,
+      placeAuctionBid,
+      closePlayerAuction,
       sendTransferOffer,
       respondToOffer,
       toggleTransferWindow,

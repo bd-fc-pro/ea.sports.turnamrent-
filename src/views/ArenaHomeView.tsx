@@ -38,6 +38,7 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
     state,
     userClub,
     authUser,
+    canManageSystem,
     needsProfileSetup,
     setAuthModalOpen,
     setProfileModalOpen,
@@ -279,14 +280,16 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
                 >
                   Manage {userClub.shortCode}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('admin')}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-2xl bg-white/8 hover:bg-white/16 border border-white/15 text-slate-200 text-xs font-black uppercase tracking-wider backdrop-blur-md transition-all active:scale-95 cursor-pointer"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  Admin
-                </button>
+                {canManageSystem && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('admin')}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-2xl bg-white/8 hover:bg-white/16 border border-white/15 text-slate-200 text-xs font-black uppercase tracking-wider backdrop-blur-md transition-all active:scale-95 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    Control Panel
+                  </button>
+                )}
               </div>
             </div>
 
@@ -601,13 +604,17 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
                           {away.shortCode}
                         </span>
                       </div>
-                      <Button
-                        size="xs"
-                        variant="secondary"
-                        onClick={() => onNavigate('admin', m.id)}
-                      >
-                        Simulate
-                      </Button>
+                      {canManageSystem ? (
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          onClick={() => onNavigate('admin', m.id)}
+                        >
+                          Simulate
+                        </Button>
+                      ) : (
+                        <StatusBadge tone="slate">MD {m.matchday}</StatusBadge>
+                      )}
                     </div>
                   );
                 })}

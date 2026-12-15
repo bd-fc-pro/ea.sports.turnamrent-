@@ -3,6 +3,73 @@ export type TournamentEntryType = 'public' | 'invited';
 export type RewardSplit = 'winner_only' | 'top_3';
 export type TournamentStatus = 'REGISTRATION' | 'ACTIVE' | 'COMPLETED';
 
+export type TeamFormatSize = 4 | 5 | 6 | 7;
+
+export type CompetitionCategory =
+  | 'PREMIER_LEAGUE'
+  | 'LA_LIGA'
+  | 'LIGUE_1'
+  | 'UCL'
+  | 'ASIA_CUP'
+  | 'WORLD_CUP'
+  | 'BDFC_LEAGUE';
+
+export const COMPETITION_PRESETS: Array<{
+  id: CompetitionCategory;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  {
+    id: 'PREMIER_LEAGUE',
+    label: 'Premier League',
+    shortLabel: 'EPL',
+    description: '16-club round-robin league table format',
+  },
+  {
+    id: 'LA_LIGA',
+    label: 'La Liga',
+    shortLabel: 'LALIGA',
+    description: 'Spanish top-flight style club vs club league',
+  },
+  {
+    id: 'LIGUE_1',
+    label: 'Ligue 1',
+    shortLabel: 'LIGUE 1',
+    description: 'French top-flight club league structure',
+  },
+  {
+    id: 'UCL',
+    label: 'UEFA Champions League',
+    shortLabel: 'UCL',
+    description: 'Group stage + two-leg or knockout club cup',
+  },
+  {
+    id: 'ASIA_CUP',
+    label: 'Asia Cup',
+    shortLabel: 'ASIA CUP',
+    description: 'Continental group + elimination championship',
+  },
+  {
+    id: 'WORLD_CUP',
+    label: 'World Cup',
+    shortLabel: 'WORLD CUP',
+    description: 'Global premier club & national style cup',
+  },
+  {
+    id: 'BDFC_LEAGUE',
+    label: 'BDFC Super League',
+    shortLabel: 'BDFC',
+    description: 'Official BDFC community seasonal competition',
+  },
+];
+
+export function getCompetitionLabel(category?: CompetitionCategory | null): string {
+  return (
+    COMPETITION_PRESETS.find((c) => c.id === category)?.label || 'BDFC Super League'
+  );
+}
+
 export type RegistrationStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
 export type TournamentStage =
@@ -28,6 +95,8 @@ export interface TournamentRecord {
   organizerName: string;
   creatorUid: string;
   format: TournamentFormat;
+  competitionType?: CompetitionCategory;
+  teamSize?: TeamFormatSize;
   maxSlots: 8 | 16 | 32;
   entryType: TournamentEntryType;
   inviteKey?: string | null;
@@ -149,7 +218,7 @@ export type ClubTieBoardStatus = 'scheduled' | 'reported' | 'disputed' | 'comple
 export interface ClubTieBoardRecord {
   id: string;
   tieId: string;
-  boardNumber: 1 | 2 | 3 | 4 | 5;
+  boardNumber: 1 | 2 | 3 | 4 | 5 | 6 | 7;
   homePlayerId: string;
   homePlayerName: string;
   homePlayerUid?: string | null;
@@ -173,8 +242,12 @@ export interface ClubTieRecord {
   tieCode: string;
   title: string;
   matchday: number;
+  teamSize: TeamFormatSize;
+  competitionType?: CompetitionCategory;
   tournamentId?: string | null;
   creatorUid: string;
+  refereeUid?: string | null;
+  refereeName?: string | null;
   homeClubId: string;
   homeClubName: string;
   homeShortCode: string;
@@ -189,11 +262,13 @@ export interface ClubTieRecord {
   awayCaptainName: string;
   homeActiveIds: string[];
   homeBenchId?: string | null;
+  homeBenchIds?: string[];
   homeDeployed: boolean;
   awayActiveIds: string[];
   awayBenchId?: string | null;
+  awayBenchIds?: string[];
   awayDeployed: boolean;
-  pairingOrderAwayIds: string[]; // 5 opponent player IDs matched sequentially against homeActiveIds[0..4]
+  pairingOrderAwayIds: string[]; // N opponent player IDs matched sequentially against homeActiveIds[0..teamSize-1]
   status: ClubTieStatus;
   homeWins: number;
   awayWins: number;

@@ -13,11 +13,21 @@ import {
 import { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
+  BDFC_IN_GAME_LEAGUES,
+  BdfcInGameLeague,
   RoleAssignmentRecord,
   UserProfileRecord,
   UserRole,
 } from '../types/infrastructure';
 import { BLUEPRINT_LIMITS, sanitizeId, truncateString } from '../utils/validation';
+
+function sanitizeBdfcLeague(raw: unknown): BdfcInGameLeague | null {
+  if (typeof raw !== 'string') return null;
+  const normalized = raw.trim().toUpperCase();
+  return (BDFC_IN_GAME_LEAGUES as readonly string[]).includes(normalized)
+    ? (normalized as BdfcInGameLeague)
+    : null;
+}
 
 const BOOTSTRAP_PROBE_PREFIX = 'bd_fc_pro_admin_probe_v1:';
 const CACHED_ROLE_PREFIX = 'bd_fc_pro_role_cache_v1:';
@@ -70,10 +80,10 @@ export async function resolveAndSyncUserRole(
   const runPromise = (async () => {
     const safeClubId = sanitizeId(selectedClubId || 'manchester-united', BLUEPRINT_LIMITS.SHORT_ID_MAX);
     const displayName =
-      truncateString(user.displayName || 'League Manager', BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) ||
-      'League Manager';
+      truncateString(user.displayName || 'Arena Player', BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) ||
+      'Arena Player';
 
-    let resolvedRole: UserRole = 'CLUB_MANAGER';
+    let resolvedRole: UserRole = 'PLAYER';
     let assignedClubId: string | null = null;
 
     // 1. Check database-backed /admins/{uid}
@@ -163,9 +173,9 @@ export async function resolveAndSyncUserRole(
       } else {
         const existingRawRole = existingData.role as UserRole | undefined;
         const hasExistingRole = typeof existingRawRole === 'string' && existingRawRole.length > 0;
-        const existingRole: UserRole = existingRawRole || 'CLUB_MANAGER';
+        const existingRole: UserRole = existingRawRole || 'PLAYER';
         const finalRole: UserRole =
-          hasAdminDoc || resolvedRole !== 'CLUB_MANAGER' ? resolvedRole : existingRole;
+          hasAdminDoc || resolvedRole !== 'PLAYER' ? resolvedRole : existingRole;
         const existingAssignedClub =
           typeof existingData.assignedClubId === 'string' ? existingData.assignedClubId : null;
         const finalAssignedClub = assignedClubId !== null ? assignedClubId : existingAssignedClub;
@@ -174,6 +184,7 @@ export async function resolveAndSyncUserRole(
 
         hydratedExtras = {
           accountType: existingData.accountType || undefined,
+          bdfcLeague: sanitizeBdfcLeague(existingData.bdfcLeague),
           inGameName: existingData.inGameName ? String(existingData.inGameName) : undefined,
           inGameUID: existingData.inGameUID ? String(existingData.inGameUID) : undefined,
           ovr: typeof existingData.ovr === 'number' ? existingData.ovr : undefined,
@@ -233,6 +244,7 @@ export async function updateUserCompetitiveProfile(
   input: {
     displayName?: string;
     accountType: 'player' | 'publisher' | 'admin';
+    bdfcLeague?: BdfcInGameLeague | null;
     inGameName: string;
     inGameUID: string;
     ovr: number;
@@ -253,6 +265,7 @@ export async function updateUserCompetitiveProfile(
   const cleanOvr = Math.max(50, Math.min(130, Math.round(Number(input.ovr) || 100)));
   const cleanIgName = truncateString(input.inGameName, 50);
   const cleanIgUid = truncateString(input.inGameUID.replace(/[^\dA-Za-z_-]/g, ''), 24);
+  const cleanBdfcLeague = sanitizeBdfcLeague(input.bdfcLeague);
   const cleanFb = input.fbUrl ? truncateString(input.fbUrl, 240) : null;
   const cleanWa = input.whatsappNumber ? truncateString(input.whatsappNumber, 24) : null;
   const cleanLeagueName = input.leagueName ? truncateString(input.leagueName, 80) : null;
@@ -264,6 +277,7 @@ export async function updateUserCompetitiveProfile(
     await updateDoc(doc(db, 'users', safeUid), {
       displayName: cleanDisplayName,
       accountType: input.accountType,
+      bdfcLeague: cleanBdfcLeague,
       inGameName: cleanIgName,
       inGameUID: cleanIgUid,
       ovr: cleanOvr,
@@ -283,10 +297,11 @@ export async function updateUserCompetitiveProfile(
     uid: safeUid,
     displayName: cleanDisplayName,
     email: currentProfile?.email ?? null,
-    role: currentProfile?.role ?? 'CLUB_MANAGER',
+    role: currentProfile?.role ?? 'PLAYER',
     assignedClubId: currentProfile?.assignedClubId ?? null,
     selectedClubId: currentProfile?.selectedClubId ?? cleanClubId,
     accountType: input.accountType,
+    bdfcLeague: cleanBdfcLeague,
     inGameName: cleanIgName,
     inGameUID: cleanIgUid,
     ovr: cleanOvr,
@@ -363,7 +378,7 @@ export async function listRoleAssignments(): Promise<RoleAssignmentRecord[]> {
       const data = d.data();
       return {
         emailHash: String(data.emailHash || d.id),
-        role: (data.role || 'CLUB_MANAGER') as UserRole,
+        role: (data.role || 'PLAYER') as UserRole,
         assignedClubId: data.assignedClubId ? String(data.assignedClubId) : null,
         label: data.label ? String(data.label) : null,
         assignedBy: String(data.assignedBy || ''),
@@ -381,11 +396,14 @@ export async function listUserProfiles(): Promise<UserProfileRecord[]> {
       const data = d.data();
       return {
         uid: String(data.uid || d.id),
-        displayName: String(data.displayName || 'Manager'),
+        displayName: String(data.displayName || 'Arena Player'),
         email: data.email ? String(data.email) : null,
-        role: (data.role || 'CLUB_MANAGER') as UserRole,
+        role: (data.role || 'PLAYER') as UserRole,
         assignedClubId: data.assignedClubId ? String(data.assignedClubId) : null,
         selectedClubId: String(data.selectedClubId || 'manchester-united'),
+        bdfcLeague: sanitizeBdfcLeague(data.bdfcLeague),
+        inGameName: data.inGameName ? String(data.inGameName) : undefined,
+        inGameUID: data.inGameUID ? String(data.inGameUID) : undefined,
       };
     });
   } catch (error) {
@@ -396,22 +414,57 @@ export async function listUserProfiles(): Promise<UserProfileRecord[]> {
 export async function updateUserProfileRole(
   userId: string,
   role: UserRole,
-  assignedClubId: string | null
+  assignedClubId: string | null,
+  options?: {
+    adminUid?: string;
+    userEmail?: string | null;
+    label?: string | null;
+  }
 ): Promise<void> {
   const safeUid = sanitizeId(userId, BLUEPRINT_LIMITS.ID_MAX);
+  const cleanClub = assignedClubId
+    ? sanitizeId(assignedClubId, BLUEPRINT_LIMITS.SHORT_ID_MAX)
+    : null;
   const path = `users/${safeUid}`;
   try {
     await updateDoc(doc(db, 'users', safeUid), {
       role,
-      assignedClubId: assignedClubId ? sanitizeId(assignedClubId, BLUEPRINT_LIMITS.SHORT_ID_MAX) : null,
+      assignedClubId: cleanClub,
       updatedAt: serverTimestamp(),
     });
+
     if (role === 'SUPER_ADMIN') {
       await setDoc(doc(db, 'admins', safeUid), {
         uid: safeUid,
         role: 'SUPER_ADMIN',
         createdAt: serverTimestamp(),
       });
+    } else if (!options?.adminUid || safeUid !== options.adminUid) {
+      try {
+        await deleteDoc(doc(db, 'admins', safeUid));
+      } catch {
+        // Admin doc may not exist; ignore cleanly
+      }
+    }
+
+    if (options?.userEmail && options?.adminUid) {
+      const emailHash = await hashEmailSha256(options.userEmail);
+      const roleRef = doc(db, 'roleAssignments', emailHash);
+      if (role === 'PLAYER' && !cleanClub) {
+        try {
+          await deleteDoc(roleRef);
+        } catch {
+          // Rule may not exist
+        }
+      } else {
+        await assignRoleByEmail(
+          options.adminUid,
+          options.userEmail,
+          role,
+          cleanClub,
+          options.label || undefined
+        );
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

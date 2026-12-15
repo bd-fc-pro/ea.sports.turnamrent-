@@ -11,9 +11,12 @@ import {
   AnnouncementTone,
   ClubTieBoardRecord,
   ClubTieRecord,
+  CompetitionCategory,
+  getCompetitionLabel,
   NotificationItemRecord,
   RegistrationStatus,
   RewardSplit,
+  TeamFormatSize,
   TournamentEntryType,
   TournamentFormat,
   TournamentMatchRecord,
@@ -22,6 +25,7 @@ import {
 } from '../types/tournament';
 import { Club } from '../types/league';
 import {
+  assignRefereeToClubTie,
   confirmOrDisputeClubTieBoard,
   createClubTieRecord,
   deployCaptainTieLineup,
@@ -83,6 +87,8 @@ interface TournamentContextValue {
     description?: string;
     organizerName: string;
     format: TournamentFormat;
+    competitionType?: CompetitionCategory;
+    teamSize?: TeamFormatSize;
     maxSlots: 8 | 16 | 32;
     entryType: TournamentEntryType;
     prizePool?: string;
@@ -136,16 +142,33 @@ interface TournamentContextValue {
   createClubTie: (params: {
     title: string;
     matchday: number;
+    teamSize?: TeamFormatSize;
+    competitionType?: CompetitionCategory;
+    refereeUid?: string | null;
+    refereeName?: string | null;
     homeClub: Club;
     awayClub: Club;
     isSandbox?: boolean;
   }) => Promise<ClubTieRecord | null>;
+  generateLeagueMatchdayTies: (params: {
+    matchday: number;
+    teamSize: TeamFormatSize;
+    competitionType: CompetitionCategory;
+    refereeUid?: string | null;
+    refereeName?: string | null;
+  }) => Promise<number>;
+  assignTieReferee: (
+    tie: ClubTieRecord,
+    refereeUid: string | null,
+    refereeName: string | null
+  ) => Promise<void>;
   deployClubTieLineup: (
     tie: ClubTieRecord,
     side: 'home' | 'away',
     input: {
       activePlayerIds: string[];
       benchPlayerId: string | null;
+      benchPlayerIds?: string[];
       pairingOrderAwayIds: string[];
     }
   ) => Promise<void>;
@@ -362,6 +385,8 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       description?: string;
       organizerName: string;
       format: TournamentFormat;
+      competitionType?: CompetitionCategory;
+      teamSize?: TeamFormatSize;
       maxSlots: 8 | 16 | 32;
       entryType: TournamentEntryType;
       prizePool?: string;
@@ -777,15 +802,24 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
     async (params: {
       title: string;
       matchday: number;
+      teamSize?: TeamFormatSize;
+      competitionType?: CompetitionCategory;
+      refereeUid?: string | null;
+      refereeName?: string | null;
       homeClub: Club;
       awayClub: Club;
       isSandbox?: boolean;
     }): Promise<ClubTieRecord | null> => {
       const useSandbox = Boolean(params.isSandbox || !authUser);
+      const size = params.teamSize || 5;
       try {
         const tie = await createClubTieRecord(primaryDb, authUser?.uid || 'local-admin', {
           title: params.title,
           matchday: params.matchday,
+          teamSize: size,
+          competitionType: params.competitionType,
+          refereeUid: params.refereeUid,
+          refereeName: params.refereeName,
           homeClub: params.homeClub,
           awayClub: params.awayClub,
           allPlayers: leagueState.players,
@@ -796,7 +830,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         } else {
           await refreshAllDetails();
         }
-        pushToast('success', `5v5 Tie scheduled: ${tie.homeShortCode} vs ${tie.awayShortCode} (${tie.tieCode})`);
+        pushToast('success', `${size}v${size} Tie scheduled: ${tie.homeShortCode} vs ${tie.awayShortCode} (${tie.tieCode})`);
         return tie;
       } catch (err) {
         console.error(err);
@@ -804,7 +838,94 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         return null;
       }
     },
-    [primaryDb, authUser, leagueState.players, pushToast, refreshAllDetails]
+    [authUser, leagueState.players, pushToast, refreshAllDetails]
+  );
+
+  const generateLeagueMatchdayTies = useCallback(
+    async (params: {
+      matchday: number;
+      teamSize: TeamFormatSize;
+      competitionType: CompetitionCategory;
+      refereeUid?: string | null;
+      refereeName?: string | null;
+    }): Promise<number> => {
+      if (leagueState.clubs.length < 2) return 0;
+      const clubsList = [...leagueState.clubs];
+      const n = clubsList.length;
+      const mdIndex = Math.max(0, (Math.round(params.matchday) - 1) % Math.max(1, n - 1));
+      const fixed = clubsList[0];
+      const rotating = clubsList.slice(1);
+      const shifted = [
+        ...rotating.slice(mdIndex % rotating.length),
+        ...rotating.slice(0, mdIndex % rotating.length),
+      ];
+      const ordered = [fixed, ...shifted];
+      const pairCount = Math.floor(ordered.length / 2);
+      const compLabel = getCompetitionLabel(params.competitionType);
+      const useSandbox = !authUser;
+      let createdCount = 0;
+
+      for (let i = 0; i < pairCount; i += 1) {
+        const c1 = ordered[i];
+        const c2 = ordered[ordered.length - 1 - i];
+        if (!c1 || !c2 || c1.id === c2.id) continue;
+        const swapHome = (mdIndex + i) % 2 === 1;
+        const homeClub = swapHome ? c2 : c1;
+        const awayClub = swapHome ? c1 : c2;
+        await createClubTieRecord(primaryDb, authUser?.uid || 'local-admin', {
+          title: `${compLabel} · MD${params.matchday} (${homeClub.shortCode} vs ${awayClub.shortCode})`,
+          matchday: params.matchday,
+          teamSize: params.teamSize,
+          competitionType: params.competitionType,
+          refereeUid: params.refereeUid,
+          refereeName: params.refereeName,
+          homeClub,
+          awayClub,
+          allPlayers: leagueState.players,
+          isSandbox: useSandbox,
+        });
+        createdCount += 1;
+      }
+
+      if (useSandbox) {
+        setLocalTieTick((v) => v + 1);
+      } else {
+        await refreshAllDetails();
+      }
+      pushToast(
+        'success',
+        `Scheduled ${createdCount} ${params.teamSize}v${params.teamSize} club ties across ${compLabel} Matchday ${params.matchday}!`
+      );
+      return createdCount;
+    },
+    [authUser, leagueState.clubs, leagueState.players, pushToast, refreshAllDetails]
+  );
+
+  const assignTieReferee = useCallback(
+    async (tie: ClubTieRecord, refereeUid: string | null, refereeName: string | null) => {
+      if (!canManageTournaments && !canManageSystem && !tie.isSandbox) {
+        pushToast('error', 'Only Admin or Master Admin can assign tie Referees.');
+        return;
+      }
+      try {
+        await assignRefereeToClubTie(primaryDb, tie, refereeUid, refereeName);
+        if (tie.isSandbox) {
+          setLocalTieTick((v) => v + 1);
+        } else {
+          await refreshAllDetails();
+        }
+        pushToast(
+          'success',
+          refereeName
+            ? `Referee ${refereeName} assigned to ${tie.tieCode}.`
+            : `Cleared Referee assignment for ${tie.tieCode}.`
+        );
+      } catch (err) {
+        console.error(err);
+        pushToast('error', 'Could not update tie Referee.');
+      }
+    },
+    [canManageSystem, canManageTournaments, pushToast, refreshAllDetails]
   );
 
   const deployClubTieLineup = useCallback(
@@ -814,6 +935,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       input: {
         activePlayerIds: string[];
         benchPlayerId: string | null;
+        benchPlayerIds?: string[];
         pairingOrderAwayIds: string[];
       }
     ) => {
@@ -821,6 +943,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         pushToast('error', 'Only Club Captains, Managers, or Admins can deploy match lineups.');
         return;
       }
+      const size = tie.teamSize || 5;
       try {
         const { boards } = await deployCaptainTieLineup(
           primaryDb,
@@ -856,13 +979,13 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
             }
           });
         }
-        pushToast('success', `Lineup & 5v5 H2H boards deployed for ${tie.tieCode}!`);
+        pushToast('success', `Lineup & ${size}v${size} H2H boards deployed for ${tie.tieCode}!`);
       } catch (err) {
         console.error(err);
         pushToast('error', 'Could not deploy match lineup.');
       }
     },
-    [primaryDb, authUser, canDeployLineups, leagueState.players, pushToast, refreshAllDetails]
+    [authUser, canDeployLineups, leagueState.players, pushToast, refreshAllDetails]
   );
 
   const reportTieBoard = useCallback(
@@ -939,7 +1062,8 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       homeScore: number,
       awayScore: number
     ) => {
-      if (!canActAsReferee && !tie.isSandbox) {
+      const isAssignedTieRef = Boolean(authUser && tie.refereeUid && tie.refereeUid === authUser.uid);
+      if (!canActAsReferee && !isAssignedTieRef && !tie.isSandbox) {
         pushToast('error', 'Only Referees or Admins can finalize disputed board scores.');
         return;
       }
@@ -963,7 +1087,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         pushToast('error', 'Referee score lock failed.');
       }
     },
-    [primaryDb, authUser?.uid, canActAsReferee, pushToast, refreshAllDetails]
+    [authUser, canActAsReferee, pushToast, refreshAllDetails]
   );
 
   const myMatches = useMemo(() => {
@@ -977,17 +1101,19 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
   }, [allMatchesIndex, authUser]);
 
   const disputedMatchesQueue = useMemo(() => {
+    if (!authUser) return [];
     return allMatchesIndex.filter((m) => {
       if (m.status !== 'disputed' && m.status !== 'reported') return false;
-      if (canActAsReferee || canManageTournaments || canManageSystem || !authUser) return true;
+      if (canActAsReferee || canManageTournaments || canManageSystem) return true;
       const cup = allTournaments.find((t) => t.id === m.tournamentId);
       return cup?.creatorUid === authUser.uid;
     });
   }, [allMatchesIndex, allTournaments, authUser, canActAsReferee, canManageSystem, canManageTournaments]);
 
   const pendingApprovalsQueue = useMemo(() => {
+    if (!authUser) return [];
     return allRegsIndex.filter(({ tournament }) => {
-      if (canManageTournaments || canManageSystem || !authUser) return true;
+      if (canManageTournaments || canManageSystem) return true;
       return tournament.creatorUid === authUser.uid;
     });
   }, [allRegsIndex, authUser, canManageSystem, canManageTournaments]);
@@ -1043,6 +1169,8 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       allClubTies,
       tieBoardsById,
       createClubTie,
+      generateLeagueMatchdayTies,
+      assignTieReferee,
       deployClubTieLineup,
       reportTieBoard,
       confirmOrDisputeTieBoard,
@@ -1087,6 +1215,8 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       allClubTies,
       tieBoardsById,
       createClubTie,
+      generateLeagueMatchdayTies,
+      assignTieReferee,
       deployClubTieLineup,
       reportTieBoard,
       confirmOrDisputeTieBoard,

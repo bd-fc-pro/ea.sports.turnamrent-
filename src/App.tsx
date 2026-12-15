@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { NavTab } from './types/league';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -28,10 +28,16 @@ import { AdminPanelView } from './views/AdminPanelView';
 import { ProfileView } from './views/ProfileView';
 
 function LeagueShell() {
-  const { state, userClub } = useLeague();
+  const { state, userClub, canManageSystem, pushToast } = useLeague();
   const { myMatches, allClubTies, tieBoardsById } = useTournaments();
   const [activeTab, setActiveTab] = useState<NavTab>('arena');
   const [preselectedMatchId, setPreselectedMatchId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (activeTab === 'admin' && !canManageSystem) {
+      setActiveTab('arena');
+    }
+  }, [activeTab, canManageSystem]);
 
   const unreadOffersCount = state.offers.filter(
     (o) => o.toClubId === userClub.id && o.status === 'PENDING'
@@ -53,6 +59,10 @@ function LeagueShell() {
     ).length + pendingBoardCount;
 
   const handleNavigate = (tab: NavTab, matchId?: string) => {
+    if (tab === 'admin' && !canManageSystem) {
+      pushToast('error', 'Control Panel access is restricted to Master Admin.');
+      return;
+    }
     if (matchId) {
       setPreselectedMatchId(matchId);
     }

@@ -397,6 +397,17 @@ export function PlayerCard({
                     Listed
                   </span>
                 )}
+                {player.clubId === null && player.signingMode === 'FIXED' && (
+                  <span className="inline-flex items-center gap-0.5 text-emerald-700">
+                    <Tag className="w-2.5 h-2.5" />
+                    Fixed {formatMoney(player.fixedPrice || player.marketValue)}
+                  </span>
+                )}
+                {player.clubId === null && player.signingMode === 'AUCTION' && (
+                  <span className="inline-flex items-center gap-0.5 text-amber-600">
+                    Auction Pool
+                  </span>
+                )}
               </div>
 
               {canManageTournaments && (

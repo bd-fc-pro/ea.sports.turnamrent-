@@ -51,6 +51,7 @@ export function AdminPanelView({
     canSimulateMatches,
     canToggleWindow,
     canManageSystem,
+    setAuthModalOpen,
     signInWithGoogle,
     saveLeagueToCloudNow,
     toggleTransferWindow,
@@ -209,19 +210,52 @@ export function AdminPanelView({
   const previewAwayPrize =
     (awayScore > homeScore ? 5 : homeScore === awayScore ? 2 : 0) + awayScore;
 
+  if (!canManageSystem) {
+    return (
+      <SurfaceCard className="p-8 sm:p-10 text-center space-y-4 max-w-xl mx-auto">
+        <div className="w-14 h-14 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center mx-auto">
+          <Lock className="w-7 h-7" />
+        </div>
+        <div className="space-y-1.5">
+          <span className="text-[10px] font-black uppercase tracking-widest text-amber-600 dark:text-amber-400">
+            Restricted Area
+          </span>
+          <h1 className="text-2xl sm:text-3xl font-black uppercase italic tracking-tight text-slate-900 dark:text-white">
+            Master Admin Access Only
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+            Website Control Panel tools (Match Engine, Player Pool, Database, User Roles, and Global Alerts) are restricted exclusively to the Master Admin.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          <StatusBadge tone="slate">
+            Current Role: {authUser ? USER_ROLE_LABELS[userRole] : 'Guest (Player)'}
+          </StatusBadge>
+        </div>
+        {!authUser && (
+          <div className="pt-2">
+            <Button size="sm" variant="primary" onClick={() => setAuthModalOpen(true)}>
+              Sign In as Master Admin
+            </Button>
+          </div>
+        )}
+      </SurfaceCard>
+    );
+  }
+
   return (
     <div className="space-y-7">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-[#ff7a45]">
-            {canManageSystem ? 'Master Admin Control Console' : 'Admin & Tournament Operations'}
+            Master Admin Control Console
           </span>
           <h1 className="text-3xl sm:text-4xl font-black uppercase italic tracking-tighter text-slate-900 dark:text-slate-50 mt-0.5">
-            Admin, Players & RBAC
+            Control Panel &amp; RBAC
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Admins run the Match Engine and Player Pool; Master Admins control Database & Cache, RBAC user roles, and global alerts.
+            Master Admin controls website operations: Match Engine, Player Pool, Database &amp; Cache, User Role Assignments, and Global Alerts.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

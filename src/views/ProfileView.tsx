@@ -37,6 +37,7 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
     authUser,
     userProfile,
     userRole,
+    canManageSystem,
     cloudSynced,
     cloudBusy,
     activeShard,
@@ -49,14 +50,7 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
   const { myMatches, allClubTies } = useTournaments();
   const { theme, toggleTheme } = useTheme();
 
-  const isControlRole = Boolean(
-    authUser &&
-      (userRole === 'SUPER_ADMIN' ||
-        userRole === 'LEAGUE_ADMIN' ||
-        userRole === 'CLUB_MANAGER' ||
-        userRole === 'CAPTAIN' ||
-        userRole === 'MODERATOR')
-  );
+  const isControlRole = canManageSystem;
 
   const roleTone =
     userRole === 'SUPER_ADMIN'
@@ -110,6 +104,9 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
                 </h2>
                 {userProfile?.ovr && (
                   <StatusBadge tone="amber">{userProfile.ovr} OVR</StatusBadge>
+                )}
+                {userProfile?.bdfcLeague && (
+                  <StatusBadge tone="indigo">{userProfile.bdfcLeague}</StatusBadge>
                 )}
               </div>
               <div className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
@@ -170,13 +167,13 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
 
           <div className="nm-inset rounded-2xl p-4">
             <div className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
-              FC Mobile UID
+              FC Mobile UID &amp; League
             </div>
             <div className="text-sm font-mono font-black text-indigo-600 dark:text-[#ff7a45] mt-1 tabular-nums">
               {userProfile?.inGameUID || 'Not Set'}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {userProfile?.profileCompleted ? 'Verified Card' : 'Setup Required'}
+            <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mt-0.5 truncate">
+              {userProfile?.bdfcLeague || (userProfile?.profileCompleted ? 'Verified Card' : 'Select BDFC League')}
             </div>
           </div>
 

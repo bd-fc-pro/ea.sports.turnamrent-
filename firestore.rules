@@ -57,6 +57,10 @@ service cloud.firestore {
       return isAdmin() || (hasUserProfile() && userProfileRole() == 'LEAGUE_ADMIN');
     }
 
+    function isClubManagerOrAdmin() {
+      return isLeagueAdmin() || (hasUserProfile() && userProfileRole() == 'CLUB_MANAGER');
+    }
+
     function isReferee() {
       return isLeagueAdmin() || (hasUserProfile() && userProfileRole() == 'REFEREE');
     }
@@ -190,7 +194,7 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'selectedClubId', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
           'uid', 'displayName', 'email', 'role', 'assignedClubId', 'selectedClubId',
-          'accountType', 'inGameName', 'inGameUID', 'ovr', 'clubId', 'fbUrl',
+          'accountType', 'bdfcLeague', 'inGameName', 'inGameUID', 'ovr', 'clubId', 'fbUrl',
           'whatsappNumber', 'leagueName', 'leagueMessengerGroupLink', 'profileCompleted',
           'createdAt', 'updatedAt'
         ]) &&
@@ -201,6 +205,7 @@ service cloud.firestore {
         (!('assignedClubId' in data) || isOptionalShortId(data.assignedClubId)) &&
         isValidShortId(data.selectedClubId) &&
         (!('accountType' in data) || data.accountType == null || data.accountType in ['player', 'publisher', 'admin']) &&
+        (!('bdfcLeague' in data) || data.bdfcLeague == null || data.bdfcLeague in ['BDFC WARBORN', 'BDFC VANGUARD', 'BDFC FALCON', 'BDFC SUPREME']) &&
         (!('inGameName' in data) || isOptionalString(data.inGameName, 50)) &&
         (!('inGameUID' in data) || isOptionalString(data.inGameUID, 24)) &&
         (!('ovr' in data) || data.ovr == null || (data.ovr is int && data.ovr >= 50 && data.ovr <= 130)) &&
@@ -254,7 +259,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'ownerId', 'name', 'shortCode', 'city', 'managerName', 'accentColor',
-          'budget', 'activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId',
+          'budget', 'activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'fixedPricePlayerId',
           'ownerUid', 'captainUid', 'captainMode', 'shardId', 'databaseProjectId',
           'played', 'won', 'drawn', 'lost', 'gf', 'ga', 'points', 'form',
           'createdAt', 'updatedAt'
@@ -282,6 +287,7 @@ service cloud.firestore {
           data.captainId == data.benchPlayerId ||
           ('benchPlayerIds' in data && data.benchPlayerIds is list && data.captainId in data.benchPlayerIds)
         ) &&
+        (!('fixedPricePlayerId' in data) || isOptionalShortId(data.fixedPricePlayerId)) &&
         (!('ownerUid' in data) || isOptionalString(data.ownerUid, 128)) &&
         (!('captainUid' in data) || isOptionalString(data.captainUid, 128)) &&
         (!('captainMode' in data) || data.captainMode == null || data.captainMode in ['MANAGER', 'SQUAD_PLAYER']) &&
@@ -308,6 +314,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'ownerId', 'name', 'shortName', 'ovr', 'position', 'nationality',
           'clubId', 'baseValue', 'marketValue', 'listedForSale', 'askingPrice',
+          'signingMode', 'fixedPrice',
           'goals', 'matchesPlayed', 'tier', 'linkedUid', 'photoUrl', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
@@ -321,6 +328,8 @@ service cloud.firestore {
         data.marketValue is number && data.marketValue >= 0.5 && data.marketValue <= 50000 &&
         data.listedForSale is bool &&
         (!('askingPrice' in data) || data.askingPrice == null || (data.askingPrice is number && data.askingPrice >= 0.5 && data.askingPrice <= 50000)) &&
+        (!('signingMode' in data) || data.signingMode == null || data.signingMode in ['OPEN', 'FIXED', 'AUCTION']) &&
+        (!('fixedPrice' in data) || data.fixedPrice == null || (data.fixedPrice is number && data.fixedPrice >= 0.5 && data.fixedPrice <= 50000)) &&
         data.goals is int && data.goals >= 0 && data.goals <= 500 &&
         data.matchesPlayed is int && data.matchesPlayed >= 0 && data.matchesPlayed <= 500 &&
         data.tier in ['ICON', 'TOTY', 'PRO'] &&
@@ -394,6 +403,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'shortCode', 'title', 'description', 'organizerName', 'creatorUid', 'format',
+          'competitionType', 'teamSize',
           'maxSlots', 'entryType', 'inviteKey', 'prizePool', 'rewardSplit', 'status',
           'messengerLink', 'whatsappLink', 'discordLink', 'telegramLink',
           'registeredCount', 'groupsInitialized', 'knockoutInitialized',
@@ -406,6 +416,8 @@ service cloud.firestore {
         data.organizerName is string && data.organizerName.size() >= 1 && data.organizerName.size() <= 60 &&
         isValidId(data.creatorUid) &&
         data.format in ['group_knockout', 'knockout'] &&
+        (!('competitionType' in data) || data.competitionType == null || data.competitionType in ['PREMIER_LEAGUE', 'LA_LIGA', 'LIGUE_1', 'UCL', 'ASIA_CUP', 'WORLD_CUP', 'BDFC_LEAGUE']) &&
+        (!('teamSize' in data) || data.teamSize == null || data.teamSize in [4, 5, 6, 7]) &&
         data.maxSlots in [8, 16, 32] &&
         data.entryType in ['public', 'invited'] &&
         (!('inviteKey' in data) || isOptionalString(data.inviteKey, 24)) &&
@@ -501,11 +513,12 @@ service cloud.firestore {
           'pairingOrderAwayIds', 'status', 'homeWins', 'awayWins', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'tieCode', 'title', 'matchday', 'tournamentId', 'creatorUid',
+          'id', 'tieCode', 'title', 'matchday', 'teamSize', 'competitionType',
+          'tournamentId', 'creatorUid', 'refereeUid', 'refereeName',
           'homeClubId', 'homeClubName', 'homeShortCode', 'homeManagerUid', 'homeCaptainUid', 'homeCaptainName',
           'awayClubId', 'awayClubName', 'awayShortCode', 'awayManagerUid', 'awayCaptainUid', 'awayCaptainName',
-          'homeActiveIds', 'homeBenchId', 'homeDeployed',
-          'awayActiveIds', 'awayBenchId', 'awayDeployed',
+          'homeActiveIds', 'homeBenchId', 'homeBenchIds', 'homeDeployed',
+          'awayActiveIds', 'awayBenchId', 'awayBenchIds', 'awayDeployed',
           'pairingOrderAwayIds', 'status', 'homeWins', 'awayWins', 'winnerClubId',
           'createdAt', 'updatedAt'
         ]) &&
@@ -513,8 +526,12 @@ service cloud.firestore {
         data.tieCode is string && data.tieCode.size() >= 4 && data.tieCode.size() <= 20 &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
         data.matchday is int && data.matchday >= 1 && data.matchday <= 50 &&
+        (!('teamSize' in data) || data.teamSize == null || data.teamSize in [4, 5, 6, 7]) &&
+        (!('competitionType' in data) || data.competitionType == null || data.competitionType in ['PREMIER_LEAGUE', 'LA_LIGA', 'LIGUE_1', 'UCL', 'ASIA_CUP', 'WORLD_CUP', 'BDFC_LEAGUE']) &&
         (!('tournamentId' in data) || isOptionalString(data.tournamentId, 128)) &&
         isValidId(data.creatorUid) &&
+        (!('refereeUid' in data) || isOptionalString(data.refereeUid, 128)) &&
+        (!('refereeName' in data) || isOptionalString(data.refereeName, 60)) &&
         isValidShortId(data.homeClubId) &&
         data.homeClubName is string && data.homeClubName.size() >= 1 && data.homeClubName.size() <= 60 &&
         data.homeShortCode is string && data.homeShortCode.size() >= 2 && data.homeShortCode.size() <= 4 &&
@@ -528,19 +545,21 @@ service cloud.firestore {
         (!('awayManagerUid' in data) || isOptionalString(data.awayManagerUid, 128)) &&
         (!('awayCaptainUid' in data) || isOptionalString(data.awayCaptainUid, 128)) &&
         data.awayCaptainName is string && data.awayCaptainName.size() >= 1 && data.awayCaptainName.size() <= 60 &&
-        data.homeActiveIds is list && data.homeActiveIds.size() <= 5 &&
+        data.homeActiveIds is list && data.homeActiveIds.size() <= 7 &&
         (data.homeActiveIds.size() == 0 || isValidShortId(data.homeActiveIds[0])) &&
         (!('homeBenchId' in data) || isOptionalShortId(data.homeBenchId)) &&
+        (!('homeBenchIds' in data) || (data.homeBenchIds is list && data.homeBenchIds.size() <= 3 && (data.homeBenchIds.size() == 0 || isValidShortId(data.homeBenchIds[0])))) &&
         data.homeDeployed is bool &&
-        data.awayActiveIds is list && data.awayActiveIds.size() <= 5 &&
+        data.awayActiveIds is list && data.awayActiveIds.size() <= 7 &&
         (data.awayActiveIds.size() == 0 || isValidShortId(data.awayActiveIds[0])) &&
         (!('awayBenchId' in data) || isOptionalShortId(data.awayBenchId)) &&
+        (!('awayBenchIds' in data) || (data.awayBenchIds is list && data.awayBenchIds.size() <= 3 && (data.awayBenchIds.size() == 0 || isValidShortId(data.awayBenchIds[0])))) &&
         data.awayDeployed is bool &&
-        data.pairingOrderAwayIds is list && data.pairingOrderAwayIds.size() <= 5 &&
+        data.pairingOrderAwayIds is list && data.pairingOrderAwayIds.size() <= 7 &&
         (data.pairingOrderAwayIds.size() == 0 || isValidShortId(data.pairingOrderAwayIds[0])) &&
         data.status in ['LINEUP_OPEN', 'DEPLOYED', 'COMPLETED'] &&
-        data.homeWins is int && data.homeWins >= 0 && data.homeWins <= 5 &&
-        data.awayWins is int && data.awayWins >= 0 && data.awayWins <= 5 &&
+        data.homeWins is int && data.homeWins >= 0 && data.homeWins <= 7 &&
+        data.awayWins is int && data.awayWins >= 0 && data.awayWins <= 7 &&
         (!('winnerClubId' in data) || isOptionalShortId(data.winnerClubId)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -560,7 +579,7 @@ service cloud.firestore {
         ]) &&
         data.id == boardId && isValidId(data.id) &&
         data.tieId == tieId && isValidId(data.tieId) &&
-        data.boardNumber is int && data.boardNumber >= 1 && data.boardNumber <= 5 &&
+        data.boardNumber is int && data.boardNumber >= 1 && data.boardNumber <= 7 &&
         isValidShortId(data.homePlayerId) &&
         data.homePlayerName is string && data.homePlayerName.size() >= 1 && data.homePlayerName.size() <= 60 &&
         (!('homePlayerUid' in data) || isOptionalString(data.homePlayerUid, 128)) &&
@@ -576,6 +595,42 @@ service cloud.firestore {
         (!('proofSummary' in data) || isOptionalString(data.proofSummary, 200)) &&
         (!('resolvedByUid' in data) || isOptionalString(data.resolvedByUid, 128)) &&
         (!('winnerSide' in data) || data.winnerSide == null || data.winnerSide in ['home', 'away', 'draw']) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuction(data, auctionId) {
+      return data.keys().hasAll([
+          'id', 'playerId', 'playerName', 'playerOvr', 'playerPosition', 'playerTier',
+          'startingPrice', 'currentBid', 'minIncrement', 'bidCount', 'status',
+          'postedByUid', 'postedByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'playerId', 'playerName', 'playerOvr', 'playerPosition', 'playerTier',
+          'playerPhotoUrl', 'startingPrice', 'currentBid', 'minIncrement',
+          'highestBidderClubId', 'highestBidderClubName', 'highestBidderClubShort', 'highestBidderUid',
+          'bidCount', 'status', 'postedByUid', 'postedByName', 'endsAtLabel',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == auctionId && isValidId(data.id) &&
+        isValidShortId(data.playerId) &&
+        data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 60 &&
+        data.playerOvr is int && data.playerOvr >= 50 && data.playerOvr <= 130 &&
+        data.playerPosition in ['ATT', 'MID', 'DEF', 'GK'] &&
+        data.playerTier in ['ICON', 'TOTY', 'PRO'] &&
+        (!('playerPhotoUrl' in data) || isOptionalString(data.playerPhotoUrl, 65000)) &&
+        data.startingPrice is number && data.startingPrice >= 1 && data.startingPrice <= 50000 &&
+        data.currentBid is number && data.currentBid >= data.startingPrice && data.currentBid <= 50000 &&
+        data.minIncrement is number && data.minIncrement >= 1 && data.minIncrement <= 5000 &&
+        (!('highestBidderClubId' in data) || isOptionalShortId(data.highestBidderClubId)) &&
+        (!('highestBidderClubName' in data) || isOptionalString(data.highestBidderClubName, 60)) &&
+        (!('highestBidderClubShort' in data) || isOptionalString(data.highestBidderClubShort, 4)) &&
+        (!('highestBidderUid' in data) || isOptionalString(data.highestBidderUid, 128)) &&
+        data.bidCount is int && data.bidCount >= 0 && data.bidCount <= 10000 &&
+        data.status in ['ACTIVE', 'SOLD', 'CANCELLED'] &&
+        isValidId(data.postedByUid) &&
+        data.postedByName is string && data.postedByName.size() >= 1 && data.postedByName.size() <= 60 &&
+        (!('endsAtLabel' in data) || isOptionalString(data.endsAtLabel, 40)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -685,7 +740,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
-          (incoming().role in ['CLUB_MANAGER', 'PLAYER'] && (!('assignedClubId' in incoming()) || incoming().assignedClubId == null)) ||
+          (incoming().role == 'PLAYER' && (!('assignedClubId' in incoming()) || incoming().assignedClubId == null)) ||
           hasPreAssignedRole(incoming().role)
         );
       allow update: if isSignedIn() &&
@@ -701,13 +756,13 @@ service cloud.firestore {
             ('role' in existing() &&
              incoming().role == existing().role &&
              incoming().diff(existing()).affectedKeys().hasOnly([
-               'displayName', 'selectedClubId', 'accountType', 'inGameName', 'inGameUID',
+               'displayName', 'selectedClubId', 'accountType', 'bdfcLeague', 'inGameName', 'inGameUID',
                'ovr', 'clubId', 'fbUrl', 'whatsappNumber', 'leagueName',
                'leagueMessengerGroupLink', 'profileCompleted', 'updatedAt'
              ])) ||
             // Safe one-time migration of legacy profile missing role
             (!('role' in existing()) &&
-             incoming().role in ['CLUB_MANAGER', 'PLAYER'] &&
+             incoming().role == 'PLAYER' &&
              (!('assignedClubId' in incoming()) || incoming().assignedClubId == null) &&
              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'selectedClubId', 'role', 'assignedClubId', 'updatedAt'])) ||
             // Applying a Master Admin pre-assigned role from /roleAssignments/{emailHash}
@@ -777,6 +832,7 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly(['managerName', 'ownerUid', 'captainUid', 'captainMode', 'captainId', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'managerName', 'ownerUid', 'captainUid', 'captainMode', 'captainId', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'fixedPricePlayerId', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'played', 'won', 'drawn', 'lost', 'gf', 'ga', 'points', 'form', 'updatedAt'])
             ))
           );
@@ -806,6 +862,7 @@ service cloud.firestore {
             (isLeagueOwner(leagueId) && (
               incoming().diff(existing()).affectedKeys().hasOnly(['listedForSale', 'askingPrice', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['clubId', 'listedForSale', 'askingPrice', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['clubId', 'listedForSale', 'askingPrice', 'signingMode', 'fixedPrice', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['marketValue', 'goals', 'matchesPlayed', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['photoUrl', 'updatedAt'])
             ))
@@ -1015,13 +1072,13 @@ service cloud.firestore {
           existing().creatorUid == request.auth.uid ||
           ((existing().homeCaptainUid == request.auth.uid || existing().homeManagerUid == request.auth.uid) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'homeActiveIds', 'homeBenchId', 'homeDeployed', 'pairingOrderAwayIds', 'status', 'updatedAt'
+              'homeActiveIds', 'homeBenchId', 'homeBenchIds', 'homeDeployed', 'pairingOrderAwayIds', 'status', 'updatedAt'
             ])) ||
           ((existing().awayCaptainUid == request.auth.uid || existing().awayManagerUid == request.auth.uid) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'awayActiveIds', 'awayBenchId', 'awayDeployed', 'pairingOrderAwayIds', 'status', 'updatedAt'
+              'awayActiveIds', 'awayBenchId', 'awayBenchIds', 'awayDeployed', 'pairingOrderAwayIds', 'status', 'updatedAt'
             ])) ||
-          (isReferee() &&
+          ((isReferee() || existing().refereeUid == request.auth.uid) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'homeWins', 'awayWins', 'winnerClubId', 'status', 'updatedAt'
             ]))
@@ -1049,7 +1106,7 @@ service cloud.firestore {
           (
             isLeagueAdmin() ||
             isClubTieLeader(tieId) ||
-            (isReferee() &&
+            ((isReferee() || clubTieData(tieId).refereeUid == request.auth.uid) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'homeScore', 'awayScore', 'status', 'disputeReason', 'resolvedByUid', 'winnerSide', 'updatedAt'
               ])) ||
@@ -1073,6 +1130,48 @@ service cloud.firestore {
           );
         allow delete: if isSignedIn() && isValidId(tieId) && isValidId(boardId) && (isLeagueAdmin() || isClubTieLeader(tieId));
       }
+    }
+
+    // =========================================================================
+    // Live Player Auctions (Admin Posted, Club Manager Live Bidding)
+    // =========================================================================
+
+    match /auctions/{auctionId} {
+      allow get: if isValidId(auctionId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() &&
+        isValidId(auctionId) &&
+        isValidAuction(incoming(), auctionId) &&
+        incoming().postedByUid == request.auth.uid &&
+        incoming().status == 'ACTIVE' &&
+        incoming().bidCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isLeagueAdmin();
+      allow update: if isSignedIn() &&
+        isValidId(auctionId) &&
+        isValidAuction(incoming(), auctionId) &&
+        incoming().id == existing().id &&
+        incoming().playerId == existing().playerId &&
+        incoming().postedByUid == existing().postedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isLeagueAdmin() ||
+          (
+            isClubManagerOrAdmin() &&
+            existing().status == 'ACTIVE' &&
+            incoming().status == 'ACTIVE' &&
+            incoming().highestBidderUid == request.auth.uid &&
+            incoming().bidCount == existing().bidCount + 1 &&
+            incoming().currentBid >= (existing().bidCount == 0 ? existing().startingPrice : existing().currentBid + existing().minIncrement) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'currentBid', 'highestBidderClubId', 'highestBidderClubName',
+              'highestBidderClubShort', 'highestBidderUid', 'bidCount', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(auctionId) && isLeagueAdmin();
     }
 
     // Per-User Real-Time Notifications

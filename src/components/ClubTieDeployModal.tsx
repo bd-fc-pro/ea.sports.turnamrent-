@@ -15,6 +15,7 @@ interface ClubTieDeployModalProps {
     input: {
       activePlayerIds: string[];
       benchPlayerId: string | null;
+      benchPlayerIds?: string[];
       pairingOrderAwayIds: string[];
     }
   ) => Promise<void>;
@@ -28,9 +29,12 @@ export function ClubTieDeployModal({
   const { state, userClub } = useLeague();
   const [side, setSide] = useState<'home' | 'away'>('home');
   const [activeOrder, setActiveOrder] = useState<string[]>([]);
-  const [benchId, setBenchId] = useState<string | null>(null);
+  const [benchIds, setBenchIds] = useState<string[]>([]);
   const [awayPairingOrder, setAwayPairingOrder] = useState<string[]>([]);
   const [deploying, setDeploying] = useState(false);
+
+  const teamSize = tie?.teamSize || 5;
+  const benchSlotCount = Math.max(0, 7 - teamSize);
 
   const homeClub = useMemo(
     () => state.clubs.find((c) => c.id === tie?.homeClubId) || null,
@@ -52,53 +56,62 @@ export function ClubTieDeployModal({
   const oppClub = side === 'home' ? awayClub : homeClub;
 
   const myRoster = useMemo(
-    () =>
-      state.players.filter((p) => p.clubId === myClub?.id),
+    () => state.players.filter((p) => p.clubId === myClub?.id),
     [myClub?.id, state.players]
   );
   const oppRoster = useMemo(
-    () =>
-      state.players.filter((p) => p.clubId === oppClub?.id),
+    () => state.players.filter((p) => p.clubId === oppClub?.id),
     [oppClub?.id, state.players]
   );
 
   useEffect(() => {
     if (!tie || !myClub || !oppClub) return;
+    const existingSideActive =
+      side === 'home' ? tie.homeActiveIds : tie.awayActiveIds;
+    const clubCombined = Array.from(
+      new Set([
+        ...myClub.activePlayerIds,
+        ...(myClub.benchPlayerIds || (myClub.benchPlayerId ? [myClub.benchPlayerId] : [])),
+        ...myRoster.map((p) => p.id),
+      ])
+    );
+
     const initialActive =
-      side === 'home'
-        ? tie.homeActiveIds.length === 5
-          ? tie.homeActiveIds
-          : myClub.activePlayerIds.slice(0, 5)
-        : tie.awayActiveIds.length === 5
-        ? tie.awayActiveIds
-        : myClub.activePlayerIds.slice(0, 5);
-    const fallbackActive =
-      initialActive.length === 5
-        ? initialActive
-        : myRoster.slice(0, 5).map((p) => p.id);
-    setActiveOrder(fallbackActive);
+      existingSideActive.length >= teamSize
+        ? existingSideActive.slice(0, teamSize)
+        : clubCombined.slice(0, teamSize);
+    setActiveOrder(initialActive);
 
-    const remainingBench =
-      myRoster.find((p) => !fallbackActive.includes(p.id))?.id || null;
-    setBenchId(remainingBench);
+    const remainingBench = myRoster
+      .map((p) => p.id)
+      .filter((id) => !initialActive.includes(id))
+      .slice(0, benchSlotCount);
+    setBenchIds(remainingBench);
 
+    const oppCombined = Array.from(
+      new Set([
+        ...oppClub.activePlayerIds,
+        ...(oppClub.benchPlayerIds || (oppClub.benchPlayerId ? [oppClub.benchPlayerId] : [])),
+        ...oppRoster.map((p) => p.id),
+      ])
+    );
     const oppActive =
-      tie.pairingOrderAwayIds.length === 5
-        ? tie.pairingOrderAwayIds
-        : oppClub.activePlayerIds.length === 5
-        ? oppClub.activePlayerIds
-        : oppRoster.slice(0, 5).map((p) => p.id);
+      tie.pairingOrderAwayIds.length >= teamSize
+        ? tie.pairingOrderAwayIds.slice(0, teamSize)
+        : oppCombined.slice(0, teamSize);
     setAwayPairingOrder(oppActive);
-  }, [myClub, myRoster, oppClub, oppRoster, side, tie]);
+  }, [benchSlotCount, myClub, myRoster, oppClub, oppRoster, side, teamSize, tie]);
 
   if (!tie || !homeClub || !awayClub || !myClub || !oppClub) return null;
 
-  const swapWithBench = (activeIdx: number) => {
-    if (!benchId) return;
+  const swapWithBench = (activeIdx: number, targetBenchId?: string) => {
+    const chosenBenchId = targetBenchId || benchIds[0];
+    if (!chosenBenchId) return;
     const outId = activeOrder[activeIdx];
-    const next = activeOrder.map((id, i) => (i === activeIdx ? benchId : id));
-    setActiveOrder(next);
-    setBenchId(outId);
+    const nextActive = activeOrder.map((id, i) => (i === activeIdx ? chosenBenchId : id));
+    const nextBench = benchIds.map((id) => (id === chosenBenchId ? outId : id));
+    setActiveOrder(nextActive);
+    setBenchIds(nextBench);
   };
 
   const moveSlot = (list: string[], setter: (next: string[]) => void, idx: number, dir: -1 | 1) => {
@@ -112,26 +125,27 @@ export function ClubTieDeployModal({
   const getPlayer = (id?: string | null): Player | undefined =>
     state.players.find((p) => p.id === id);
 
-  const benchPlayer = getPlayer(benchId);
+  const benchPlayers = benchIds.map((id) => getPlayer(id)).filter((p): p is Player => Boolean(p));
 
   const handleDeploy = async () => {
-    if (activeOrder.length < 5 || awayPairingOrder.length < 5) return;
+    if (activeOrder.length < teamSize || awayPairingOrder.length < teamSize) return;
     setDeploying(true);
     try {
-      let computedPairingAway = awayPairingOrder.slice(0, 5);
+      let computedPairingAway = awayPairingOrder.slice(0, teamSize);
       if (side === 'away') {
         const baseHome =
-          tie.homeActiveIds.length === 5
-            ? tie.homeActiveIds
-            : awayPairingOrder.slice(0, 5);
+          tie.homeActiveIds.length >= teamSize
+            ? tie.homeActiveIds.slice(0, teamSize)
+            : awayPairingOrder.slice(0, teamSize);
         computedPairingAway = baseHome.map((hid, idx) => {
           const matchedIdx = awayPairingOrder.indexOf(hid);
           return matchedIdx >= 0 ? activeOrder[matchedIdx] : activeOrder[idx];
         });
       }
       await onDeploy(tie, side, {
-        activePlayerIds: activeOrder.slice(0, 5),
-        benchPlayerId: benchId,
+        activePlayerIds: activeOrder.slice(0, teamSize),
+        benchPlayerId: benchIds[0] || null,
+        benchPlayerIds: benchIds,
         pairingOrderAwayIds: computedPairingAway,
       });
       onClose();
@@ -140,12 +154,14 @@ export function ClubTieDeployModal({
     }
   };
 
+  const boardIndices = Array.from({ length: teamSize }, (_, i) => i);
+
   return (
     <ModalShell
       open={Boolean(tie)}
       onClose={onClose}
-      title="Captain Matchday Deployment"
-      subtitle={`${tie.tieCode} · Select Active 5 + 1 Sub & map 1v1 H2H opponent boards`}
+      title={`Captain ${teamSize}v${teamSize} Matchday Deployment`}
+      subtitle={`${tie.tieCode} · Select ${teamSize} Active starters + ${benchSlotCount} Sub${benchSlotCount === 1 ? '' : 's'} & map ${teamSize} 1v1 H2H boards`}
       maxWidthClass="max-w-3xl"
     >
       <div className="space-y-5 max-h-[78vh] overflow-y-auto pr-1">
@@ -179,26 +195,32 @@ export function ClubTieDeployModal({
 
         {/* Bench / Sub Slot Indicator */}
         <div className="nm-inset rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-amber-500" />
+          <div className="flex flex-wrap items-center gap-2">
+            <Users className="w-4 h-4 text-amber-500 shrink-0" />
             <span className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white">
-              Matchday Sub (1 Bench):
+              Matchday Bench ({benchPlayers.length}/{benchSlotCount}):
             </span>
             <span className="text-xs font-bold text-indigo-600 dark:text-[#ff7a45]">
-              {benchPlayer ? `${benchPlayer.name} (${benchPlayer.ovr} ${benchPlayer.position})` : 'None'}
+              {benchSlotCount === 0
+                ? 'All 7 squad players active (No bench)'
+                : benchPlayers.length > 0
+                ? benchPlayers.map((bp) => `${bp.shortName} (${bp.ovr} ${bp.position})`).join(' · ')
+                : 'None assigned'}
             </span>
           </div>
-          <StatusBadge tone="indigo">Active 5 + 1 Sub</StatusBadge>
+          <StatusBadge tone="indigo">
+            {teamSize} Active + {benchSlotCount} Sub
+          </StatusBadge>
         </div>
 
-        {/* 5v5 H2H Board Matrix */}
+        {/* Dynamic NvN H2H Board Matrix */}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 px-1">
             <span>Board # & {myClub.shortCode} Starter</span>
             <span>vs {oppClub.shortCode} Opponent Pairing</span>
           </div>
 
-          {[0, 1, 2, 3, 4].map((idx) => {
+          {boardIndices.map((idx) => {
             const myPlayer = getPlayer(activeOrder[idx]);
             const oppPlayer = getPlayer(awayPairingOrder[idx]);
             const isCap = myClub.captainId === myPlayer?.id;
@@ -237,21 +259,38 @@ export function ClubTieDeployModal({
                     </button>
                     <button
                       type="button"
-                      disabled={idx === 4}
+                      disabled={idx === teamSize - 1}
                       onClick={() => moveSlot(activeOrder, setActiveOrder, idx, 1)}
                       aria-label={`Move board ${idx + 1} starter down`}
                       className="w-7 h-7 rounded-lg nm-chip-btn flex items-center justify-center disabled:opacity-35 cursor-pointer"
                     >
                       <ArrowDown className="w-3 h-3" />
                     </button>
-                    {benchPlayer && (
+                    {benchPlayers.length === 1 && (
                       <button
                         type="button"
-                        onClick={() => swapWithBench(idx)}
+                        onClick={() => swapWithBench(idx, benchPlayers[0].id)}
                         className="px-2 h-7 rounded-lg nm-chip-btn text-[9px] font-black uppercase text-amber-600 dark:text-amber-300 cursor-pointer"
                       >
                         Sub
                       </button>
+                    )}
+                    {benchPlayers.length > 1 && (
+                      <select
+                        value=""
+                        aria-label={`Swap bench player onto Board ${idx + 1}`}
+                        onChange={(e) => {
+                          if (e.target.value) swapWithBench(idx, e.target.value);
+                        }}
+                        className="h-7 px-1.5 rounded-lg nm-input text-[9px] font-black uppercase text-amber-600 dark:text-amber-300 cursor-pointer"
+                      >
+                        <option value="">Sub ▾</option>
+                        {benchPlayers.map((bp) => (
+                          <option key={bp.id} value={bp.id}>
+                            {bp.shortName} ({bp.ovr})
+                          </option>
+                        ))}
+                      </select>
                     )}
                   </div>
                 </div>
@@ -296,7 +335,7 @@ export function ClubTieDeployModal({
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/80 dark:border-white/10">
           <p className="text-[11px] text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
             <Shield className="w-3.5 h-3.5 text-emerald-500" />
-            Deploying spawns 5 live 1v1 H2H fixtures in My Matches for all assigned players.
+            Deploying spawns {teamSize} live 1v1 H2H fixtures in My Matches for all assigned players.
           </p>
           <div className="flex items-center gap-2">
             <Button size="sm" variant="outline" onClick={onClose}>
@@ -305,11 +344,11 @@ export function ClubTieDeployModal({
             <Button
               size="sm"
               variant="primary"
-              disabled={deploying || activeOrder.length < 5}
+              disabled={deploying || activeOrder.length < teamSize}
               onClick={handleDeploy}
             >
               <Swords className="w-4 h-4" />
-              {deploying ? 'Deploying...' : 'Deploy Match Lineup'}
+              {deploying ? 'Deploying...' : `Deploy ${teamSize}v${teamSize} Lineup`}
             </Button>
           </div>
         </div>

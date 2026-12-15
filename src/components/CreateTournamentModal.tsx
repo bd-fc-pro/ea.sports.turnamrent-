@@ -1,9 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { Globe, Lock, PlusCircle, Shield, Trophy } from 'lucide-react';
-import { RewardSplit, TournamentEntryType, TournamentFormat } from '../types/tournament';
+import {
+  COMPETITION_PRESETS,
+  CompetitionCategory,
+  RewardSplit,
+  TeamFormatSize,
+  TournamentEntryType,
+  TournamentFormat,
+} from '../types/tournament';
 import { useLeague } from '../context/LeagueContext';
 import { useTournaments } from '../context/TournamentContext';
 import { Button, ModalShell, StatusBadge } from './ui/Primitives';
+
+const TEAM_FORMATS: TeamFormatSize[] = [4, 5, 6, 7];
 
 export function CreateTournamentModal() {
   const { authUser, userProfile, activeShard } = useLeague();
@@ -13,6 +22,8 @@ export function CreateTournamentModal() {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [organizerName, setOrganizerName] = useState('');
+  const [competitionType, setCompetitionType] = useState<CompetitionCategory>('PREMIER_LEAGUE');
+  const [teamSize, setTeamSize] = useState<TeamFormatSize>(5);
   const [format, setFormat] = useState<TournamentFormat>('group_knockout');
   const [maxSlots, setMaxSlots] = useState<8 | 16 | 32>(16);
   const [entryType, setEntryType] = useState<TournamentEntryType>('public');
@@ -43,6 +54,8 @@ export function CreateTournamentModal() {
         description: description.trim(),
         organizerName: organizerName.trim() || 'Club Host',
         format,
+        competitionType,
+        teamSize,
         maxSlots,
         entryType,
         prizePool: prizePool.trim(),
@@ -143,6 +156,50 @@ export function CreateTournamentModal() {
           />
         </div>
 
+        {/* Competition Type & Team Format (4v4 - 7v7) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+              Competition League / Cup
+            </label>
+            <select
+              value={competitionType}
+              onChange={(e) => setCompetitionType(e.target.value as CompetitionCategory)}
+              className="w-full h-12 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
+            >
+              {COMPETITION_PRESETS.map((comp) => (
+                <option key={comp.id} value={comp.id}>
+                  {comp.label} ({comp.shortLabel})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+              Team Match Format (7-Player Squad)
+            </label>
+            <div className="nm-inset rounded-2xl p-1 grid grid-cols-4 gap-1">
+              {TEAM_FORMATS.map((sz) => (
+                <button
+                  key={sz}
+                  type="button"
+                  onClick={() => setTeamSize(sz)}
+                  className={`py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                    teamSize === sz
+                      ? 'bg-indigo-600 dark:bg-[#ff7a45] text-white shadow-sm'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {sz}v{sz}
+                </button>
+              ))}
+            </div>
+            <p className="text-[10px] text-slate-400">
+              {teamSize} Active starters + {7 - teamSize} bench reserve{7 - teamSize === 1 ? '' : 's'} per club.
+            </p>
+          </div>
+        </div>
+
         {/* Format, Slots, Entry Type */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="space-y-1">
@@ -160,16 +217,16 @@ export function CreateTournamentModal() {
           </div>
           <div className="space-y-1">
             <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-              Player Slots
+              Player / Club Slots
             </label>
             <select
               value={maxSlots}
               onChange={(e) => setMaxSlots(Number(e.target.value) as 8 | 16 | 32)}
               className="w-full h-12 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
             >
-              <option value={8}>8 Players</option>
-              <option value={16}>16 Players</option>
-              <option value={32}>32 Players</option>
+              <option value={8}>8 Entries</option>
+              <option value={16}>16 Entries</option>
+              <option value={32}>32 Entries</option>
             </select>
           </div>
           <div className="space-y-1">

@@ -188,6 +188,10 @@
           "type": "string",
           "enum": ["player", "publisher", "admin"]
         },
+        "bdfcLeague": {
+          "type": "string",
+          "enum": ["BDFC WARBORN", "BDFC VANGUARD", "BDFC FALCON", "BDFC SUPREME"]
+        },
         "inGameName": {
           "type": "string",
           "maxLength": 50
@@ -349,6 +353,10 @@
           "type": "string",
           "maxLength": 64
         },
+        "fixedPricePlayerId": {
+          "type": "string",
+          "maxLength": 64
+        },
         "ownerUid": {
           "type": "string",
           "maxLength": 128
@@ -474,6 +482,13 @@
           "type": "boolean"
         },
         "askingPrice": {
+          "type": "number"
+        },
+        "signingMode": {
+          "type": "string",
+          "enum": ["OPEN", "FIXED", "AUCTION"]
+        },
+        "fixedPrice": {
           "type": "number"
         },
         "goals": {
@@ -710,6 +725,8 @@
         "organizerName": { "type": "string", "minLength": 1, "maxLength": 60 },
         "creatorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "format": { "type": "string", "enum": ["group_knockout", "knockout"] },
+        "competitionType": { "type": "string", "enum": ["PREMIER_LEAGUE", "LA_LIGA", "LIGUE_1", "UCL", "ASIA_CUP", "WORLD_CUP", "BDFC_LEAGUE"] },
+        "teamSize": { "type": "integer" },
         "maxSlots": { "type": "integer" },
         "entryType": { "type": "string", "enum": ["public", "invited"] },
         "inviteKey": { "type": "string", "maxLength": 24 },
@@ -833,15 +850,19 @@
     },
     "ClubTie": {
       "title": "ClubTie",
-      "description": "Club-vs-Club 5v5 H2H tie where Captains select Active 5 + 1 Sub and deploy board matchups.",
+      "description": "Club-vs-Club 4v4/5v5/6v6/7v7 H2H tie where Captains select Active starters + Bench subs and deploy board matchups.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "tieCode": { "type": "string", "minLength": 4, "maxLength": 20 },
         "title": { "type": "string", "minLength": 1, "maxLength": 80 },
         "matchday": { "type": "integer" },
+        "teamSize": { "type": "integer" },
+        "competitionType": { "type": "string", "enum": ["PREMIER_LEAGUE", "LA_LIGA", "LIGUE_1", "UCL", "ASIA_CUP", "WORLD_CUP", "BDFC_LEAGUE"] },
         "tournamentId": { "type": "string", "maxLength": 128 },
         "creatorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "refereeUid": { "type": "string", "maxLength": 128 },
+        "refereeName": { "type": "string", "maxLength": 60 },
         "homeClubId": { "type": "string", "minLength": 1, "maxLength": 64 },
         "homeClubName": { "type": "string", "minLength": 1, "maxLength": 60 },
         "homeShortCode": { "type": "string", "minLength": 2, "maxLength": 4 },
@@ -856,9 +877,11 @@
         "awayCaptainName": { "type": "string", "minLength": 1, "maxLength": 60 },
         "homeActiveIds": { "type": "array" },
         "homeBenchId": { "type": "string", "maxLength": 64 },
+        "homeBenchIds": { "type": "array" },
         "homeDeployed": { "type": "boolean" },
         "awayActiveIds": { "type": "array" },
         "awayBenchId": { "type": "string", "maxLength": 64 },
+        "awayBenchIds": { "type": "array" },
         "awayDeployed": { "type": "boolean" },
         "pairingOrderAwayIds": { "type": "array" },
         "status": { "type": "string", "enum": ["LINEUP_OPEN", "DEPLOYED", "COMPLETED"] },
@@ -905,6 +928,39 @@
       "required": [
         "id", "tieId", "boardNumber", "homePlayerId", "homePlayerName",
         "awayPlayerId", "awayPlayerName", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "PlayerAuction": {
+      "title": "PlayerAuction",
+      "description": "Live BDFC player auction hosted by Admin/Master Admin with real-time Club Manager bidding.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "playerId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "playerName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "playerOvr": { "type": "integer" },
+        "playerPosition": { "type": "string", "enum": ["ATT", "MID", "DEF", "GK"] },
+        "playerTier": { "type": "string", "enum": ["ICON", "TOTY", "PRO"] },
+        "playerPhotoUrl": { "type": "string", "maxLength": 65000 },
+        "startingPrice": { "type": "number" },
+        "currentBid": { "type": "number" },
+        "minIncrement": { "type": "number" },
+        "highestBidderClubId": { "type": "string", "maxLength": 64 },
+        "highestBidderClubName": { "type": "string", "maxLength": 60 },
+        "highestBidderClubShort": { "type": "string", "maxLength": 4 },
+        "highestBidderUid": { "type": "string", "maxLength": 128 },
+        "bidCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "SOLD", "CANCELLED"] },
+        "postedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postedByName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "endsAtLabel": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "playerId", "playerName", "playerOvr", "playerPosition", "playerTier",
+        "startingPrice", "currentBid", "minIncrement", "bidCount", "status",
+        "postedByUid", "postedByName", "createdAt", "updatedAt"
       ]
     }
   },
@@ -976,6 +1032,10 @@
     "/clubTies/{tieId}/boards/{boardId}": {
       "schema": { "$ref": "#/entities/ClubTieBoard" },
       "description": "Individual 1v1 H2H board matchups deployed within a ClubTie."
+    },
+    "/auctions/{auctionId}": {
+      "schema": { "$ref": "#/entities/PlayerAuction" },
+      "description": "Live Player Auctions posted by Admin/Master Admin for Club Managers to bid on."
     }
   }
 }

@@ -28,7 +28,7 @@ function FormPill({ result }: { result: FormResult }) {
 }
 
 export function StandingsView({ onNavigate }: StandingsViewProps) {
-  const { state, userClub } = useLeague();
+  const { state, userClub, canManageSystem } = useLeague();
   const [selectedMatchday, setSelectedMatchday] = useState<'ALL' | number>('ALL');
 
   const standings = useMemo(() => sortStandings(state.clubs), [state.clubs]);
@@ -347,7 +347,7 @@ export function StandingsView({ onNavigate }: StandingsViewProps) {
                       {away.shortCode} +{formatMoney(match.awayPrize || 0)}
                     </span>
                   </div>
-                ) : (
+                ) : canManageSystem ? (
                   <Button
                     fullWidth
                     size="sm"
@@ -357,6 +357,10 @@ export function StandingsView({ onNavigate }: StandingsViewProps) {
                     <Play className="w-3.5 h-3.5" />
                     Record Match Result
                   </Button>
+                ) : (
+                  <div className="nm-inset rounded-xl px-3 py-2 text-center text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Scheduled · Matchday {match.matchday}
+                  </div>
                 )}
               </SurfaceCard>
             );

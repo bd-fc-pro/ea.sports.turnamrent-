@@ -53,8 +53,6 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
     userProfile,
     userRole,
     canManageSystem,
-    canManageTournaments,
-    canActAsReferee,
     activeShard,
     syncLoader,
     cloudSynced,
@@ -236,7 +234,7 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
-              aria-label="Open manager menu drawer"
+              aria-label="Open navigation menu drawer"
               className="w-10 h-10 rounded-2xl nm-chip-btn flex items-center justify-center text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-[#ff7a45] cursor-pointer active:scale-95"
             >
               <Menu className="w-4 h-4" />
@@ -245,13 +243,13 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
         </motion.div>
       </header>
 
-      {/* Solid Opaque Slide-Out Manager & Admin Drawer */}
+      {/* Solid Opaque Slide-Out Navigation & Role Drawer */}
       <AnimatePresence>
         {drawerOpen && (
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Club manager and league controls"
+            aria-label="Navigation and account controls"
             className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-sm"
             onClick={(e) => {
               if (e.target === e.currentTarget) setDrawerOpen(false);
@@ -274,7 +272,7 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                   />
                   <div>
                     <div className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
-                      Active Manager
+                      {authUser ? USER_ROLE_LABELS[userRole] : 'Guest Player'}
                     </div>
                     <div className="text-base font-black uppercase italic tracking-tight text-slate-900 dark:text-slate-50 leading-tight">
                       {userClub.name}
@@ -354,37 +352,35 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                 </Button>
               )}
 
-              {/* Admin & Master Admin Console Quick Access */}
-              <div className="p-4 rounded-[1.5rem] bg-indigo-50/80 dark:bg-white/[0.04] border border-indigo-200/70 dark:border-white/10 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-indigo-700 dark:text-[#ff7a45]">
-                    <SlidersHorizontal className="w-3.5 h-3.5" />
-                    {canManageSystem ? 'Master Admin Panel' : canManageTournaments ? 'Admin Operations' : 'Control Console'}
-                  </span>
-                  <StatusBadge tone={state.transferWindowOpen ? 'emerald' : 'rose'}>
-                    Window {state.transferWindowOpen ? 'Open' : 'Closed'}
-                  </StatusBadge>
+              {/* Master Admin Exclusive Control Panel */}
+              {canManageSystem && (
+                <div className="p-4 rounded-[1.5rem] bg-indigo-50/80 dark:bg-white/[0.04] border border-indigo-200/70 dark:border-white/10 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-indigo-700 dark:text-[#ff7a45]">
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      Master Admin Panel
+                    </span>
+                    <StatusBadge tone={state.transferWindowOpen ? 'emerald' : 'rose'}>
+                      Window {state.transferWindowOpen ? 'Open' : 'Closed'}
+                    </StatusBadge>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Full Master Admin access: Match Engine, Player Pool, Database & Cache, RBAC roles, and global alerts.
+                  </p>
+                  <Button
+                    fullWidth
+                    variant={activeTab === 'admin' ? 'premium' : 'primary'}
+                    size="sm"
+                    onClick={() => {
+                      onSelectTab('admin');
+                      setDrawerOpen(false);
+                    }}
+                  >
+                    <Shield className="w-3.5 h-3.5" />
+                    Open Control Panel
+                  </Button>
                 </div>
-                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  {canManageSystem
-                    ? `Full Master Admin access: Match Engine, Player Pool, Multi-DB shards, RBAC roles, and alerts.`
-                    : canActAsReferee
-                    ? `Match Official tools & league Matchday ${state.currentMatchday} fixture engine.`
-                    : `Simulate Matchday ${state.currentMatchday} fixtures, inspect Player Pool, and manage league operations.`}
-                </p>
-                <Button
-                  fullWidth
-                  variant={activeTab === 'admin' ? 'premium' : 'primary'}
-                  size="sm"
-                  onClick={() => {
-                    onSelectTab('admin');
-                    setDrawerOpen(false);
-                  }}
-                >
-                  <Shield className="w-3.5 h-3.5" />
-                  {canManageSystem ? 'Open Master Admin Panel' : 'Open Admin Panel'}
-                </Button>
-              </div>
+              )}
 
               {/* Appearance Switcher */}
               <div className="space-y-2">
@@ -507,7 +503,7 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
               {/* 16-Club Switcher */}
               <div className="space-y-2.5 flex-1">
                 <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                  Switch Club Manager ({state.clubs.length})
+                  Select Favorite Club ({state.clubs.length})
                 </div>
                 <div className="space-y-2">
                   {state.clubs.map((club) => {

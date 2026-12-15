@@ -501,7 +501,7 @@ const DEMO_PLAYERS_TEMPLATE: Array<{ player: Player; preferredSlot: 'ACTIVE' | '
     preferredSlot: 'ACTIVE',
   },
 
-  // Free Agents (Transfer Market ready to sign)
+  // Free Agents (1 Fixed Price Pool + 1 Auction Candidate)
   {
     player: {
       id: 'demo-yamal',
@@ -514,6 +514,8 @@ const DEMO_PLAYERS_TEMPLATE: Array<{ player: Player; preferredSlot: 'ACTIVE' | '
       baseValue: 580,
       marketValue: 650,
       listedForSale: false,
+      signingMode: 'FIXED',
+      fixedPrice: 650,
       goals: 4,
       matchesPlayed: 6,
       tier: 'TOTY',
@@ -532,6 +534,7 @@ const DEMO_PLAYERS_TEMPLATE: Array<{ player: Player; preferredSlot: 'ACTIVE' | '
       baseValue: 660,
       marketValue: 730,
       listedForSale: false,
+      signingMode: 'AUCTION',
       goals: 2,
       matchesPlayed: 8,
       tier: 'ICON',

@@ -20,8 +20,12 @@ import { Button, StatusBadge, SurfaceCard } from './ui/Primitives';
 
 const ALL_ROLES: UserRole[] = PRIMARY_ROLE_HIERARCHY;
 
+function formatRoleOptionLabel(role: UserRole): string {
+  return role === 'PLAYER' ? 'Player (Default)' : USER_ROLE_LABELS[role];
+}
+
 export function RbacManagerPanel() {
-  const { authUser, canManageSystem, state } = useLeague();
+  const { authUser, canManageSystem, state, pushToast } = useLeague();
   const [assignments, setAssignments] = useState<RoleAssignmentRecord[]>([]);
   const [users, setUsers] = useState<UserProfileRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -80,7 +84,7 @@ export function RbacManagerPanel() {
       );
       setEmailInput('');
       setLabelInput('');
-      setFeedback(`Role ${USER_ROLE_LABELS[roleInput]} saved securely using SHA-256 email hash.`);
+      setFeedback(`Role ${formatRoleOptionLabel(roleInput)} saved securely using SHA-256 email hash.`);
       await loadDirectory();
     } catch (err) {
       console.error(err);
@@ -92,10 +96,10 @@ export function RbacManagerPanel() {
 
   const roleTone = (role: UserRole) => {
     if (role === 'SUPER_ADMIN') return 'amber';
-    if (role === 'LEAGUE_ADMIN') return 'indigo';
+    if (role === 'LEAGUE_ADMIN') return 'rose';
+    if (role === 'CLUB_MANAGER') return 'indigo';
     if (role === 'REFEREE' || role === 'MODERATOR') return 'emerald';
     if (role === 'CAPTAIN') return 'violet';
-    if (role === 'CLUB_MANAGER') return 'slate';
     return 'slate';
   };
 
@@ -110,7 +114,7 @@ export function RbacManagerPanel() {
             </div>
             <div>
               <span className="text-[9.5px] font-black uppercase tracking-widest text-amber-600 dark:text-amber-400">
-                Database-Backed RBAC
+                Database-Backed RBAC · Default Role: Player
               </span>
               <h2 className="text-xl font-black uppercase italic tracking-tight text-slate-900 dark:text-slate-50">
                 Assign User Roles
@@ -128,12 +132,12 @@ export function RbacManagerPanel() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="space-y-1.5">
               <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                User Google Email
+                User Email
               </label>
               <input
                 type="email"
                 required
-                placeholder="manager@example.com"
+                placeholder="user@example.com"
                 value={emailInput}
                 onChange={(e) => setEmailInput(e.target.value)}
                 className="w-full h-11 px-3.5 rounded-2xl nm-input text-xs font-bold"
@@ -151,7 +155,7 @@ export function RbacManagerPanel() {
               >
                 {ALL_ROLES.map((r) => (
                   <option key={r} value={r}>
-                    {USER_ROLE_LABELS[r]}
+                    {formatRoleOptionLabel(r)}
                   </option>
                 ))}
               </select>
@@ -159,7 +163,7 @@ export function RbacManagerPanel() {
 
             <div className="space-y-1.5">
               <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                Lock to Club (Optional)
+                Assign Club (For Manager / Captain)
               </label>
               <select
                 value={clubInput}
@@ -210,9 +214,14 @@ export function RbacManagerPanel() {
       {/* Active Signed-in Users */}
       <SurfaceCard className="p-6 space-y-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-lg font-black uppercase italic tracking-tight text-slate-900 dark:text-white">
-            Registered Accounts ({users.length})
-          </h3>
+          <div>
+            <h3 className="text-lg font-black uppercase italic tracking-tight text-slate-900 dark:text-white">
+              Registered Accounts ({users.length})
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              Every new account defaults to Player. Master Admin can promote or change any user&apos;s role or club below.
+            </p>
+          </div>
           <StatusBadge tone="indigo">Live Firestore Users</StatusBadge>
         </div>
 
@@ -222,43 +231,78 @@ export function RbacManagerPanel() {
           </p>
         ) : (
           <div className="space-y-2.5">
-            {users.map((u) => (
-              <div
-                key={u.uid}
-                className="nm-inset rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
-                      {u.displayName}
-                    </span>
-                    <StatusBadge tone={roleTone(u.role)}>{USER_ROLE_LABELS[u.role]}</StatusBadge>
+            {users.map((u) => {
+              const isSelf = authUser?.uid === u.uid;
+              return (
+                <div
+                  key={u.uid}
+                  className="nm-inset rounded-2xl p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                        {u.displayName}
+                      </span>
+                      <StatusBadge tone={roleTone(u.role)}>{formatRoleOptionLabel(u.role)}</StatusBadge>
+                      {isSelf && <StatusBadge tone="amber">You</StatusBadge>}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {u.email || u.uid} · Club: {u.assignedClubId || u.selectedClubId}
+                    </div>
                   </div>
-                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                    {u.email || u.uid} · Club: {u.assignedClubId || u.selectedClubId}
-                  </div>
-                </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <select
-                    value={u.role}
-                    aria-label={`Change role for ${u.displayName}`}
-                    onChange={async (e) => {
-                      const nextRole = e.target.value as UserRole;
-                      await updateUserProfileRole(u.uid, nextRole, u.assignedClubId ?? null);
-                      await loadDirectory();
-                    }}
-                    className="h-9 px-3 rounded-xl nm-input text-[10px] font-black uppercase cursor-pointer"
-                  >
-                    {ALL_ROLES.map((r) => (
-                      <option key={r} value={r}>
-                        {USER_ROLE_LABELS[r]}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <select
+                      value={u.role}
+                      aria-label={`Change role for ${u.displayName}`}
+                      onChange={async (e) => {
+                        const nextRole = e.target.value as UserRole;
+                        await updateUserProfileRole(u.uid, nextRole, u.assignedClubId ?? null, {
+                          adminUid: authUser?.uid,
+                          userEmail: u.email,
+                        });
+                        pushToast('success', `${u.displayName} role updated to ${formatRoleOptionLabel(nextRole)}.`);
+                        await loadDirectory();
+                      }}
+                      className="h-9 px-3 rounded-xl nm-input text-[10px] font-black uppercase cursor-pointer"
+                    >
+                      {ALL_ROLES.map((r) => (
+                        <option key={r} value={r}>
+                          {formatRoleOptionLabel(r)}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      value={u.assignedClubId || ''}
+                      aria-label={`Assign club lock for ${u.displayName}`}
+                      onChange={async (e) => {
+                        const nextClubId = e.target.value || null;
+                        await updateUserProfileRole(u.uid, u.role, nextClubId, {
+                          adminUid: authUser?.uid,
+                          userEmail: u.email,
+                        });
+                        pushToast(
+                          'success',
+                          nextClubId
+                            ? `${u.displayName} assigned to ${nextClubId}.`
+                            : `${u.displayName} club lock cleared.`
+                        );
+                        await loadDirectory();
+                      }}
+                      className="h-9 px-3 rounded-xl nm-input text-[10px] font-bold cursor-pointer max-w-[160px]"
+                    >
+                      <option value="">Any Club</option>
+                      {state.clubs.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.shortCode} · {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </SurfaceCard>
