@@ -17,7 +17,6 @@ import { FloatingAlertBanner } from './components/FloatingAlertBanner';
 import { AuthModal } from './components/AuthModal';
 import { ProfileSetupModal } from './components/ProfileSetupModal';
 import { CreateTournamentModal } from './components/CreateTournamentModal';
-import { TournamentHubModal } from './components/TournamentHubModal';
 import { ArenaHomeView } from './views/ArenaHomeView';
 import { TournamentsView } from './views/TournamentsView';
 import { MyMatchesView } from './views/MyMatchesView';
@@ -29,7 +28,13 @@ import { ProfileView } from './views/ProfileView';
 
 function LeagueShell() {
   const { state, userClub, canManageSystem, pushToast } = useLeague();
-  const { myMatches, allClubTies, tieBoardsById } = useTournaments();
+  const {
+    myMatches,
+    allClubTies,
+    tieBoardsById,
+    selectedTournamentId,
+    closeTournamentHub,
+  } = useTournaments();
   const [activeTab, setActiveTab] = useState<NavTab>('arena');
   const [preselectedMatchId, setPreselectedMatchId] = useState<string | null>(null);
 
@@ -38,6 +43,14 @@ function LeagueShell() {
       setActiveTab('arena');
     }
   }, [activeTab, canManageSystem]);
+
+  // Whenever any view opens a tournament, seamlessly transition into the full-screen Tournaments section
+  useEffect(() => {
+    if (selectedTournamentId) {
+      setActiveTab('tournaments');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [selectedTournamentId]);
 
   const unreadOffersCount = state.offers.filter(
     (o) => o.toClubId === userClub.id && o.status === 'PENDING'
@@ -62,6 +75,9 @@ function LeagueShell() {
     if (tab === 'admin' && !canManageSystem) {
       pushToast('error', 'Control Panel access is restricted to Master Admin.');
       return;
+    }
+    if (selectedTournamentId) {
+      closeTournamentHub();
     }
     if (matchId) {
       setPreselectedMatchId(matchId);
@@ -119,7 +135,6 @@ function LeagueShell() {
       <AuthModal />
       <ProfileSetupModal />
       <CreateTournamentModal />
-      <TournamentHubModal />
 
       {/* Opaque Dual-Mode Toast Notifications */}
       <ToastStack />

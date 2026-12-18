@@ -1,6 +1,8 @@
 import {
   collection,
   doc,
+  documentId,
+  DocumentSnapshot,
   Firestore,
   getDocs,
   limit,
@@ -9,7 +11,9 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { db as primaryDb, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -30,6 +34,7 @@ function clampTeamSize(raw: unknown): TeamFormatSize {
 }
 
 const LOCAL_TIES_KEY = 'bd_fc_pro_club_ties_v3_clean';
+export const CLUB_TIES_PAGE_SIZE = 12;
 
 interface LocalTieStore {
   ties: ClubTieRecord[];
@@ -76,77 +81,118 @@ function generateTieCode(): string {
   return `TIE-${num}`;
 }
 
+function mapClubTieDoc(docId: string, data: Record<string, unknown>): ClubTieRecord {
+  const teamSize = clampTeamSize(data.teamSize);
+  const created = data.createdAt as { toMillis?: () => number } | undefined;
+  return {
+    id: String(data.id || docId),
+    tieCode: String(data.tieCode || 'TIE-0000'),
+    title: String(data.title || `Club ${teamSize}v${teamSize} Tie`),
+    matchday: Number(data.matchday || 1),
+    teamSize,
+    competitionType: (data.competitionType || 'BDFC_LEAGUE') as CompetitionCategory,
+    tournamentId: data.tournamentId ? String(data.tournamentId) : null,
+    creatorUid: String(data.creatorUid || ''),
+    refereeUid: data.refereeUid ? String(data.refereeUid) : null,
+    refereeName: data.refereeName ? String(data.refereeName) : null,
+    homeClubId: String(data.homeClubId || ''),
+    homeClubName: String(data.homeClubName || 'Home Club'),
+    homeShortCode: String(data.homeShortCode || 'HOM'),
+    homeManagerUid: data.homeManagerUid ? String(data.homeManagerUid) : null,
+    homeCaptainUid: data.homeCaptainUid ? String(data.homeCaptainUid) : null,
+    homeCaptainName: String(data.homeCaptainName || 'Captain'),
+    awayClubId: String(data.awayClubId || ''),
+    awayClubName: String(data.awayClubName || 'Away Club'),
+    awayShortCode: String(data.awayShortCode || 'AWY'),
+    awayManagerUid: data.awayManagerUid ? String(data.awayManagerUid) : null,
+    awayCaptainUid: data.awayCaptainUid ? String(data.awayCaptainUid) : null,
+    awayCaptainName: String(data.awayCaptainName || 'Captain'),
+    homeActiveIds: Array.isArray(data.homeActiveIds) ? data.homeActiveIds.map(String) : [],
+    homeBenchId: data.homeBenchId ? String(data.homeBenchId) : null,
+    homeBenchIds: Array.isArray(data.homeBenchIds)
+      ? data.homeBenchIds.map(String)
+      : data.homeBenchId
+      ? [String(data.homeBenchId)]
+      : [],
+    homeDeployed: Boolean(data.homeDeployed),
+    awayActiveIds: Array.isArray(data.awayActiveIds) ? data.awayActiveIds.map(String) : [],
+    awayBenchId: data.awayBenchId ? String(data.awayBenchId) : null,
+    awayBenchIds: Array.isArray(data.awayBenchIds)
+      ? data.awayBenchIds.map(String)
+      : data.awayBenchId
+      ? [String(data.awayBenchId)]
+      : [],
+    awayDeployed: Boolean(data.awayDeployed),
+    pairingOrderAwayIds: Array.isArray(data.pairingOrderAwayIds)
+      ? data.pairingOrderAwayIds.map(String)
+      : [],
+    status: (data.status || 'LINEUP_OPEN') as ClubTieStatus,
+    homeWins: Number(data.homeWins || 0),
+    awayWins: Number(data.awayWins || 0),
+    winnerClubId: data.winnerClubId ? String(data.winnerClubId) : null,
+    isSandbox: false,
+    createdAtMs: created?.toMillis?.() || Date.now(),
+  };
+}
+
 export function subscribeCloudClubTies(
   targetDb: Firestore = primaryDb,
-  onUpdate: (ties: ClubTieRecord[]) => void
+  onUpdate: (payload: {
+    items: ClubTieRecord[];
+    lastDoc: DocumentSnapshot | null;
+    hasMore: boolean;
+  }) => void
 ): () => void {
   const q = query(
     collection(targetDb, 'clubTies'),
+    where('status', 'in', ['LINEUP_OPEN', 'DEPLOYED', 'COMPLETED']),
     orderBy('createdAt', 'desc'),
-    limit(40)
+    orderBy(documentId(), 'desc'),
+    limit(CLUB_TIES_PAGE_SIZE)
   );
   return onSnapshot(
     q,
     (snap) => {
-      const list: ClubTieRecord[] = snap.docs.map((d) => {
-        const data = d.data();
-        const teamSize = clampTeamSize(data.teamSize);
-        return {
-          id: String(data.id || d.id),
-          tieCode: String(data.tieCode || 'TIE-0000'),
-          title: String(data.title || `Club ${teamSize}v${teamSize} Tie`),
-          matchday: Number(data.matchday || 1),
-          teamSize,
-          competitionType: (data.competitionType || 'BDFC_LEAGUE') as CompetitionCategory,
-          tournamentId: data.tournamentId ? String(data.tournamentId) : null,
-          creatorUid: String(data.creatorUid || ''),
-          refereeUid: data.refereeUid ? String(data.refereeUid) : null,
-          refereeName: data.refereeName ? String(data.refereeName) : null,
-          homeClubId: String(data.homeClubId || ''),
-          homeClubName: String(data.homeClubName || 'Home Club'),
-          homeShortCode: String(data.homeShortCode || 'HOM'),
-          homeManagerUid: data.homeManagerUid ? String(data.homeManagerUid) : null,
-          homeCaptainUid: data.homeCaptainUid ? String(data.homeCaptainUid) : null,
-          homeCaptainName: String(data.homeCaptainName || 'Captain'),
-          awayClubId: String(data.awayClubId || ''),
-          awayClubName: String(data.awayClubName || 'Away Club'),
-          awayShortCode: String(data.awayShortCode || 'AWY'),
-          awayManagerUid: data.awayManagerUid ? String(data.awayManagerUid) : null,
-          awayCaptainUid: data.awayCaptainUid ? String(data.awayCaptainUid) : null,
-          awayCaptainName: String(data.awayCaptainName || 'Captain'),
-          homeActiveIds: Array.isArray(data.homeActiveIds) ? data.homeActiveIds.map(String) : [],
-          homeBenchId: data.homeBenchId ? String(data.homeBenchId) : null,
-          homeBenchIds: Array.isArray(data.homeBenchIds)
-            ? data.homeBenchIds.map(String)
-            : data.homeBenchId
-            ? [String(data.homeBenchId)]
-            : [],
-          homeDeployed: Boolean(data.homeDeployed),
-          awayActiveIds: Array.isArray(data.awayActiveIds) ? data.awayActiveIds.map(String) : [],
-          awayBenchId: data.awayBenchId ? String(data.awayBenchId) : null,
-          awayBenchIds: Array.isArray(data.awayBenchIds)
-            ? data.awayBenchIds.map(String)
-            : data.awayBenchId
-            ? [String(data.awayBenchId)]
-            : [],
-          awayDeployed: Boolean(data.awayDeployed),
-          pairingOrderAwayIds: Array.isArray(data.pairingOrderAwayIds)
-            ? data.pairingOrderAwayIds.map(String)
-            : [],
-          status: (data.status || 'LINEUP_OPEN') as ClubTieStatus,
-          homeWins: Number(data.homeWins || 0),
-          awayWins: Number(data.awayWins || 0),
-          winnerClubId: data.winnerClubId ? String(data.winnerClubId) : null,
-          isSandbox: false,
-          createdAtMs: data.createdAt?.toMillis?.() || Date.now(),
-        };
+      const list = snap.docs.map((d) => mapClubTieDoc(d.id, d.data()));
+      onUpdate({
+        items: list,
+        lastDoc: snap.docs[snap.docs.length - 1] || null,
+        hasMore: snap.docs.length === CLUB_TIES_PAGE_SIZE,
       });
-      onUpdate(list);
     },
     (err) => {
       console.warn('clubTies subscription notice:', err);
     }
   );
+}
+
+export async function fetchMoreClubTies(
+  targetDb: Firestore,
+  cursorDoc: DocumentSnapshot,
+  pageSize = CLUB_TIES_PAGE_SIZE
+): Promise<{
+  items: ClubTieRecord[];
+  lastDoc: DocumentSnapshot | null;
+  hasMore: boolean;
+}> {
+  try {
+    const q = query(
+      collection(targetDb, 'clubTies'),
+      where('status', 'in', ['LINEUP_OPEN', 'DEPLOYED', 'COMPLETED']),
+      orderBy('createdAt', 'desc'),
+      orderBy(documentId(), 'desc'),
+      startAfter(cursorDoc),
+      limit(pageSize)
+    );
+    const snap = await getDocs(q);
+    return {
+      items: snap.docs.map((d) => mapClubTieDoc(d.id, d.data())),
+      lastDoc: snap.docs[snap.docs.length - 1] || null,
+      hasMore: snap.docs.length === pageSize,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'clubTies');
+  }
 }
 
 export async function fetchClubTieBoards(
@@ -159,33 +205,33 @@ export async function fetchClubTieBoards(
     return [...(store.boards[tieId] || [])].sort((a, b) => a.boardNumber - b.boardNumber);
   }
   try {
-    const snap = await getDocs(query(collection(targetDb, 'clubTies', tieId, 'boards'), limit(10)));
-    return snap.docs
-      .map((d) => {
-        const data = d.data();
-        return {
-          id: String(data.id || d.id),
-          tieId: String(data.tieId || tieId),
-          boardNumber: Number(data.boardNumber || 1) as ClubTieBoardRecord['boardNumber'],
-          homePlayerId: String(data.homePlayerId || ''),
-          homePlayerName: String(data.homePlayerName || 'Home Player'),
-          homePlayerUid: data.homePlayerUid ? String(data.homePlayerUid) : null,
-          awayPlayerId: String(data.awayPlayerId || ''),
-          awayPlayerName: String(data.awayPlayerName || 'Away Player'),
-          awayPlayerUid: data.awayPlayerUid ? String(data.awayPlayerUid) : null,
-          homeScore: typeof data.homeScore === 'number' ? data.homeScore : null,
-          awayScore: typeof data.awayScore === 'number' ? data.awayScore : null,
-          status: (data.status || 'scheduled') as ClubTieBoardRecord['status'],
-          reportedByUid: data.reportedByUid ? String(data.reportedByUid) : null,
-          disputedByUid: data.disputedByUid ? String(data.disputedByUid) : null,
-          disputeReason: data.disputeReason ? String(data.disputeReason) : null,
-          proofSummary: data.proofSummary ? String(data.proofSummary) : null,
-          resolvedByUid: data.resolvedByUid ? String(data.resolvedByUid) : null,
-          winnerSide: (data.winnerSide || null) as ClubTieBoardRecord['winnerSide'],
-          isSandbox: false,
-        };
-      })
-      .sort((a, b) => a.boardNumber - b.boardNumber);
+    const snap = await getDocs(
+      query(collection(targetDb, 'clubTies', tieId, 'boards'), orderBy('boardNumber', 'asc'), limit(7))
+    );
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: String(data.id || d.id),
+        tieId: String(data.tieId || tieId),
+        boardNumber: Number(data.boardNumber || 1) as ClubTieBoardRecord['boardNumber'],
+        homePlayerId: String(data.homePlayerId || ''),
+        homePlayerName: String(data.homePlayerName || 'Home Player'),
+        homePlayerUid: data.homePlayerUid ? String(data.homePlayerUid) : null,
+        awayPlayerId: String(data.awayPlayerId || ''),
+        awayPlayerName: String(data.awayPlayerName || 'Away Player'),
+        awayPlayerUid: data.awayPlayerUid ? String(data.awayPlayerUid) : null,
+        homeScore: typeof data.homeScore === 'number' ? data.homeScore : null,
+        awayScore: typeof data.awayScore === 'number' ? data.awayScore : null,
+        status: (data.status || 'scheduled') as ClubTieBoardRecord['status'],
+        reportedByUid: data.reportedByUid ? String(data.reportedByUid) : null,
+        disputedByUid: data.disputedByUid ? String(data.disputedByUid) : null,
+        disputeReason: data.disputeReason ? String(data.disputeReason) : null,
+        proofSummary: data.proofSummary ? String(data.proofSummary) : null,
+        resolvedByUid: data.resolvedByUid ? String(data.resolvedByUid) : null,
+        winnerSide: (data.winnerSide || null) as ClubTieBoardRecord['winnerSide'],
+        isSandbox: false,
+      };
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, `clubTies/${tieId}/boards`);
   }
@@ -326,6 +372,154 @@ export async function createClubTieRecord(
   }
 }
 
+export async function createClubTiesBatchRecord(
+  targetDb: Firestore,
+  creatorUid: string,
+  items: Array<{
+    title: string;
+    matchday: number;
+    teamSize?: TeamFormatSize;
+    competitionType?: CompetitionCategory;
+    refereeUid?: string | null;
+    refereeName?: string | null;
+    homeClub: Club;
+    awayClub: Club;
+  }>,
+  allPlayers: Player[],
+  isSandbox?: boolean
+): Promise<ClubTieRecord[]> {
+  if (items.length === 0) return [];
+
+  const getInitialActiveAndBench = (club: Club, teamSize: TeamFormatSize) => {
+    const rosterIds = Array.from(
+      new Set([
+        ...club.activePlayerIds,
+        ...(Array.isArray(club.benchPlayerIds)
+          ? club.benchPlayerIds
+          : club.benchPlayerId
+          ? [club.benchPlayerId]
+          : []),
+      ])
+    );
+    return {
+      active: rosterIds.slice(0, teamSize),
+      bench: rosterIds.slice(teamSize, 7),
+    };
+  };
+
+  const records: ClubTieRecord[] = items.map((params, idx) => {
+    const tieId = sanitizeId(
+      `tie-${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 6)}`
+    );
+    const teamSize = clampTeamSize(params.teamSize || 5);
+    const homeCap = allPlayers.find((p) => p.id === params.homeClub.captainId);
+    const awayCap = allPlayers.find((p) => p.id === params.awayClub.captainId);
+    const homeSplit = getInitialActiveAndBench(params.homeClub, teamSize);
+    const awaySplit = getInitialActiveAndBench(params.awayClub, teamSize);
+
+    return {
+      id: tieId,
+      tieCode: generateTieCode(),
+      title:
+        truncateString(params.title.trim(), 80) ||
+        `MD ${params.matchday} · ${params.homeClub.shortCode} vs ${params.awayClub.shortCode} (${teamSize}v${teamSize})`,
+      matchday: Math.max(1, Math.min(50, Math.round(params.matchday || 1))),
+      teamSize,
+      competitionType: params.competitionType || 'BDFC_LEAGUE',
+      tournamentId: null,
+      creatorUid,
+      refereeUid: params.refereeUid ? truncateString(params.refereeUid, 128) : null,
+      refereeName: params.refereeName ? truncateString(params.refereeName, 60) : null,
+      homeClubId: params.homeClub.id,
+      homeClubName: params.homeClub.name,
+      homeShortCode: params.homeClub.shortCode,
+      homeManagerUid: params.homeClub.ownerUid || creatorUid,
+      homeCaptainUid: params.homeClub.captainUid || params.homeClub.ownerUid || creatorUid,
+      homeCaptainName: homeCap?.name || params.homeClub.managerName,
+      awayClubId: params.awayClub.id,
+      awayClubName: params.awayClub.name,
+      awayShortCode: params.awayClub.shortCode,
+      awayManagerUid: params.awayClub.ownerUid || null,
+      awayCaptainUid: params.awayClub.captainUid || params.awayClub.ownerUid || null,
+      awayCaptainName: awayCap?.name || params.awayClub.managerName,
+      homeActiveIds: homeSplit.active,
+      homeBenchId: homeSplit.bench[0] || null,
+      homeBenchIds: homeSplit.bench,
+      homeDeployed: false,
+      awayActiveIds: awaySplit.active,
+      awayBenchId: awaySplit.bench[0] || null,
+      awayBenchIds: awaySplit.bench,
+      awayDeployed: false,
+      pairingOrderAwayIds: awaySplit.active,
+      status: 'LINEUP_OPEN',
+      homeWins: 0,
+      awayWins: 0,
+      winnerClubId: null,
+      isSandbox: Boolean(isSandbox),
+      createdAtMs: Date.now() + idx,
+    };
+  });
+
+  if (isSandbox) {
+    const store = loadLocalTieStore();
+    store.ties = [...records, ...store.ties];
+    records.forEach((r) => {
+      store.boards[r.id] = [];
+    });
+    saveLocalTieStore(store);
+    return records;
+  }
+
+  try {
+    const batch = writeBatch(targetDb);
+    records.forEach((record) => {
+      batch.set(doc(targetDb, 'clubTies', record.id), {
+        id: record.id,
+        tieCode: record.tieCode,
+        title: record.title,
+        matchday: record.matchday,
+        teamSize: record.teamSize,
+        competitionType: record.competitionType,
+        tournamentId: null,
+        creatorUid: record.creatorUid,
+        refereeUid: record.refereeUid,
+        refereeName: record.refereeName,
+        homeClubId: record.homeClubId,
+        homeClubName: record.homeClubName,
+        homeShortCode: record.homeShortCode,
+        homeManagerUid: record.homeManagerUid,
+        homeCaptainUid: record.homeCaptainUid,
+        homeCaptainName: record.homeCaptainName,
+        awayClubId: record.awayClubId,
+        awayClubName: record.awayClubName,
+        awayShortCode: record.awayShortCode,
+        awayManagerUid: record.awayManagerUid,
+        awayCaptainUid: record.awayCaptainUid,
+        awayCaptainName: record.awayCaptainName,
+        homeActiveIds: record.homeActiveIds,
+        homeBenchId: record.homeBenchId,
+        homeBenchIds: record.homeBenchIds || [],
+        homeDeployed: false,
+        awayActiveIds: record.awayActiveIds,
+        awayBenchId: record.awayBenchId,
+        awayBenchIds: record.awayBenchIds || [],
+        awayDeployed: false,
+        pairingOrderAwayIds: record.pairingOrderAwayIds,
+        status: 'LINEUP_OPEN',
+        homeWins: 0,
+        awayWins: 0,
+        winnerClubId: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+    return records;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'clubTies');
+  }
+}
+
 export async function assignRefereeToClubTie(
   targetDb: Firestore,
   tie: ClubTieRecord,
@@ -448,7 +642,9 @@ export async function deployCaptainTieLineup(
   }
 
   try {
-    const existingBoardsSnap = await getDocs(collection(targetDb, 'clubTies', tie.id, 'boards'));
+    const existingBoardsSnap = await getDocs(
+      query(collection(targetDb, 'clubTies', tie.id, 'boards'), limit(7))
+    );
     const existingBoardIds = new Set(existingBoardsSnap.docs.map((d) => d.id));
 
     const batch = writeBatch(targetDb);

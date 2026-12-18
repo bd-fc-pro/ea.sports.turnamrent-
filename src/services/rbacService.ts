@@ -2,13 +2,20 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
+  DocumentSnapshot,
   getDoc,
   getDocs,
   limit,
+  orderBy,
   query,
+  QueryConstraint,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
+  where,
+  writeBatch,
 } from 'firebase/firestore';
 import { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -371,34 +378,98 @@ export async function removeRoleAssignment(emailHash: string): Promise<void> {
   }
 }
 
-export async function listRoleAssignments(): Promise<RoleAssignmentRecord[]> {
+export const RBAC_PAGE_SIZE = 25;
+
+export async function listRoleAssignments(
+  cursorDoc: DocumentSnapshot | null = null,
+  pageSize = RBAC_PAGE_SIZE
+): Promise<{
+  items: RoleAssignmentRecord[];
+  lastDoc: DocumentSnapshot | null;
+  hasMore: boolean;
+}> {
   try {
-    const snap = await getDocs(query(collection(db, 'roleAssignments'), limit(50)));
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        emailHash: String(data.emailHash || d.id),
-        role: (data.role || 'PLAYER') as UserRole,
-        assignedClubId: data.assignedClubId ? String(data.assignedClubId) : null,
-        label: data.label ? String(data.label) : null,
-        assignedBy: String(data.assignedBy || ''),
-      };
-    });
+    const constraints: QueryConstraint[] = [
+      orderBy('createdAt', 'desc'),
+      orderBy(documentId(), 'desc'),
+    ];
+    if (cursorDoc) constraints.push(startAfter(cursorDoc));
+    constraints.push(limit(pageSize));
+    const snap = await getDocs(query(collection(db, 'roleAssignments'), ...constraints));
+    return {
+      items: snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          emailHash: String(data.emailHash || d.id),
+          role: (data.role || 'PLAYER') as UserRole,
+          assignedClubId: data.assignedClubId ? String(data.assignedClubId) : null,
+          label: data.label ? String(data.label) : null,
+          assignedBy: String(data.assignedBy || ''),
+        };
+      }),
+      lastDoc: snap.docs[snap.docs.length - 1] || null,
+      hasMore: snap.docs.length === pageSize,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'roleAssignments');
   }
 }
 
-export async function listUserProfiles(): Promise<UserProfileRecord[]> {
+export async function listUserProfiles(
+  cursorDoc: DocumentSnapshot | null = null,
+  pageSize = RBAC_PAGE_SIZE
+): Promise<{
+  items: UserProfileRecord[];
+  lastDoc: DocumentSnapshot | null;
+  hasMore: boolean;
+}> {
   try {
-    const snap = await getDocs(query(collection(db, 'users'), limit(50)));
+    const constraints: QueryConstraint[] = [
+      orderBy('createdAt', 'desc'),
+      orderBy(documentId(), 'desc'),
+    ];
+    if (cursorDoc) constraints.push(startAfter(cursorDoc));
+    constraints.push(limit(pageSize));
+    const snap = await getDocs(query(collection(db, 'users'), ...constraints));
+    return {
+      items: snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          uid: String(data.uid || d.id),
+          displayName: String(data.displayName || 'Arena Player'),
+          email: data.email ? String(data.email) : null,
+          role: (data.role || 'PLAYER') as UserRole,
+          assignedClubId: data.assignedClubId ? String(data.assignedClubId) : null,
+          selectedClubId: String(data.selectedClubId || 'manchester-united'),
+          bdfcLeague: sanitizeBdfcLeague(data.bdfcLeague),
+          inGameName: data.inGameName ? String(data.inGameName) : undefined,
+          inGameUID: data.inGameUID ? String(data.inGameUID) : undefined,
+        };
+      }),
+      lastDoc: snap.docs[snap.docs.length - 1] || null,
+      hasMore: snap.docs.length === pageSize,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'users');
+  }
+}
+
+export async function listOfficialUserProfiles(maxLimit = 25): Promise<UserProfileRecord[]> {
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'users'),
+        where('role', 'in', ['REFEREE', 'LEAGUE_ADMIN', 'SUPER_ADMIN']),
+        limit(maxLimit)
+      )
+    );
     return snap.docs.map((d) => {
       const data = d.data();
       return {
         uid: String(data.uid || d.id),
-        displayName: String(data.displayName || 'Arena Player'),
+        displayName: String(data.displayName || 'Arena Official'),
         email: data.email ? String(data.email) : null,
-        role: (data.role || 'PLAYER') as UserRole,
+        role: (data.role || 'REFEREE') as UserRole,
         assignedClubId: data.assignedClubId ? String(data.assignedClubId) : null,
         selectedClubId: String(data.selectedClubId || 'manchester-united'),
         bdfcLeague: sanitizeBdfcLeague(data.bdfcLeague),
@@ -427,45 +498,59 @@ export async function updateUserProfileRole(
     : null;
   const path = `users/${safeUid}`;
   try {
-    await updateDoc(doc(db, 'users', safeUid), {
+    let emailHash: string | null = null;
+    let roleDocExists = false;
+    if (options?.userEmail && options?.adminUid) {
+      emailHash = await hashEmailSha256(options.userEmail);
+      if (!(role === 'PLAYER' && !cleanClub)) {
+        const snap = await getDoc(doc(db, 'roleAssignments', emailHash));
+        roleDocExists = snap.exists();
+      }
+    }
+
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', safeUid), {
       role,
       assignedClubId: cleanClub,
       updatedAt: serverTimestamp(),
     });
 
     if (role === 'SUPER_ADMIN') {
-      await setDoc(doc(db, 'admins', safeUid), {
+      batch.set(doc(db, 'admins', safeUid), {
         uid: safeUid,
         role: 'SUPER_ADMIN',
         createdAt: serverTimestamp(),
       });
     } else if (!options?.adminUid || safeUid !== options.adminUid) {
-      try {
-        await deleteDoc(doc(db, 'admins', safeUid));
-      } catch {
-        // Admin doc may not exist; ignore cleanly
+      batch.delete(doc(db, 'admins', safeUid));
+    }
+
+    if (emailHash && options?.adminUid) {
+      const roleRef = doc(db, 'roleAssignments', emailHash);
+      if (role === 'PLAYER' && !cleanClub) {
+        batch.delete(roleRef);
+      } else if (roleDocExists) {
+        batch.update(roleRef, {
+          role,
+          assignedClubId: cleanClub,
+          label: options.label ? truncateString(options.label, 80) : null,
+          assignedBy: options.adminUid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(roleRef, {
+          emailHash,
+          role,
+          assignedClubId: cleanClub,
+          label: options.label ? truncateString(options.label, 80) : null,
+          assignedBy: options.adminUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
       }
     }
 
-    if (options?.userEmail && options?.adminUid) {
-      const emailHash = await hashEmailSha256(options.userEmail);
-      const roleRef = doc(db, 'roleAssignments', emailHash);
-      if (role === 'PLAYER' && !cleanClub) {
-        try {
-          await deleteDoc(roleRef);
-        } catch {
-          // Rule may not exist
-        }
-      } else {
-        await assignRoleByEmail(
-          options.adminUid,
-          options.userEmail,
-          role,
-          cleanClub,
-          options.label || undefined
-        );
-      }
-    }
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

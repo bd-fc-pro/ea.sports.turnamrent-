@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { DocumentSnapshot } from 'firebase/firestore';
 import { RefreshCw, ShieldCheck, Trash2, UserCheck, UserPlus } from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
 import {
@@ -27,7 +28,15 @@ function formatRoleOptionLabel(role: UserRole): string {
 export function RbacManagerPanel() {
   const { authUser, canManageSystem, state, pushToast } = useLeague();
   const [assignments, setAssignments] = useState<RoleAssignmentRecord[]>([]);
+  const [assignmentsCursor, setAssignmentsCursor] = useState<DocumentSnapshot | null>(null);
+  const [hasMoreAssignments, setHasMoreAssignments] = useState(false);
+  const [loadingMoreAssignments, setLoadingMoreAssignments] = useState(false);
+
   const [users, setUsers] = useState<UserProfileRecord[]>([]);
+  const [usersCursor, setUsersCursor] = useState<DocumentSnapshot | null>(null);
+  const [hasMoreUsers, setHasMoreUsers] = useState(false);
+  const [loadingMoreUsers, setLoadingMoreUsers] = useState(false);
+
   const [loading, setLoading] = useState(false);
 
   const [emailInput, setEmailInput] = useState('');
@@ -41,15 +50,57 @@ export function RbacManagerPanel() {
     if (!canManageSystem) return;
     setLoading(true);
     try {
-      const [a, u] = await Promise.all([listRoleAssignments(), listUserProfiles()]);
-      setAssignments(a);
-      setUsers(u);
+      const [aPage, uPage] = await Promise.all([listRoleAssignments(), listUserProfiles()]);
+      setAssignments(aPage.items);
+      setAssignmentsCursor(aPage.lastDoc);
+      setHasMoreAssignments(aPage.hasMore);
+      setUsers(uPage.items);
+      setUsersCursor(uPage.lastDoc);
+      setHasMoreUsers(uPage.hasMore);
     } catch (err) {
       console.error(err);
     } finally {
       setLoading(false);
     }
   }, [canManageSystem]);
+
+  const loadMoreUsers = useCallback(async () => {
+    if (!canManageSystem || !usersCursor || loadingMoreUsers || !hasMoreUsers) return;
+    setLoadingMoreUsers(true);
+    try {
+      const page = await listUserProfiles(usersCursor);
+      setUsers((prev) => {
+        const map = new Map<string, UserProfileRecord>();
+        [...prev, ...page.items].forEach((u) => map.set(u.uid, u));
+        return Array.from(map.values());
+      });
+      setUsersCursor(page.lastDoc);
+      setHasMoreUsers(page.hasMore);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoadingMoreUsers(false);
+    }
+  }, [canManageSystem, hasMoreUsers, loadingMoreUsers, usersCursor]);
+
+  const loadMoreAssignments = useCallback(async () => {
+    if (!canManageSystem || !assignmentsCursor || loadingMoreAssignments || !hasMoreAssignments) return;
+    setLoadingMoreAssignments(true);
+    try {
+      const page = await listRoleAssignments(assignmentsCursor);
+      setAssignments((prev) => {
+        const map = new Map<string, RoleAssignmentRecord>();
+        [...prev, ...page.items].forEach((a) => map.set(a.emailHash, a));
+        return Array.from(map.values());
+      });
+      setAssignmentsCursor(page.lastDoc);
+      setHasMoreAssignments(page.hasMore);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoadingMoreAssignments(false);
+    }
+  }, [assignmentsCursor, canManageSystem, hasMoreAssignments, loadingMoreAssignments]);
 
   useEffect(() => {
     loadDirectory();
@@ -303,6 +354,18 @@ export function RbacManagerPanel() {
                 </div>
               );
             })}
+            {hasMoreUsers && (
+              <div className="flex justify-center pt-2">
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  disabled={loadingMoreUsers}
+                  onClick={loadMoreUsers}
+                >
+                  {loadingMoreUsers ? 'Loading...' : 'Load More Accounts'}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </SurfaceCard>
@@ -358,6 +421,18 @@ export function RbacManagerPanel() {
                 </Button>
               </div>
             ))}
+            {hasMoreAssignments && (
+              <div className="flex justify-center pt-2">
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  disabled={loadingMoreAssignments}
+                  onClick={loadMoreAssignments}
+                >
+                  {loadingMoreAssignments ? 'Loading...' : 'Load More Rules'}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </SurfaceCard>

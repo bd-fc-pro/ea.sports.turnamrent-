@@ -18,6 +18,9 @@ export function NotificationsDrawer({ open, onClose, onNavigate }: Notifications
   const {
     notifications,
     unreadNotifCount,
+    hasMoreNotifications,
+    loadingMoreNotifications,
+    loadMoreNotifications,
     markNotificationRead,
     markAllNotificationsRead,
     openTournamentHub,
@@ -193,6 +196,17 @@ export function NotificationsDrawer({ open, onClose, onNavigate }: Notifications
                   </div>
                 </button>
               ))
+            )}
+            {hasMoreNotifications && (
+              <Button
+                size="xs"
+                variant="secondary"
+                fullWidth
+                disabled={loadingMoreNotifications}
+                onClick={loadMoreNotifications}
+              >
+                {loadingMoreNotifications ? 'Loading...' : 'Load Older Alerts'}
+              </Button>
             )}
           </div>
 

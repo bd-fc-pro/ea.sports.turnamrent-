@@ -46,6 +46,7 @@ import {
 import { db as primaryDb } from '../lib/firebase';
 import {
   createPlayerAuctionRecord,
+  fetchPastAuctionsPage,
   finalizeAuctionStatusRecord,
   loadLocalAuctions,
   placeAuctionBidRecord,
@@ -94,7 +95,7 @@ import {
   resolveAndSyncUserRole,
   updateUserCompetitiveProfile,
 } from '../services/rbacService';
-import { Firestore } from 'firebase/firestore';
+import { DocumentSnapshot, Firestore } from 'firebase/firestore';
 import {
   bumpRevisions,
   diffChangedSubcollections,
@@ -287,6 +288,10 @@ interface LeagueContextValue {
   quickReleasePlayer: (playerId: string) => ActionResult;
   signFreeAgent: (playerId: string) => ActionResult;
   auctions: PlayerAuctionRecord[];
+  pastAuctions: PlayerAuctionRecord[];
+  hasMorePastAuctions: boolean;
+  loadingPastAuctions: boolean;
+  loadPastAuctions: (reset?: boolean) => Promise<void>;
   postPlayerAuction: (input: {
     playerId: string;
     startingPrice: number;
@@ -347,6 +352,10 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [cloudAuctions, setCloudAuctions] = useState<PlayerAuctionRecord[]>([]);
+  const [pastAuctions, setPastAuctions] = useState<PlayerAuctionRecord[]>([]);
+  const [pastAuctionsCursor, setPastAuctionsCursor] = useState<DocumentSnapshot | null>(null);
+  const [hasMorePastAuctions, setHasMorePastAuctions] = useState(true);
+  const [loadingPastAuctions, setLoadingPastAuctions] = useState(false);
   const [localAuctionsTick, setLocalAuctionsTick] = useState(0);
 
   const auctions = useMemo(() => {
@@ -485,14 +494,56 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
     return unsubscribe;
   }, []);
 
-  // Subscribe to Live Player Auctions
+  // Subscribe to Active Live Player Auctions
   useEffect(() => {
     if (!authReady || !authUser) {
       setCloudAuctions([]);
+      setPastAuctions([]);
+      setPastAuctionsCursor(null);
+      setHasMorePastAuctions(true);
       return;
     }
     return subscribeCloudAuctions(primaryDb, setCloudAuctions);
   }, [authReady, authUser]);
+
+  const loadPastAuctions = useCallback(
+    async (reset = false) => {
+      if (!authUser || loadingPastAuctions) return;
+      if (!reset && !hasMorePastAuctions) return;
+      setLoadingPastAuctions(true);
+      try {
+        const isAdminUser = canManageSystem || canManageTournaments;
+        const page = await fetchPastAuctionsPage(
+          primaryDb,
+          authUser.uid,
+          isAdminUser,
+          reset ? null : pastAuctionsCursor
+        );
+        setPastAuctions((prev) => {
+          const base = reset ? [] : prev;
+          const map = new Map<string, PlayerAuctionRecord>();
+          [...base, ...page.items].forEach((a) => map.set(a.id, a));
+          return Array.from(map.values());
+        });
+        setPastAuctionsCursor(page.lastDoc);
+        setHasMorePastAuctions(page.hasMore);
+      } catch (err) {
+        console.error(err);
+        pushToast('error', 'Could not load auction history.');
+      } finally {
+        setLoadingPastAuctions(false);
+      }
+    },
+    [
+      authUser,
+      canManageSystem,
+      canManageTournaments,
+      hasMorePastAuctions,
+      loadingPastAuctions,
+      pastAuctionsCursor,
+      pushToast,
+    ]
+  );
 
   // Subscribe to multi-database shard registry (only after server role is verified)
   useEffect(() => {
@@ -1280,7 +1331,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
           : prev.clubs,
       }));
       runCloudTask((uid) => syncAdminPlayerCreate(uid, newPlayer, updatedClub, nextRevs, activeDb));
-      const msg = `${newPlayer.name} (${newPlayer.ovr} ${newPlayer.position}) added to ${targetClub ? targetClub.name : `${mode} Free Agent Pool`}.`;
+      const msg = `${newPlayer.name} (${newPlayer.ovr} OVR) added to ${targetClub ? targetClub.name : `${mode} Free Agent Pool`}.`;
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
@@ -1974,7 +2025,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         id: `news-${Date.now()}`,
         type: 'TRANSFER',
         headline: `${club.name} signed ${player.name} for ${formatMoney(signingFee)}`,
-        detail: `${player.ovr} OVR ${player.position} joins from the ${player.signingMode === 'FIXED' ? 'Fixed-Price (1/Club)' : 'Free Agent'} market.`,
+        detail: `${player.ovr} OVR player joins from the ${player.signingMode === 'FIXED' ? 'Fixed-Price (1/Club)' : 'Free Agent'} market.`,
         timestamp: 'Just now',
         highlightValue: formatMoney(signingFee),
       };
@@ -2195,8 +2246,12 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         news: [newsItem, ...prev.news].slice(0, 30),
       }));
 
-      await finalizeAuctionStatusRecord(primaryDb, auction, 'SOLD');
-      if (auction.isSandbox) setLocalAuctionsTick((v) => v + 1);
+      if (auction.isSandbox) {
+        await finalizeAuctionStatusRecord(primaryDb, auction, 'SOLD');
+        setLocalAuctionsTick((v) => v + 1);
+      } else if (activeDb !== primaryDb) {
+        await finalizeAuctionStatusRecord(primaryDb, auction, 'SOLD');
+      }
 
       runCloudTask(async (uid) => {
         await syncTransferExecution(
@@ -2205,6 +2260,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
             clubs: [updatedClub],
             player: updatedPlayer,
             newsItem,
+            soldAuctionId: !auction.isSandbox && activeDb === primaryDb ? auction.id : undefined,
             nextRevisions: nextRevs,
           },
           activeDb
@@ -2666,6 +2722,10 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       quickReleasePlayer,
       signFreeAgent,
       auctions,
+      pastAuctions,
+      hasMorePastAuctions,
+      loadingPastAuctions,
+      loadPastAuctions,
       postPlayerAuction,
       placeAuctionBid,
       closePlayerAuction,
@@ -2732,6 +2792,10 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       quickReleasePlayer,
       signFreeAgent,
       auctions,
+      pastAuctions,
+      hasMorePastAuctions,
+      loadingPastAuctions,
+      loadPastAuctions,
       postPlayerAuction,
       placeAuctionBid,
       closePlayerAuction,

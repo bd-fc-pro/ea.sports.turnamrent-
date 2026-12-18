@@ -25,6 +25,7 @@ import { useLeague } from '../context/LeagueContext';
 import { useTournaments } from '../context/TournamentContext';
 import { useTheme } from '../context/ThemeContext';
 import { formatMoney, getClubSquadCount } from '../utils/leagueEngine';
+import { BrandLogo } from './BrandLogo';
 import { ClubCrest } from './ClubCrest';
 import { NotificationsDrawer } from './NotificationsDrawer';
 import { Button, StatusBadge } from './ui/Primitives';
@@ -137,36 +138,8 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
             aria-label="BD FC PRO Arena Home"
             className="flex items-center gap-2.5 shrink-0 cursor-pointer group focus-visible:outline-2 focus-visible:outline-indigo-500 rounded-2xl"
           >
-            <div className="w-10 h-10 rounded-2xl logo-white-surface flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
-              <svg viewBox="0 0 36 38" className="w-6 h-6" aria-hidden="true">
-                <path
-                  d="M18 2 L33 7.5 V19 C33 28 26.5 33.8 18 36.5 C9.5 33.8 3 28 3 19 V7.5 Z"
-                  fill="#0f172a"
-                />
-                <path
-                  d="M18 5.5 L29.5 9.8 V18.8 C29.5 25.8 24.4 30.4 18 32.6 C11.6 30.4 6.5 25.8 6.5 18.8 V9.8 Z"
-                  fill="url(#bdLogoGrad)"
-                />
-                <defs>
-                  <linearGradient id="bdLogoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#ff7a45" />
-                    <stop offset="52%" stopColor="#ec4899" />
-                    <stop offset="100%" stopColor="#6366f1" />
-                  </linearGradient>
-                </defs>
-                <text
-                  x="18"
-                  y="22"
-                  textAnchor="middle"
-                  fill="#ffffff"
-                  fontSize="11.5"
-                  fontWeight="900"
-                  fontStyle="italic"
-                  fontFamily="Inter, sans-serif"
-                >
-                  BD
-                </text>
-              </svg>
+            <div className="w-10 h-10 rounded-2xl logo-white-surface p-1 flex items-center justify-center shrink-0 overflow-hidden transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
+              <BrandLogo variant="badge" className="w-full h-full" alt="BD FC PRO logo" />
             </div>
             <div className="hidden sm:flex flex-col text-left leading-none">
               <span className="text-[11px] font-black uppercase italic tracking-tight text-slate-900 dark:text-slate-50">

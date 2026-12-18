@@ -13,7 +13,7 @@ import {
   UserPlus,
   XCircle,
 } from 'lucide-react';
-import { NavTab, Player, Position } from '../types/league';
+import { NavTab, Player } from '../types/league';
 import { DEMO_PLAYER_IDS } from '../data/seedData';
 import { useLeague } from '../context/LeagueContext';
 import { formatMoney, getClubSquadCount, MAX_SQUAD_SIZE } from '../utils/leagueEngine';
@@ -37,6 +37,10 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
     canManageClubOps,
     signFreeAgent,
     auctions,
+    pastAuctions,
+    hasMorePastAuctions,
+    loadingPastAuctions,
+    loadPastAuctions,
     postPlayerAuction,
     placeAuctionBid,
     closePlayerAuction,
@@ -48,7 +52,6 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
   );
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [positionFilter, setPositionFilter] = useState<'ALL' | Position>('ALL');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [sortMode, setSortMode] = useState<SortMode>('VALUE_DESC');
 
@@ -83,19 +86,20 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
     () => auctions.filter((a) => a.status === 'ACTIVE'),
     [auctions]
   );
-  const completedAuctions = useMemo(
-    () => auctions.filter((a) => a.status !== 'ACTIVE').slice(0, 6),
-    [auctions]
-  );
+  const completedAuctions = useMemo(() => {
+    const localPast = auctions.filter((a) => a.status !== 'ACTIVE');
+    const mergedMap = new Map<string, (typeof auctions)[number]>();
+    [...pastAuctions, ...localPast].forEach((a) => mergedMap.set(a.id, a));
+    return Array.from(mergedMap.values()).sort(
+      (a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)
+    );
+  }, [auctions, pastAuctions]);
 
   const filteredPlayers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return state.players
       .filter((p) => {
         if (q && !p.name.toLowerCase().includes(q) && !p.shortName.toLowerCase().includes(q)) {
-          return false;
-        }
-        if (positionFilter !== 'ALL' && p.position !== positionFilter) {
           return false;
         }
         if (statusFilter === 'FIXED' && !(p.clubId === null && p.signingMode === 'FIXED')) {
@@ -117,7 +121,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
         if (b.ovr !== a.ovr) return b.ovr - a.ovr;
         return b.marketValue - a.marketValue;
       });
-  }, [positionFilter, searchQuery, sortMode, state.players, statusFilter]);
+  }, [searchQuery, sortMode, state.players, statusFilter]);
 
   const openActionModal = (player: Player) => {
     if (player.clubId === null && player.signingMode === 'AUCTION') {
@@ -357,25 +361,8 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
           </div>
         </div>
 
-        {/* Position Filter Bar */}
         {statusFilter !== 'AUCTIONS' && (
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200/80 dark:border-white/10">
-            <div className="nm-inset rounded-2xl p-1 flex items-center gap-1 flex-wrap">
-              {(['ALL', 'ATT', 'MID', 'DEF', 'GK'] as const).map((pos) => (
-                <button
-                  key={pos}
-                  type="button"
-                  onClick={() => setPositionFilter(pos)}
-                  className={`px-3.5 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest font-mono transition-all cursor-pointer active:scale-95 ${
-                    positionFilter === pos
-                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-sm'
-                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  {pos}
-                </button>
-              ))}
-            </div>
+          <div className="flex items-center justify-end pt-3 border-t border-slate-200/80 dark:border-white/10">
             <StatusBadge tone="slate">
               {filteredPlayers.length} {filteredPlayers.length === 1 ? 'Player' : 'Players'}
             </StatusBadge>
@@ -419,7 +406,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                     >
                       {freeAgentsForAuction.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name} ({p.ovr} {p.position} · {formatMoney(p.marketValue)})
+                          {p.name} ({p.ovr} OVR · {formatMoney(p.marketValue)})
                         </option>
                       ))}
                     </select>
@@ -498,7 +485,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-700 text-white flex flex-col items-center justify-center shrink-0">
                           <span className="text-sm font-black leading-none">{auc.playerOvr}</span>
-                          <span className="text-[8.5px] font-mono uppercase">{auc.playerPosition}</span>
+                          <span className="text-[8.5px] font-mono uppercase">OVR</span>
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
@@ -610,11 +597,27 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
             </div>
           )}
 
-          {completedAuctions.length > 0 && (
-            <SurfaceCard className="p-5 space-y-3">
+          <SurfaceCard className="p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                Recent Completed Auctions
+                Completed Auction History {completedAuctions.length > 0 ? `(${completedAuctions.length})` : ''}
               </h3>
+              {(completedAuctions.length === 0 || hasMorePastAuctions) && (
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  disabled={loadingPastAuctions}
+                  onClick={() => loadPastAuctions(completedAuctions.length === 0)}
+                >
+                  {loadingPastAuctions
+                    ? 'Loading...'
+                    : completedAuctions.length === 0
+                    ? 'Load Auction History'
+                    : 'Load More History'}
+                </Button>
+              )}
+            </div>
+            {completedAuctions.length > 0 ? (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {completedAuctions.map((auc) => (
                   <div
@@ -623,7 +626,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                   >
                     <div className="min-w-0">
                       <div className="font-bold text-slate-900 dark:text-white truncate">
-                        {auc.playerName} ({auc.playerOvr} {auc.playerPosition})
+                        {auc.playerName} ({auc.playerOvr} OVR)
                       </div>
                       <div className="text-[10px] text-slate-500">
                         {auc.status === 'SOLD'
@@ -637,8 +640,12 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                   </div>
                 ))}
               </div>
-            </SurfaceCard>
-          )}
+            ) : (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Past closed or sold player auctions are loaded on demand to minimize database reads.
+              </p>
+            )}
+          </SurfaceCard>
         </div>
       ) : filteredPlayers.length === 0 ? (
         <SurfaceCard className="p-12 text-center space-y-3">
@@ -646,7 +653,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
             No Players Match Your Filters
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Clear your search query or switch position and status filters.
+            Clear your search query or switch status filters.
           </p>
           <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
             <Button
@@ -654,7 +661,6 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
               size="sm"
               onClick={() => {
                 setSearchQuery('');
-                setPositionFilter('ALL');
                 setStatusFilter('ALL');
               }}
             >
@@ -791,7 +797,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                     {selectedPlayer.ovr}
                   </div>
                   <div className="font-mono text-[9px] font-black uppercase text-slate-400 mt-0.5">
-                    {selectedPlayer.position}
+                    OVR
                   </div>
                 </div>
                 <div className="min-w-0">

@@ -87,26 +87,78 @@ export type TournamentMatchStatus =
   | 'disputed'
   | 'completed';
 
+export type ResultUploadAuthority = 'PLAYER' | 'PUBLISHER_ONLY';
+
+export interface TournamentPlayerLeg {
+  id: string;
+  pairNumber: number; // 1..teamSize
+  legNumber: 1 | 2; // 1 = Home Leg, 2 = Away Leg
+  homePlayerId: string;
+  homePlayerName: string;
+  homePlayerUid?: string | null;
+  awayPlayerId: string;
+  awayPlayerName: string;
+  awayPlayerUid?: string | null;
+  homeScore?: number | null;
+  awayScore?: number | null;
+  status: TournamentMatchStatus;
+  reportedByUid?: string | null;
+  disputedByUid?: string | null;
+  disputeReason?: string | null;
+  proofSummary?: string | null;
+  winnerSide?: 'home' | 'away' | 'draw' | null;
+}
+
+export interface PlayerTournamentStanding {
+  playerId: string;
+  playerName: string;
+  clubId: string;
+  clubName: string;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  gf: number;
+  ga: number;
+  gd: number;
+  points: number;
+}
+
+export const DEFAULT_TOURNAMENT_RULES: string[] = [
+  'Only registered clubs enrolled by a Club Manager or Admin may compete. 16 clubs are divided into 4 balanced groups (Group A, B, C, D) of 4 clubs each.',
+  'Each Club-vs-Club tie uses the configured squad size (e.g., 6v6). Every paired player plays 2 legs (Leg 1 Home & Leg 2 Away) against their opponent, totaling 12 matches in a 6v6 tie.',
+  'Group table points and goal tallies are counted under the Club name: 3 points for a club tie win, 1 point for a draw, and 0 for a loss, ranked by Points, Goal Difference (GD), and Goals Scored (GF).',
+  'Individual player points (3 pts per leg win, 1 pt per leg draw) are tracked inside each Club roster profile throughout the tournament.',
+  'Top 2 clubs from each group qualify for the Knockout Stage (Quarter-Finals, Semi-Finals, 3rd Place Bronze Match, and Grand Final).',
+  'All results must include valid match score verification. Disputes are reviewed and finalized by Official Referees or Tournament Admins.',
+];
+
 export interface TournamentRecord {
   id: string;
   shortCode: string;
   title: string;
+  seasonLabel?: string | null;
   description?: string;
   organizerName: string;
   creatorUid: string;
   format: TournamentFormat;
   competitionType?: CompetitionCategory;
   teamSize?: TeamFormatSize;
+  legsPerPairing?: 1 | 2;
   maxSlots: 8 | 16 | 32;
   entryType: TournamentEntryType;
   inviteKey?: string | null;
   prizePool?: string;
   rewardSplit: RewardSplit;
   status: TournamentStatus;
+  resultUploadAuthority?: ResultUploadAuthority;
+  rules?: string[];
   messengerLink?: string | null;
   whatsappLink?: string | null;
   discordLink?: string | null;
   telegramLink?: string | null;
+  otherSocialLink?: string | null;
+  supportNotice?: string | null;
   registeredCount: number;
   groupsInitialized: boolean;
   knockoutInitialized: boolean;
@@ -141,6 +193,8 @@ export interface TournamentMatchRecord {
   groupName?: string | null;
   roundOrder: number;
   matchIndex: number;
+  teamSize?: TeamFormatSize;
+  legsPerPairing?: 1 | 2;
   homeUid?: string | null;
   awayUid?: string | null;
   homeName: string;
@@ -151,6 +205,10 @@ export interface TournamentMatchRecord {
   awayOvr?: number | null;
   homeScore?: number | null;
   awayScore?: number | null;
+  homeLegWins?: number | null;
+  awayLegWins?: number | null;
+  playerLegs?: TournamentPlayerLeg[];
+  participantUids?: string[];
   penaltyWinnerUid?: string | null;
   winnerUid?: string | null;
   status: TournamentMatchStatus;

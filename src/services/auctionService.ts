@@ -1,14 +1,20 @@
 import {
   collection,
   doc,
+  documentId,
+  DocumentSnapshot,
   Firestore,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
+  QueryConstraint,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import { db as primaryDb, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
@@ -22,6 +28,8 @@ import {
 import { clampMoney, roundMoney, sanitizeId, sanitizePlayerPhotoUrl, truncateString } from '../utils/validation';
 
 const LOCAL_AUCTIONS_KEY = 'bd_fc_pro_local_auctions_v1';
+export const ACTIVE_AUCTIONS_LIMIT = 20;
+export const PAST_AUCTIONS_PAGE_SIZE = 10;
 
 export function loadLocalAuctions(): PlayerAuctionRecord[] {
   try {
@@ -42,50 +50,94 @@ export function saveLocalAuctions(list: PlayerAuctionRecord[]): void {
   }
 }
 
+function mapAuctionDoc(docId: string, data: Record<string, unknown>): PlayerAuctionRecord {
+  const created = data.createdAt as { toMillis?: () => number } | undefined;
+  return {
+    id: String(data.id || docId),
+    playerId: String(data.playerId || ''),
+    playerName: String(data.playerName || 'Player'),
+    playerOvr: Number(data.playerOvr || 100),
+    playerPosition: (data.playerPosition || 'ATT') as Position,
+    playerTier: (data.playerTier || 'PRO') as CardTier,
+    playerPhotoUrl: data.playerPhotoUrl ? String(data.playerPhotoUrl) : null,
+    startingPrice: Number(data.startingPrice || 200),
+    currentBid: Number(data.currentBid || data.startingPrice || 200),
+    minIncrement: Number(data.minIncrement || 50),
+    highestBidderClubId: data.highestBidderClubId ? String(data.highestBidderClubId) : null,
+    highestBidderClubName: data.highestBidderClubName ? String(data.highestBidderClubName) : null,
+    highestBidderClubShort: data.highestBidderClubShort ? String(data.highestBidderClubShort) : null,
+    highestBidderUid: data.highestBidderUid ? String(data.highestBidderUid) : null,
+    bidCount: Number(data.bidCount || 0),
+    status: (data.status || 'ACTIVE') as AuctionStatus,
+    postedByUid: String(data.postedByUid || ''),
+    postedByName: String(data.postedByName || 'Admin'),
+    endsAtLabel: data.endsAtLabel ? String(data.endsAtLabel) : null,
+    isSandbox: false,
+    createdAtMs: created?.toMillis?.() || Date.now(),
+  };
+}
+
 export function subscribeCloudAuctions(
   targetDb: Firestore = primaryDb,
   onUpdate: (items: PlayerAuctionRecord[]) => void
 ): () => void {
   const q = query(
     collection(targetDb, 'auctions'),
+    where('status', '==', 'ACTIVE'),
     orderBy('createdAt', 'desc'),
-    limit(50)
+    orderBy(documentId(), 'desc'),
+    limit(ACTIVE_AUCTIONS_LIMIT)
   );
   return onSnapshot(
     q,
     (snap) => {
-      const items: PlayerAuctionRecord[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: String(data.id || d.id),
-          playerId: String(data.playerId || ''),
-          playerName: String(data.playerName || 'Player'),
-          playerOvr: Number(data.playerOvr || 100),
-          playerPosition: (data.playerPosition || 'ATT') as Position,
-          playerTier: (data.playerTier || 'PRO') as CardTier,
-          playerPhotoUrl: data.playerPhotoUrl ? String(data.playerPhotoUrl) : null,
-          startingPrice: Number(data.startingPrice || 200),
-          currentBid: Number(data.currentBid || data.startingPrice || 200),
-          minIncrement: Number(data.minIncrement || 50),
-          highestBidderClubId: data.highestBidderClubId ? String(data.highestBidderClubId) : null,
-          highestBidderClubName: data.highestBidderClubName ? String(data.highestBidderClubName) : null,
-          highestBidderClubShort: data.highestBidderClubShort ? String(data.highestBidderClubShort) : null,
-          highestBidderUid: data.highestBidderUid ? String(data.highestBidderUid) : null,
-          bidCount: Number(data.bidCount || 0),
-          status: (data.status || 'ACTIVE') as AuctionStatus,
-          postedByUid: String(data.postedByUid || ''),
-          postedByName: String(data.postedByName || 'Admin'),
-          endsAtLabel: data.endsAtLabel ? String(data.endsAtLabel) : null,
-          isSandbox: false,
-          createdAtMs: data.createdAt?.toMillis?.() || Date.now(),
-        };
-      });
-      onUpdate(items);
+      onUpdate(snap.docs.map((d) => mapAuctionDoc(d.id, d.data())));
     },
     (err) => {
       console.warn('Auctions subscription notice:', err);
     }
   );
+}
+
+export async function fetchPastAuctionsPage(
+  targetDb: Firestore,
+  uid: string,
+  isAdmin: boolean,
+  cursorDoc: DocumentSnapshot | null = null,
+  pageSize = PAST_AUCTIONS_PAGE_SIZE
+): Promise<{
+  items: PlayerAuctionRecord[];
+  lastDoc: DocumentSnapshot | null;
+  hasMore: boolean;
+}> {
+  try {
+    const constraints: QueryConstraint[] = isAdmin
+      ? [
+          where('status', 'in', ['SOLD', 'CANCELLED']),
+          orderBy('createdAt', 'desc'),
+          orderBy(documentId(), 'desc'),
+        ]
+      : [
+          where('highestBidderUid', '==', uid),
+          where('status', 'in', ['SOLD', 'CANCELLED']),
+          orderBy('createdAt', 'desc'),
+          orderBy(documentId(), 'desc'),
+        ];
+
+    if (cursorDoc) {
+      constraints.push(startAfter(cursorDoc));
+    }
+    constraints.push(limit(pageSize));
+
+    const snap = await getDocs(query(collection(targetDb, 'auctions'), ...constraints));
+    return {
+      items: snap.docs.map((d) => mapAuctionDoc(d.id, d.data())),
+      lastDoc: snap.docs[snap.docs.length - 1] || null,
+      hasMore: snap.docs.length === pageSize,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'auctions');
+  }
 }
 
 export async function createPlayerAuctionRecord(

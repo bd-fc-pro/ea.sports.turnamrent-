@@ -5,11 +5,11 @@ import {
   EyeOff,
   Loader2,
   LogIn,
-  Shield,
   UserPlus,
   X,
 } from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
+import { BrandLogo } from './BrandLogo';
 
 function StadiumPaperCutArtwork({ idPrefix }: { idPrefix: string }) {
   const gradCavityId = `${idPrefix}-cavity`;
@@ -353,11 +353,10 @@ export function AuthModal() {
         {/* Main Form Surface: Floating Frosted Glass on Mobile, Clean Left Column on Desktop */}
         <div className="relative z-20 p-4 pt-12 pb-6 md:p-0">
           <div className="w-full md:w-[53%] mx-auto md:mx-0 rounded-[1.75rem] md:rounded-none bg-white/90 dark:bg-[#0e1726]/88 md:bg-transparent md:dark:bg-transparent backdrop-blur-xl md:backdrop-blur-none border border-white/75 dark:border-white/15 md:border-0 shadow-[0_20px_50px_rgba(2,18,14,0.45)] md:shadow-none px-5 py-6 sm:px-7 sm:py-7 md:px-10 md:py-9">
-            {/* FC Mobile Kicker & Centered Heading */}
+            {/* Official Brand Logo & Centered Heading */}
             <div className="text-center space-y-2 mb-5">
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 dark:bg-emerald-400/15 border border-emerald-600/20 dark:border-emerald-400/25 text-emerald-800 dark:text-emerald-300 text-[10px] font-black uppercase tracking-[0.18em]">
-                <Shield className="w-3 h-3" />
-                BD FC PRO · Matchday Portal
+              <div className="mx-auto w-14 h-14 rounded-2xl logo-white-surface p-1.5 border border-slate-200/80 dark:border-white/20 flex items-center justify-center shadow-md">
+                <BrandLogo variant="badge" highRes className="w-full h-full" alt="BD FC PRO logo" />
               </div>
               <h2
                 id="auth-modal-heading"

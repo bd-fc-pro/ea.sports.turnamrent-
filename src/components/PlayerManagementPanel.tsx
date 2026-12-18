@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Camera, Crown, Search, ShieldCheck, Trash2, Upload, UserPlus, Users } from 'lucide-react';
-import { CardTier, Position, SigningMode } from '../types/league';
+import { CardTier, SigningMode } from '../types/league';
 import { DEMO_PLAYER_IDS } from '../data/seedData';
 import { useLeague } from '../context/LeagueContext';
 import { formatMoney, getClubSquadCount, MAX_SQUAD_SIZE } from '../utils/leagueEngine';
@@ -8,7 +8,6 @@ import { processPlayerPortraitFile } from '../utils/imageUpload';
 import { ClubCrest } from './ClubCrest';
 import { Button, StatusBadge, SurfaceCard } from './ui/Primitives';
 
-const POSITIONS: Position[] = ['GK', 'DEF', 'MID', 'ATT'];
 const TIERS: CardTier[] = ['ICON', 'TOTY', 'PRO'];
 
 export function PlayerManagementPanel() {
@@ -28,7 +27,6 @@ export function PlayerManagementPanel() {
 
   const [name, setName] = useState('');
   const [shortName, setShortName] = useState('');
-  const [position, setPosition] = useState<Position>('ATT');
   const [ovr, setOvr] = useState(104);
   const [marketValue, setMarketValue] = useState(500);
   const [tier, setTier] = useState<CardTier>('TOTY');
@@ -54,8 +52,7 @@ export function PlayerManagementPanel() {
         if (!q) return true;
         return (
           p.name.toLowerCase().includes(q) ||
-          p.shortName.toLowerCase().includes(q) ||
-          p.position.toLowerCase().includes(q)
+          p.shortName.toLowerCase().includes(q)
         );
       })
       .sort((a, b) => b.ovr - a.ovr);
@@ -70,7 +67,7 @@ export function PlayerManagementPanel() {
       name: name.trim(),
       shortName: derivedShort,
       ovr: Number(ovr) || 100,
-      position,
+      position: 'ATT',
       nationality: nationality.trim() || 'Bangladesh',
       marketValue: Number(marketValue) || 500,
       tier,
@@ -189,32 +186,19 @@ export function PlayerManagementPanel() {
 
             <div className="space-y-1">
               <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                Position & Tier
+                Card Tier
               </label>
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={position}
-                  onChange={(e) => setPosition(e.target.value as Position)}
-                  className="h-11 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
-                >
-                  {POSITIONS.map((pos) => (
-                    <option key={pos} value={pos}>
-                      {pos}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={tier}
-                  onChange={(e) => setTier(e.target.value as CardTier)}
-                  className="h-11 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
-                >
-                  {TIERS.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <select
+                value={tier}
+                onChange={(e) => setTier(e.target.value as CardTier)}
+                className="w-full h-11 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
+              >
+                {TIERS.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="space-y-1">
@@ -457,7 +441,7 @@ export function PlayerManagementPanel() {
                       <span className="truncate">{p.name}</span>
                     </div>
                     <div className="text-[10px] font-mono text-slate-400">
-                      {p.ovr} OVR · {p.position} · {formatMoney(p.marketValue)}
+                      {p.ovr} OVR · {formatMoney(p.marketValue)}
                       {p.clubId === null && p.signingMode && p.signingMode !== 'OPEN'
                         ? ` · ${p.signingMode === 'FIXED' ? `Fixed ${formatMoney(p.fixedPrice || p.marketValue)}` : 'Auction'}`
                         : ''}

@@ -1,41 +1,67 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
+  Building2,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
-  Crown,
+  Edit3,
   ExternalLink,
-  Flag,
+  FileText,
+  GitBranch,
+  Hash,
+  HelpCircle,
   KeyRound,
-  Layers,
+  LayoutGrid,
   Lock,
+  MessageCircle,
+  Plus,
+  Save,
   Search,
+  Settings,
   Shield,
+  Swords,
   Trash2,
   Trophy,
-  UserPlus,
   Users,
-  X,
 } from 'lucide-react';
 import {
+  DEFAULT_TOURNAMENT_RULES,
+  formatWhatsAppHref,
   getClubPreset,
+  getCompetitionLabel,
+  PlayerTournamentStanding,
   TournamentMatchRecord,
   TournamentRegistrationRecord,
-  TournamentStage,
 } from '../types/tournament';
-import { computeGroupStandings } from '../services/tournamentService';
+import {
+  computeGroupStandings,
+  computePlayerTournamentStandings,
+} from '../services/tournamentService';
 import { useLeague } from '../context/LeagueContext';
 import { useTournaments } from '../context/TournamentContext';
 import { ClubCrest } from './ClubCrest';
-import { PlayerInfoModal } from './PlayerInfoModal';
+import { ClubTieMatchCard } from './ClubTieMatchCard';
 import { ScoreReportModal } from './ScoreReportModal';
+import { TournamentCommandPanel } from './TournamentCommandPanel';
 import { Button, StatusBadge } from './ui/Primitives';
 
-type HubTab = 'groups' | 'knockout' | 'participants';
-
-const KO_STAGES: TournamentStage[] = ['R32', 'R16', 'QTR', 'SEMI', 'FINAL', '3RD_PLACE'];
+type HubTab = 'groups' | 'brackets' | 'clubs' | 'rules' | 'support' | 'manage';
+type BracketStageTab = 'R32' | 'R16' | 'QTR' | 'SEMI' | 'FINAL';
 
 export function TournamentHubModal() {
-  const { authUser, canManageSystem, canManageTournaments, canActAsReferee, pushToast } = useLeague();
+  const {
+    state: leagueState,
+    userClub,
+    userProfile,
+    authUser,
+    canManageSystem,
+    canManageTournaments,
+    canManageClubOps,
+    canActAsReferee,
+    pushToast,
+  } = useLeague();
   const {
     selectedTournament,
     selectedRegistrations,
@@ -46,854 +72,1890 @@ export function TournamentHubModal() {
     clearPreselectedMatchCode,
     joinTournament,
     decideRegistration,
-    startGroupStage,
-    startKnockoutStage,
+    autoSetupGroups,
+    deployGroupMatches,
+    assignClubGroupManual,
+    deployManualClubMatch,
+    autoProgressStage,
     assignPlayerToBracketSlot,
+    reportPlayerLeg,
+    confirmOrDisputePlayerLeg,
+    resolvePlayerLegAsAdmin,
     submitMatchReport,
-    confirmOrDisputeMatch,
     resolveDisputeAsHost,
+    updateTournamentConfig,
+    resetTournamentEmergency,
     removeTournament,
   } = useTournaments();
 
-  const [hubTab, setHubTab] = useState<HubTab>('groups');
+  const [tab, setTab] = useState<HubTab>('groups');
+  const [selectedGroup, setSelectedGroup] = useState<string>('A');
+  const [bracketStage, setBracketStage] = useState<BracketStageTab>('QTR');
   const [matchSearch, setMatchSearch] = useState('');
   const [inviteKeyInput, setInviteKeyInput] = useState('');
-  const [selectedPlayer, setSelectedPlayer] = useState<TournamentRegistrationRecord | null>(null);
+  const [selectedEnrollClubId, setSelectedEnrollClubId] = useState<string>('');
+  const [joining, setJoining] = useState(false);
+
+  const [clubsSubTab, setClubsSubTab] = useState<'rosters' | 'leaderboard'>('rosters');
+  const [expandedClubId, setExpandedClubId] = useState<string | null>(null);
+
+  // Rules & Support inline editors (Admin only)
+  const [editingRules, setEditingRules] = useState(false);
+  const [draftRules, setDraftRules] = useState<string[]>([]);
+  const [editingSupport, setEditingSupport] = useState(false);
+  const [draftSupport, setDraftSupport] = useState({
+    messengerLink: '',
+    whatsappLink: '',
+    discordLink: '',
+    telegramLink: '',
+    otherSocialLink: '',
+    supportNotice: '',
+  });
+  const [savingMeta, setSavingMeta] = useState(false);
+
+  // Fallback Aggregate Modal (for Admin override or legacy ties)
   const [reportTarget, setReportTarget] = useState<{
     match: TournamentMatchRecord;
-    mode: 'report' | 'admin_resolve';
+    mode: 'report' | 'resolve';
   } | null>(null);
-  const [assignTarget, setAssignTarget] = useState<{
-    matchId: string;
-    side: 'home' | 'away';
-  } | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     if (!selectedTournament) return;
-    setConfirmDelete(false);
-    setAssignTarget(null);
-    if (selectedTournament.format === 'knockout') {
-      setHubTab('knockout');
-    } else if (selectedTournament.groupsInitialized) {
-      setHubTab('groups');
-    } else {
-      setHubTab('participants');
+    setTab(selectedTournament.format === 'knockout' ? 'brackets' : 'groups');
+    setMatchSearch(preselectedMatchCode || '');
+    setEditingRules(false);
+    setEditingSupport(false);
+    setDraftRules(
+      selectedTournament.rules && selectedTournament.rules.length > 0
+        ? [...selectedTournament.rules]
+        : [...DEFAULT_TOURNAMENT_RULES]
+    );
+    setDraftSupport({
+      messengerLink: selectedTournament.messengerLink || '',
+      whatsappLink: selectedTournament.whatsappLink || '',
+      discordLink: selectedTournament.discordLink || '',
+      telegramLink: selectedTournament.telegramLink || '',
+      otherSocialLink: selectedTournament.otherSocialLink || '',
+      supportNotice: selectedTournament.supportNotice || '',
+    });
+    if (preselectedMatchCode) {
+      clearPreselectedMatchCode();
     }
-  }, [selectedTournament]);
+  }, [clearPreselectedMatchCode, preselectedMatchCode, selectedTournament]);
+
+  const isPrivilegedAdmin = canManageSystem || canManageTournaments;
+
+  const isHost = useMemo(() => {
+    if (!selectedTournament) return false;
+    if (isPrivilegedAdmin) return true;
+    if (selectedTournament.isSandbox) return canManageTournaments;
+    return Boolean(authUser && selectedTournament.creatorUid === authUser.uid);
+  }, [authUser, canManageTournaments, isPrivilegedAdmin, selectedTournament]);
+
+  const canActAsAdminOrRef = isHost || canActAsReferee;
+
+  const managerLockedClubId =
+    !isPrivilegedAdmin && userProfile?.assignedClubId ? userProfile.assignedClubId : null;
 
   useEffect(() => {
-    if (!preselectedMatchCode || selectedMatches.length === 0) return;
-    setMatchSearch(preselectedMatchCode);
-    const matched = selectedMatches.find(
-      (m) => m.matchCode.toUpperCase() === preselectedMatchCode.toUpperCase()
+    if (!selectedTournament) return;
+    setSelectedEnrollClubId(managerLockedClubId || userClub?.id || leagueState.clubs[0]?.id || '');
+  }, [leagueState.clubs, managerLockedClubId, selectedTournament, userClub?.id]);
+
+  const myEnrollmentClubId = managerLockedClubId || selectedEnrollClubId || userClub?.id || '';
+  const myRegistration = useMemo(() => {
+    if (!myEnrollmentClubId) return null;
+    return (
+      selectedRegistrations.find((r) => r.clubId === myEnrollmentClubId) ||
+      (authUser ? selectedRegistrations.find((r) => r.uid === authUser.uid) : null) ||
+      null
     );
-    if (matched) {
-      setHubTab(matched.stage === 'GROUP' ? 'groups' : 'knockout');
-    }
-    clearPreselectedMatchCode();
-  }, [clearPreselectedMatchCode, preselectedMatchCode, selectedMatches]);
+  }, [authUser, myEnrollmentClubId, selectedRegistrations]);
+
+  const approvedRegs = useMemo(
+    () => selectedRegistrations.filter((r) => r.status === 'APPROVED'),
+    [selectedRegistrations]
+  );
+  const pendingRegs = useMemo(
+    () => selectedRegistrations.filter((r) => r.status === 'PENDING'),
+    [selectedRegistrations]
+  );
+
+  // Merge Club entries from both registrations & matches so non-admins also see all 16 clubs
+  const visibleClubs = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        clubId: string;
+        clubName: string;
+        shortCode: string;
+        groupName: string | null;
+        ovr: number;
+        reg?: TournamentRegistrationRecord;
+      }
+    >();
+
+    approvedRegs.forEach((r) => {
+      const leagueClub = leagueState.clubs.find((c) => c.id === r.clubId);
+      const preset = getClubPreset(r.clubId);
+      map.set(r.clubId, {
+        clubId: r.clubId,
+        clubName: r.inGameName || leagueClub?.name || preset.name,
+        shortCode: leagueClub?.shortCode || r.inGameUID || preset.shortCode,
+        groupName: r.groupName || null,
+        ovr: r.ovr,
+        reg: r,
+      });
+    });
+
+    selectedMatches.forEach((m) => {
+      const addFromMatch = (
+        clubId?: string | null,
+        name?: string,
+        ovr?: number | null,
+        grp?: string | null
+      ) => {
+        if (!clubId || map.has(clubId)) return;
+        const leagueClub = leagueState.clubs.find((c) => c.id === clubId);
+        const preset = getClubPreset(clubId);
+        map.set(clubId, {
+          clubId,
+          clubName: name || leagueClub?.name || preset.name,
+          shortCode: leagueClub?.shortCode || preset.shortCode,
+          groupName: grp || null,
+          ovr: ovr || 100,
+        });
+      };
+      addFromMatch(m.homeClubId, m.homeName, m.homeOvr, m.groupName);
+      addFromMatch(m.awayClubId, m.awayName, m.awayOvr, m.groupName);
+    });
+
+    return Array.from(map.values()).sort(
+      (a, b) =>
+        (a.groupName || 'Z').localeCompare(b.groupName || 'Z') ||
+        a.clubName.localeCompare(b.clubName)
+    );
+  }, [approvedRegs, leagueState.clubs, selectedMatches]);
 
   const groupStandings = useMemo(
     () => computeGroupStandings(selectedRegistrations, selectedMatches),
     [selectedMatches, selectedRegistrations]
   );
 
+  const playerStandings = useMemo(
+    () => computePlayerTournamentStandings(selectedMatches),
+    [selectedMatches]
+  );
+
+  const playerStandingById = useMemo(() => {
+    const map: Record<string, PlayerTournamentStanding> = {};
+    playerStandings.forEach((row) => {
+      map[row.playerId] = row;
+    });
+    return map;
+  }, [playerStandings]);
+
+  const groupKeys = useMemo(() => {
+    const keys = Object.keys(groupStandings).sort();
+    return keys.length > 0 ? keys : ['A', 'B', 'C', 'D'];
+  }, [groupStandings]);
+
+  useEffect(() => {
+    if (!groupKeys.includes(selectedGroup)) {
+      setSelectedGroup(groupKeys[0] || 'A');
+    }
+  }, [groupKeys, selectedGroup]);
+
+  const availableBracketTabs = useMemo<BracketStageTab[]>(() => {
+    const ko = selectedMatches.filter((m) => m.stage !== 'GROUP');
+    const stages: BracketStageTab[] = [];
+    if (ko.some((m) => m.stage === 'R32')) stages.push('R32');
+    if (ko.some((m) => m.stage === 'R16')) stages.push('R16');
+    stages.push('QTR', 'SEMI', 'FINAL');
+    return stages;
+  }, [selectedMatches]);
+
+  const normalizedSearch = matchSearch.trim().toLowerCase();
+
+  const filteredGroupMatches = useMemo(() => {
+    return selectedMatches
+      .filter((m) => m.stage === 'GROUP')
+      .filter((m) => {
+        if (normalizedSearch) {
+          return (
+            m.matchCode.toLowerCase().includes(normalizedSearch) ||
+            m.homeName.toLowerCase().includes(normalizedSearch) ||
+            m.awayName.toLowerCase().includes(normalizedSearch) ||
+            (m.playerLegs || []).some(
+              (l) =>
+                l.homePlayerName.toLowerCase().includes(normalizedSearch) ||
+                l.awayPlayerName.toLowerCase().includes(normalizedSearch)
+            )
+          );
+        }
+        return (m.groupName || 'A') === selectedGroup;
+      })
+      .sort((a, b) => a.matchIndex - b.matchIndex);
+  }, [normalizedSearch, selectedGroup, selectedMatches]);
+
+  const bracketStageMatches = useMemo(() => {
+    const stageFilter = (m: TournamentMatchRecord) => {
+      if (bracketStage === 'FINAL') {
+        return m.stage === 'FINAL' || m.stage === '3RD_PLACE';
+      }
+      return m.stage === bracketStage;
+    };
+    return selectedMatches
+      .filter(stageFilter)
+      .filter((m) => {
+        if (!normalizedSearch) return true;
+        return (
+          m.matchCode.toLowerCase().includes(normalizedSearch) ||
+          m.homeName.toLowerCase().includes(normalizedSearch) ||
+          m.awayName.toLowerCase().includes(normalizedSearch)
+        );
+      })
+      .sort((a, b) => a.matchIndex - b.matchIndex);
+  }, [bracketStage, normalizedSearch, selectedMatches]);
+
   if (!selectedTournament) return null;
 
-  const isHostOrAdmin = Boolean(
-    canManageSystem ||
-      canManageTournaments ||
-      selectedTournament.isSandbox ||
-      (authUser && selectedTournament.creatorUid === authUser.uid)
-  );
-  const canResolveMatch = Boolean(isHostOrAdmin || canActAsReferee);
+  const teamSize = selectedTournament.teamSize || 6;
+  const legsPerPairing = selectedTournament.legsPerPairing === 1 ? 1 : 2;
+  const matchesPerTie = teamSize * legsPerPairing;
+  const tournamentRules =
+    selectedTournament.rules && selectedTournament.rules.length > 0
+      ? selectedTournament.rules
+      : DEFAULT_TOURNAMENT_RULES;
 
-  const myRegistration = authUser
-    ? selectedRegistrations.find((r) => r.uid === authUser.uid)
-    : null;
+  const statusText =
+    selectedTournament.status === 'ACTIVE'
+      ? 'Live'
+      : selectedTournament.status === 'COMPLETED'
+      ? 'Completed'
+      : 'Upcoming';
 
-  const approvedPlayers = selectedRegistrations.filter((r) => r.status === 'APPROVED');
-  const pendingPlayers = selectedRegistrations.filter((r) => r.status === 'PENDING');
+  const statusToneClass =
+    selectedTournament.status === 'ACTIVE'
+      ? 'text-emerald-600 dark:text-emerald-400'
+      : selectedTournament.status === 'COMPLETED'
+      ? 'text-amber-600 dark:text-amber-400'
+      : 'text-indigo-600 dark:text-[#ff7a45]';
 
-  const groupMatches = selectedMatches.filter((m) => m.stage === 'GROUP');
-  const knockoutMatchesByStage = KO_STAGES.map((stage) => ({
-    stage,
-    matches: selectedMatches.filter((m) => m.stage === stage),
-  })).filter((g) => g.matches.length > 0);
+  const enrolledCount = Math.max(selectedTournament.registeredCount, visibleClubs.length);
 
-  const normalizedSearch = matchSearch.trim().toUpperCase();
-  const isHighlighted = (m: TournamentMatchRecord) =>
-    Boolean(
-      normalizedSearch &&
-        (m.matchCode.toUpperCase().includes(normalizedSearch) ||
-          m.homeName.toUpperCase().includes(normalizedSearch) ||
-          m.awayName.toUpperCase().includes(normalizedSearch))
-    );
+  const currentStageSummary = selectedTournament.championName
+    ? selectedTournament.championName
+    : selectedTournament.status === 'COMPLETED'
+    ? 'Tournament Ended'
+    : selectedMatches.some((m) => m.stage === 'FINAL')
+    ? 'Grand Final'
+    : selectedMatches.some((m) => m.stage === 'SEMI')
+    ? 'Semi-Finals'
+    : selectedMatches.some((m) => m.stage === 'QTR')
+    ? 'Quarter-Finals'
+    : selectedMatches.some((m) => m.stage === 'GROUP')
+    ? 'Group Stage'
+    : 'Registration Open';
 
-  const openPlayerByUid = (uid?: string | null, fallbackName?: string, clubId?: string | null, ovr?: number | null) => {
-    if (!uid) return;
-    const reg = selectedRegistrations.find((r) => r.uid === uid);
-    if (reg) {
-      setSelectedPlayer(reg);
-      return;
-    }
-    if (fallbackName) {
-      setSelectedPlayer({
-        id: uid,
-        tournamentId: selectedTournament.id,
-        uid,
-        inGameName: fallbackName,
-        inGameUID: 'Verified',
-        ovr: ovr || 105,
-        clubId: clubId || 'manchester-united',
-        status: 'APPROVED',
-      });
+  const handleJoin = async () => {
+    setJoining(true);
+    try {
+      await joinTournament(
+        selectedTournament,
+        inviteKeyInput,
+        managerLockedClubId || selectedEnrollClubId
+      );
+      setInviteKeyInput('');
+    } finally {
+      setJoining(false);
     }
   };
 
-  const renderMatchCard = (m: TournamentMatchRecord) => {
+  const handleCopy = (value: string, label: string) => {
+    navigator.clipboard?.writeText(value).catch(() => {});
+    pushToast('info', `Copied ${label}: ${value}`);
+  };
+
+  const handleSaveRules = async () => {
+    setSavingMeta(true);
+    try {
+      const ok = await updateTournamentConfig(selectedTournament, {
+        rules: draftRules.map((r) => r.trim()).filter(Boolean),
+      });
+      if (ok) setEditingRules(false);
+    } finally {
+      setSavingMeta(false);
+    }
+  };
+
+  const handleSaveSupport = async () => {
+    setSavingMeta(true);
+    try {
+      const ok = await updateTournamentConfig(selectedTournament, {
+        messengerLink: draftSupport.messengerLink.trim() || null,
+        whatsappLink: draftSupport.whatsappLink.trim() || null,
+        discordLink: draftSupport.discordLink.trim() || null,
+        telegramLink: draftSupport.telegramLink.trim() || null,
+        otherSocialLink: draftSupport.otherSocialLink.trim() || null,
+        supportNotice: draftSupport.supportNotice.trim() || null,
+      });
+      if (ok) setEditingSupport(false);
+    } finally {
+      setSavingMeta(false);
+    }
+  };
+
+  // Dual-Theme Professional Bracket Card
+  const renderBracketVisualCard = (m: TournamentMatchRecord, displayNumber: number) => {
     const homePreset = getClubPreset(m.homeClubId);
     const awayPreset = getClubPreset(m.awayClubId);
-    const isMyMatch = Boolean(authUser && (m.homeUid === authUser.uid || m.awayUid === authUser.uid));
-    const canReportHere =
-      m.status === 'scheduled' &&
-      Boolean(m.homeUid && m.awayUid) &&
-      (isMyMatch || selectedTournament.isSandbox || isHostOrAdmin);
-    const canConfirmDispute =
-      m.status === 'reported' &&
-      ((authUser && m.reportedByUid !== authUser.uid && isMyMatch) || selectedTournament.isSandbox);
-
-    const statusTone =
-      m.status === 'completed'
-        ? 'emerald'
-        : m.status === 'disputed'
-        ? 'rose'
-        : m.status === 'reported'
-        ? 'amber'
-        : 'indigo';
+    const homeKey = m.homeClubId || m.homeUid;
+    const awayKey = m.awayClubId || m.awayUid;
+    const homeWon =
+      m.status === 'completed' &&
+      Boolean(
+        m.winnerUid === homeKey ||
+          m.winnerUid === m.homeUid ||
+          (m.homeScore ?? 0) > (m.awayScore ?? 0)
+      );
+    const awayWon =
+      m.status === 'completed' &&
+      Boolean(
+        m.winnerUid === awayKey ||
+          m.winnerUid === m.awayUid ||
+          (m.awayScore ?? 0) > (m.homeScore ?? 0)
+      );
+    const doneLegs = (m.playerLegs || []).filter((l) => l.status === 'completed').length;
+    const totLegs = (m.playerLegs || []).length;
 
     return (
       <div
         key={m.id}
-        className={`nm-inset rounded-2xl p-3.5 space-y-2.5 transition-all ${
-          isHighlighted(m) ? 'ring-2 ring-amber-400 dark:ring-[#ff7a45]' : ''
-        }`}
+        className="nm-flat rounded-[22px] p-4 space-y-3 border border-amber-400/50 dark:border-amber-400/30"
       >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <span className="font-mono text-[10px] font-black text-indigo-600 dark:text-[#ff7a45]">
-              {m.matchCode}
-            </span>
-            {m.groupName && (
-              <span className="text-[9.5px] font-bold text-slate-400 uppercase">
-                · Group {m.groupName}
-              </span>
-            )}
-          </div>
-          <StatusBadge tone={statusTone}>{m.status}</StatusBadge>
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span className="font-black tracking-wide uppercase text-amber-700 dark:text-amber-300">
+            {m.stage === 'FINAL'
+              ? 'Grand Final'
+              : m.stage === '3RD_PLACE'
+              ? '3rd Place Bronze'
+              : `Match #${displayNumber}`}
+          </span>
+          <span className="font-mono font-bold text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 tabular-nums">
+            {m.status === 'completed'
+              ? 'Completed'
+              : totLegs > 0
+              ? `${doneLegs}/${totLegs} Legs`
+              : m.status}
+          </span>
         </div>
 
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-          {/* Home */}
-          <div className="flex items-center gap-2 min-w-0">
+        {/* Home Club Slot */}
+        <div
+          className={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl transition-all ${
+            homeWon
+              ? 'bg-slate-900 dark:bg-slate-950 text-white ring-1 ring-amber-400/80 shadow-sm'
+              : 'nm-inset text-slate-800 dark:text-slate-100'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className={`text-[9px] font-black uppercase tracking-wider shrink-0 ${
+                homeWon ? 'text-emerald-400' : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              HOME
+            </span>
             <ClubCrest
+              clubId={m.homeClubId || homePreset.id}
               shortCode={homePreset.shortCode}
               accentColor={homePreset.accentColor}
               size="sm"
             />
-            <div className="min-w-0">
-              <button
-                type="button"
-                onClick={() => openPlayerByUid(m.homeUid, m.homeName, m.homeClubId, m.homeOvr)}
-                className="text-xs font-extrabold text-slate-900 dark:text-white truncate block hover:underline cursor-pointer text-left"
-              >
-                {m.homeName}
-              </button>
-              {m.homeOvr && (
-                <span className="text-[9.5px] font-mono text-slate-400">{m.homeOvr} OVR</span>
-              )}
-            </div>
+            <span className="text-xs font-black uppercase italic truncate">{m.homeName}</span>
           </div>
-
-          {/* Score */}
-          <div className="px-2.5 py-1 rounded-xl bg-white/70 dark:bg-white/[0.06] font-mono text-xs font-black text-slate-900 dark:text-white tabular-nums text-center">
-            {m.homeScore !== null && m.homeScore !== undefined
-              ? `${m.homeScore} - ${m.awayScore}`
-              : 'VS'}
+          <div className="flex items-center gap-2 shrink-0">
+            {homeWon && (
+              <span className="text-[9px] font-black uppercase tracking-wider text-amber-400 inline-flex items-center gap-1">
+                <Trophy className="w-3 h-3" />
+                WIN
+              </span>
+            )}
+            <span
+              className={`w-8 h-8 rounded-xl font-mono text-sm font-black tabular-nums flex items-center justify-center ${
+                homeWon
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'bg-white/80 dark:bg-white/10 text-slate-800 dark:text-slate-100'
+              }`}
+            >
+              {m.homeScore ?? '-'}
+            </span>
           </div>
+        </div>
 
-          {/* Away */}
-          <div className="flex items-center justify-end gap-2 min-w-0 text-right">
-            <div className="min-w-0">
-              <button
-                type="button"
-                onClick={() => openPlayerByUid(m.awayUid, m.awayName, m.awayClubId, m.awayOvr)}
-                className="text-xs font-extrabold text-slate-900 dark:text-white truncate block hover:underline cursor-pointer text-right"
-              >
-                {m.awayName}
-              </button>
-              {m.awayOvr && (
-                <span className="text-[9.5px] font-mono text-slate-400">{m.awayOvr} OVR</span>
-              )}
-            </div>
+        <div className="flex items-center gap-2 px-2">
+          <div className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
+          <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+            VS
+          </span>
+          <div className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
+        </div>
+
+        {/* Away Club Slot */}
+        <div
+          className={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl transition-all ${
+            awayWon
+              ? 'bg-slate-900 dark:bg-slate-950 text-white ring-1 ring-amber-400/80 shadow-sm'
+              : 'nm-inset text-slate-800 dark:text-slate-100'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className={`text-[9px] font-black uppercase tracking-wider shrink-0 ${
+                awayWon ? 'text-amber-300' : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              AWAY
+            </span>
             <ClubCrest
+              clubId={m.awayClubId || awayPreset.id}
               shortCode={awayPreset.shortCode}
               accentColor={awayPreset.accentColor}
               size="sm"
             />
+            <span className="text-xs font-black uppercase italic truncate">{m.awayName}</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {awayWon && (
+              <span className="text-[9px] font-black uppercase tracking-wider text-amber-400 inline-flex items-center gap-1">
+                <Trophy className="w-3 h-3" />
+                WIN
+              </span>
+            )}
+            <span
+              className={`w-8 h-8 rounded-xl font-mono text-sm font-black tabular-nums flex items-center justify-center ${
+                awayWon
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'bg-white/80 dark:bg-white/10 text-slate-800 dark:text-slate-100'
+              }`}
+            >
+              {m.awayScore ?? '-'}
+            </span>
           </div>
         </div>
 
-        {m.proofSummary && (
-          <div className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 truncate">
-            ✓ {m.proofSummary}
+        {/* Admin manual bracket slot override */}
+        {isHost && approvedRegs.length > 0 && (
+          <div className="pt-2.5 border-t border-slate-200/80 dark:border-white/10 grid grid-cols-2 gap-2">
+            <select
+              defaultValue=""
+              onChange={(e) => {
+                const picked = approvedRegs.find((r) => r.id === e.target.value);
+                if (picked) assignPlayerToBracketSlot(selectedTournament, m, 'home', picked);
+                e.currentTarget.value = '';
+              }}
+              className="h-9 px-2.5 rounded-xl nm-input text-[11px] font-semibold cursor-pointer"
+            >
+              <option value="">Set Home Club...</option>
+              {approvedRegs.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.inGameName}
+                </option>
+              ))}
+            </select>
+            <select
+              defaultValue=""
+              onChange={(e) => {
+                const picked = approvedRegs.find((r) => r.id === e.target.value);
+                if (picked) assignPlayerToBracketSlot(selectedTournament, m, 'away', picked);
+                e.currentTarget.value = '';
+              }}
+              className="h-9 px-2.5 rounded-xl nm-input text-[11px] font-semibold cursor-pointer"
+            >
+              <option value="">Set Away Club...</option>
+              {approvedRegs.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.inGameName}
+                </option>
+              ))}
+            </select>
           </div>
         )}
-
-        {/* Action Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          {isHostOrAdmin && m.stage !== 'GROUP' && m.status === 'scheduled' && (
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setAssignTarget({ matchId: m.id, side: 'home' })}
-                className="px-2 py-1 rounded-lg nm-chip-btn text-[9px] font-black uppercase tracking-wider cursor-pointer"
-              >
-                Set Home
-              </button>
-              <button
-                type="button"
-                onClick={() => setAssignTarget({ matchId: m.id, side: 'away' })}
-                className="px-2 py-1 rounded-lg nm-chip-btn text-[9px] font-black uppercase tracking-wider cursor-pointer"
-              >
-                Set Away
-              </button>
-            </div>
-          )}
-
-          <div className="flex items-center gap-1.5 ml-auto">
-            {canReportHere && (
-              <Button
-                size="xs"
-                variant="primary"
-                onClick={() => setReportTarget({ match: m, mode: 'report' })}
-              >
-                Report Score
-              </Button>
-            )}
-            {canConfirmDispute && (
-              <>
-                <Button
-                  size="xs"
-                  variant="success"
-                  onClick={() => confirmOrDisputeMatch(m, 'confirm')}
-                >
-                  Confirm
-                </Button>
-                <Button
-                  size="xs"
-                  variant="danger"
-                  onClick={() =>
-                    confirmOrDisputeMatch(m, 'dispute', 'Score challenged by opponent.')
-                  }
-                >
-                  <Flag className="w-3 h-3" />
-                  Dispute
-                </Button>
-              </>
-            )}
-            {canResolveMatch && (m.status === 'disputed' || m.status === 'reported') && (
-              <Button
-                size="xs"
-                variant="premium"
-                onClick={() => setReportTarget({ match: m, mode: 'admin_resolve' })}
-              >
-                <Shield className="w-3 h-3" />
-                Referee Resolve
-              </Button>
-            )}
-          </div>
-        </div>
       </div>
     );
   };
 
+  const finalMatch = selectedMatches.find((m) => m.stage === 'FINAL') || null;
+  const thirdPlaceMatch = selectedMatches.find((m) => m.stage === '3RD_PLACE') || null;
+
+  const tabsConfig: Array<{ id: HubTab; label: string; icon: React.ReactNode; badge?: number }> = [
+    { id: 'groups', label: 'Groups', icon: <LayoutGrid className="w-4 h-4 shrink-0" /> },
+    { id: 'brackets', label: 'Brackets', icon: <GitBranch className="w-4 h-4 shrink-0" /> },
+    {
+      id: 'clubs',
+      label: 'Clubs',
+      icon: <Users className="w-4 h-4 shrink-0" />,
+      badge: isHost && pendingRegs.length > 0 ? pendingRegs.length : undefined,
+    },
+    { id: 'rules', label: 'Rules', icon: <FileText className="w-4 h-4 shrink-0" /> },
+    { id: 'support', label: 'Support', icon: <HelpCircle className="w-4 h-4 shrink-0" /> },
+    ...(isHost
+      ? [{ id: 'manage' as HubTab, label: 'Manage', icon: <Settings className="w-4 h-4 shrink-0" /> }]
+      : []),
+  ];
+
+  const activeGroupRows = groupStandings[selectedGroup] || [];
+
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={selectedTournament.title}
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5 bg-slate-950/70 backdrop-blur-md"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) closeTournamentHub();
-      }}
-    >
-      <div className="w-full max-w-6xl h-[92vh] solid-modal rounded-[2.25rem] flex flex-col overflow-hidden">
-        {/* Hub Top Bar */}
-        <div className="px-5 sm:px-7 py-5 border-b border-slate-200/80 dark:border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5 min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(selectedTournament.shortCode).catch(() => {});
-                  pushToast('info', `Copied Tournament ID: ${selectedTournament.shortCode}`);
-                }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl nm-chip-btn font-mono text-[10px] font-black text-indigo-600 dark:text-[#ff7a45] cursor-pointer"
-              >
-                ID: {selectedTournament.shortCode}
-                <Copy className="w-3 h-3" />
-              </button>
-              <StatusBadge tone={selectedTournament.status === 'ACTIVE' ? 'emerald' : 'indigo'}>
-                {selectedTournament.status}
-              </StatusBadge>
-              <StatusBadge tone={selectedTournament.entryType === 'invited' ? 'amber' : 'slate'}>
-                {selectedTournament.entryType === 'invited' ? 'INVITED' : 'PUBLIC'}
-              </StatusBadge>
-              {selectedTournament.isSandbox && <StatusBadge tone="violet">SANDBOX</StatusBadge>}
-              {selectedTournament.prizePool && (
-                <StatusBadge tone="amber">
-                  <Trophy className="w-3 h-3" />
-                  {selectedTournament.prizePool}
-                </StatusBadge>
+    <section className="space-y-6 pb-4">
+      {/* Top Section Navigation Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={closeTournamentHub}
+          className="nm-chip-btn min-h-[42px] px-4 rounded-2xl inline-flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white cursor-pointer whitespace-nowrap shrink-0"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          Back to Tournaments
+        </button>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => handleCopy(selectedTournament.shortCode, 'Cup ID')}
+            className="nm-chip-btn min-h-[42px] px-3.5 rounded-2xl inline-flex items-center gap-1.5 font-mono text-xs font-bold text-indigo-600 dark:text-[#ff7a45] cursor-pointer whitespace-nowrap shrink-0"
+            title="Copy Tournament ID"
+          >
+            <Hash className="w-3.5 h-3.5 opacity-70" />
+            {selectedTournament.shortCode}
+            <Copy className="w-3.5 h-3.5 ml-0.5 opacity-70" />
+          </button>
+
+          {selectedTournament.messengerLink && (
+            <a
+              href={selectedTournament.messengerLink}
+              target="_blank"
+              rel="noreferrer"
+              className="min-h-[42px] px-4 rounded-2xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors whitespace-nowrap shrink-0"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span className="hidden sm:inline">Group Chat</span>
+            </a>
+          )}
+        </div>
+      </div>
+
+      {/* Full-Width Dual-Theme Tournament Hero Header */}
+      <div className="nm-flat rounded-[28px] overflow-hidden">
+        {/* Subtle top championship accent hairline */}
+        <div className="h-1.5 w-full bg-gradient-to-r from-indigo-600 via-violet-500 to-emerald-500 dark:from-[#ff7a45] dark:via-[#ec4899] dark:to-indigo-500" />
+
+        <div className="p-5 sm:p-7 space-y-6">
+          {/* Header Top Area: Metadata + Title + Organizer */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
+              <span className={`font-black uppercase tracking-wider ${statusToneClass}`}>
+                {statusText}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{selectedTournament.seasonLabel || 'Season 01'}</span>
+              <span aria-hidden="true">·</span>
+              <span>{getCompetitionLabel(selectedTournament.competitionType)}</span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {selectedTournament.format === 'group_knockout'
+                  ? 'Group + Knockout'
+                  : 'Direct Knockout'}
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-slate-900 dark:text-white leading-tight [text-wrap:balance]">
+                {selectedTournament.title}
+              </h1>
+              {selectedTournament.description && (
+                <p className="text-sm text-slate-600 dark:text-slate-300 max-w-3xl leading-relaxed">
+                  {selectedTournament.description}
+                </p>
               )}
             </div>
-            <h2 className="text-xl sm:text-2xl font-black uppercase italic tracking-tight text-slate-900 dark:text-white truncate">
-              {selectedTournament.title}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Hosted by <span className="font-bold">{selectedTournament.organizerName}</span> ·{' '}
-              {approvedPlayers.length}/{selectedTournament.maxSlots} Approved Players
-            </p>
+
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
+                <Shield className="w-3.5 h-3.5 text-indigo-600 dark:text-[#ff7a45]" />
+                Organizer: {selectedTournament.organizerName}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {selectedTournament.entryType === 'invited'
+                  ? 'Invite-Only Club Entry'
+                  : 'Open Club Registration'}
+              </span>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Host Invite Key Badge */}
-            {isHostOrAdmin && selectedTournament.inviteKey && (
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(selectedTournament.inviteKey!).catch(() => {});
-                  pushToast('info', `Copied Invite Key: ${selectedTournament.inviteKey}`);
-                }}
-                className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-700 dark:text-amber-300 font-mono text-[10px] font-black inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <KeyRound className="w-3.5 h-3.5" />
-                {selectedTournament.inviteKey}
-              </button>
-            )}
-
-            {/* Match ID Search */}
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={matchSearch}
-                onChange={(e) => setMatchSearch(e.target.value)}
-                placeholder="Find Match ID (M-...)"
-                className="h-10 pl-8 pr-3 rounded-2xl nm-input text-xs font-mono font-bold w-44 sm:w-52"
-              />
+          {/* 4-Column KPI Summary Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="nm-inset rounded-2xl p-4 space-y-1">
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                Enrolled Clubs
+              </div>
+              <div className="text-xl font-black font-mono tabular-nums text-slate-900 dark:text-white">
+                {enrolledCount}
+                <span className="text-sm font-bold text-slate-400 dark:text-slate-500">
+                  /{selectedTournament.maxSlots}
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                {Math.max(0, selectedTournament.maxSlots - enrolledCount)} spots remaining
+              </div>
             </div>
 
-            <button
-              type="button"
-              onClick={closeTournamentHub}
-              aria-label="Close tournament hub"
-              className="w-10 h-10 rounded-2xl nm-chip-btn flex items-center justify-center text-slate-500 dark:text-slate-300 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Join / Support Action Strip */}
-        <div className="px-5 sm:px-7 py-3 bg-slate-100/80 dark:bg-white/[0.03] border-b border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            {!myRegistration ? (
-              <div className="flex flex-wrap items-center gap-2">
-                {selectedTournament.entryType === 'invited' && (
-                  <input
-                    type="text"
-                    value={inviteKeyInput}
-                    onChange={(e) => setInviteKeyInput(e.target.value.toUpperCase())}
-                    placeholder="Enter INV-XXXXXX"
-                    className="h-9 px-3 rounded-xl nm-input text-xs font-mono font-bold w-36"
-                  />
-                )}
-                <Button
-                  size="xs"
-                  variant="primary"
-                  onClick={() => joinTournament(selectedTournament, inviteKeyInput)}
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  Join Tournament
-                </Button>
+            <div className="nm-inset rounded-2xl p-4 space-y-1">
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                Tie Format
               </div>
-            ) : (
-              <StatusBadge
-                tone={
-                  myRegistration.status === 'APPROVED'
-                    ? 'emerald'
-                    : myRegistration.status === 'REJECTED'
-                    ? 'rose'
-                    : 'amber'
-                }
-              >
-                Your Entry: {myRegistration.status}
-              </StatusBadge>
-            )}
+              <div className="text-xl font-black font-mono tabular-nums text-slate-900 dark:text-white">
+                {teamSize}v{teamSize}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                {matchesPerTie} {legsPerPairing === 2 ? 'Home & Away' : 'Single-Leg'} matches/tie
+              </div>
+            </div>
 
-            {/* Host Support Links */}
-            {[
-              { label: 'Messenger', url: selectedTournament.messengerLink },
-              { label: 'WhatsApp', url: selectedTournament.whatsappLink },
-              { label: 'Discord', url: selectedTournament.discordLink },
-              { label: 'Telegram', url: selectedTournament.telegramLink },
-            ]
-              .filter((x) => Boolean(x.url))
-              .map((link) => (
-                <a
-                  key={link.label}
-                  href={link.url!}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-3 py-1.5 rounded-xl nm-chip-btn text-[10px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 inline-flex items-center gap-1"
-                >
-                  {link.label}
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              ))}
-          </div>
+            <div className="nm-inset rounded-2xl p-4 space-y-1">
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                Prize Pool
+              </div>
+              <div className="text-xl font-black tracking-tight text-indigo-700 dark:text-amber-300 truncate">
+                {selectedTournament.prizePool || 'Trophy Cup'}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                {selectedTournament.rewardSplit === 'top_3'
+                  ? 'Top 3 clubs rewarded'
+                  : 'Champion club takes all'}
+              </div>
+            </div>
 
-          {/* Hub Navigation Tabs */}
-          <div className="nm-inset rounded-xl p-1 flex items-center gap-1">
-            {selectedTournament.format === 'group_knockout' && (
-              <button
-                type="button"
-                onClick={() => setHubTab('groups')}
-                className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest cursor-pointer ${
-                  hubTab === 'groups'
-                    ? 'bg-white dark:bg-gradient-to-r dark:from-[#ff7a45] dark:to-[#ec4899] text-indigo-600 dark:text-white shadow-sm'
+            <div
+              className={`rounded-2xl p-4 space-y-1 ${
+                selectedTournament.championName
+                  ? 'bg-amber-50 dark:bg-amber-500/15 border border-amber-300 dark:border-amber-400/40'
+                  : 'nm-inset'
+              }`}
+            >
+              <div
+                className={`text-[11px] font-semibold ${
+                  selectedTournament.championName
+                    ? 'text-amber-700 dark:text-amber-300'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                Group Stage
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setHubTab('knockout')}
-              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest cursor-pointer ${
-                hubTab === 'knockout'
-                  ? 'bg-white dark:bg-gradient-to-r dark:from-[#ff7a45] dark:to-[#ec4899] text-indigo-600 dark:text-white shadow-sm'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              Knockout Bracket
-            </button>
-            <button
-              type="button"
-              onClick={() => setHubTab('participants')}
-              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest cursor-pointer ${
-                hubTab === 'participants'
-                  ? 'bg-white dark:bg-gradient-to-r dark:from-[#ff7a45] dark:to-[#ec4899] text-indigo-600 dark:text-white shadow-sm'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              Players ({selectedRegistrations.length})
-            </button>
-          </div>
-        </div>
-
-        {/* Main Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-7 space-y-6">
-          {detailLoading ? (
-            <div className="nm-inset rounded-3xl p-12 text-center text-sm font-bold text-slate-400">
-              Loading tournament tables & brackets...
+                {selectedTournament.championName ? 'Champion Club' : 'Current Stage'}
+              </div>
+              <div className="text-lg font-black tracking-tight text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                {selectedTournament.championName && (
+                  <Trophy className="w-4 h-4 text-amber-500 shrink-0" />
+                )}
+                <span className="truncate">{currentStageSummary}</span>
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                {selectedMatches.length} fixtures deployed
+              </div>
             </div>
-          ) : (
-            <>
-              {/* GROUP STAGE TAB */}
-              {hubTab === 'groups' && (
-                <div className="space-y-6">
-                  {Object.keys(groupStandings).length === 0 ? (
-                    <div className="nm-inset rounded-3xl p-8 text-center space-y-3">
-                      <Layers className="w-8 h-8 text-indigo-500 mx-auto" />
-                      <div className="text-base font-black uppercase italic text-slate-900 dark:text-white">
-                        Group Stage Not Initialized Yet
-                      </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                        Approve at least 4 players in the Players tab, then click below to auto-seed Groups A/B/C/D and generate round-robin H2H fixtures.
-                      </p>
-                      {isHostOrAdmin && (
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          onClick={() => startGroupStage(selectedTournament)}
+          </div>
+
+          {/* Club-Only Registration Strip */}
+          {selectedTournament.status === 'REGISTRATION' && (
+            <div className="nm-inset rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              {canManageClubOps ? (
+                myRegistration ? (
+                  <div className="flex flex-wrap items-center justify-between w-full gap-2">
+                    <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200">
+                      <Building2 className="w-4 h-4 text-indigo-600 dark:text-[#ff7a45] shrink-0" />
+                      <span>
+                        Club Entry ({myRegistration.inGameName}):{' '}
+                        <strong className="text-slate-900 dark:text-white">
+                          {myRegistration.status}
+                        </strong>
+                      </span>
+                    </div>
+                    <StatusBadge
+                      tone={
+                        myRegistration.status === 'APPROVED'
+                          ? 'emerald'
+                          : myRegistration.status === 'REJECTED'
+                          ? 'rose'
+                          : 'amber'
+                      }
+                    >
+                      {myRegistration.status}
+                    </StatusBadge>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap">
+                        <Building2 className="w-4 h-4 text-indigo-600 dark:text-[#ff7a45]" />
+                        Enroll Club:
+                      </span>
+                      {managerLockedClubId ? (
+                        <StatusBadge tone="indigo">
+                          {leagueState.clubs.find((c) => c.id === managerLockedClubId)?.name ||
+                            userClub.name}
+                        </StatusBadge>
+                      ) : (
+                        <select
+                          value={selectedEnrollClubId}
+                          onChange={(e) => setSelectedEnrollClubId(e.target.value)}
+                          className="h-10 px-3 rounded-xl nm-input text-xs font-bold cursor-pointer"
                         >
-                          Generate Groups & Fixtures ({approvedPlayers.length} Ready)
-                        </Button>
+                          {leagueState.clubs.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.shortCode})
+                            </option>
+                          ))}
+                        </select>
                       )}
                     </div>
-                  ) : (
-                    <>
-                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                        {Object.entries(groupStandings).map(([gName, rows]) => (
-                          <div key={gName} className="nm-flat rounded-3xl p-5 space-y-3">
-                            <div className="flex items-center justify-between">
-                              <h3 className="text-base font-black uppercase italic text-slate-900 dark:text-white">
-                                Group {gName}
-                              </h3>
-                              <StatusBadge tone="indigo">Top 2 Advance</StatusBadge>
-                            </div>
-                            <div className="overflow-x-auto">
-                              <table className="w-full text-xs">
-                                <thead>
-                                  <tr className="text-[9.5px] font-black uppercase tracking-widest text-slate-400 border-b border-slate-200 dark:border-white/10">
-                                    <th className="py-2 text-left">Player</th>
-                                    <th className="py-2 text-center">P</th>
-                                    <th className="py-2 text-center">W</th>
-                                    <th className="py-2 text-center">D</th>
-                                    <th className="py-2 text-center">L</th>
-                                    <th className="py-2 text-center">GD</th>
-                                    <th className="py-2 text-right">PTS</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-200/70 dark:divide-white/10">
-                                  {rows.map((r, idx) => {
-                                    const preset = getClubPreset(r.clubId);
-                                    return (
-                                      <tr key={r.uid}>
-                                        <td className="py-2.5">
-                                          <button
-                                            type="button"
-                                            onClick={() => openPlayerByUid(r.uid, r.inGameName, r.clubId, r.ovr)}
-                                            className="flex items-center gap-2 font-bold text-slate-900 dark:text-white hover:underline cursor-pointer"
-                                          >
-                                            <span
-                                              className={`w-4 text-[10px] font-mono ${
-                                                idx < 2 ? 'text-emerald-500 font-black' : 'text-slate-400'
-                                              }`}
-                                            >
-                                              {idx + 1}
-                                            </span>
-                                            <ClubCrest
-                                              shortCode={preset.shortCode}
-                                              accentColor={preset.accentColor}
-                                              size="sm"
-                                            />
-                                            <span className="truncate max-w-[120px]">{r.inGameName}</span>
-                                          </button>
-                                        </td>
-                                        <td className="py-2 text-center font-mono">{r.played}</td>
-                                        <td className="py-2 text-center font-mono text-emerald-500 font-bold">{r.won}</td>
-                                        <td className="py-2 text-center font-mono">{r.drawn}</td>
-                                        <td className="py-2 text-center font-mono text-rose-500">{r.lost}</td>
-                                        <td className="py-2 text-center font-mono">{r.gd >= 0 ? `+${r.gd}` : r.gd}</td>
-                                        <td className="py-2 text-right font-mono font-black text-slate-900 dark:text-white">
-                                          {r.points}
-                                        </td>
-                                      </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
 
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between">
-                          <h3 className="text-base font-black uppercase italic text-slate-900 dark:text-white">
-                            Group Stage Matches ({groupMatches.length})
-                          </h3>
-                          {isHostOrAdmin && !selectedTournament.knockoutInitialized && (
-                            <Button
-                              size="xs"
-                              variant="premium"
-                              onClick={() => startKnockoutStage(selectedTournament)}
-                            >
-                              Seed Knockout Stage
-                            </Button>
-                          )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {selectedTournament.entryType === 'invited' && (
+                        <div className="relative">
+                          <KeyRound className="w-3.5 h-3.5 text-amber-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={inviteKeyInput}
+                            onChange={(e) => setInviteKeyInput(e.target.value)}
+                            placeholder="INV-XXXXXX"
+                            className="h-10 pl-8 pr-3 rounded-xl nm-input text-xs font-mono uppercase w-36"
+                          />
                         </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                          {groupMatches.map(renderMatchCard)}
-                        </div>
-                      </div>
-                    </>
-                  )}
+                      )}
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={joining}
+                        onClick={handleJoin}
+                      >
+                        {joining ? 'Enrolling...' : 'Enroll Club'}
+                      </Button>
+                    </div>
+                  </>
+                )
+              ) : (
+                <div className="flex items-center gap-2.5 text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300">
+                  <Lock className="w-4 h-4 text-amber-500 shrink-0" />
+                  <span>
+                    Club-only tournament registration. Ask your Club Manager to enroll your club.
+                  </span>
                 </div>
               )}
+            </div>
+          )}
+        </div>
+      </div>
 
-              {/* KNOCKOUT BRACKET TAB */}
-              {hubTab === 'knockout' && (
-                <div className="space-y-6">
-                  {knockoutMatchesByStage.length === 0 ? (
-                    <div className="nm-inset rounded-3xl p-8 text-center space-y-3">
-                      <Trophy className="w-8 h-8 text-amber-500 mx-auto" />
-                      <div className="text-base font-black uppercase italic text-slate-900 dark:text-white">
-                        Knockout Bracket Not Seeded Yet
-                      </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                        Once at least 2 players are approved, the tournament host can initialize the elimination bracket (R32 / R16 / QTR / SEMI / FINAL + 3rd Place).
-                      </p>
-                      {isHostOrAdmin && (
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          onClick={() => startKnockoutStage(selectedTournament)}
-                        >
-                          Initialize Knockout Bracket ({approvedPlayers.length} Ready)
-                        </Button>
-                      )}
+      {/* Single-Row Responsive Navigation Tab Rail */}
+      <nav aria-label="Tournament sections" className="nm-flat rounded-2xl p-1.5">
+        <div
+          className={`flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:grid ${
+            isHost ? 'sm:grid-cols-6' : 'sm:grid-cols-5'
+          }`}
+        >
+          {tabsConfig.map((t) => {
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`relative min-h-[44px] px-4 sm:px-3 py-2.5 rounded-xl flex items-center justify-center gap-2 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-all ${
+                  active
+                    ? 'bg-slate-900 dark:bg-gradient-to-r dark:from-[#ff7a45] dark:to-[#ec4899] text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.07] hover:text-slate-950 dark:hover:text-white'
+                }`}
+              >
+                {t.icon}
+                <span>{t.label}</span>
+                {t.badge ? (
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black tabular-nums flex items-center justify-center">
+                    {t.badge}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Main Active Section Content */}
+      <div className="space-y-6">
+        {detailLoading ? (
+          <div className="nm-flat rounded-[26px] py-16 text-center text-xs font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400">
+            Loading tournament standings and fixtures...
+          </div>
+        ) : null}
+
+        {/* ============================================================== */}
+        {/* TAB 1: GROUPS (Club Points Table + 2-Leg Group Fixtures)       */}
+        {/* ============================================================== */}
+        {!detailLoading && tab === 'groups' && (
+          <div className="space-y-6">
+            {/* Group Selector + Search Toolbar */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="nm-inset rounded-2xl p-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar">
+                {groupKeys.map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setSelectedGroup(g)}
+                    className={`min-h-[40px] px-4 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-all ${
+                      selectedGroup === g
+                        ? 'bg-slate-900 dark:bg-gradient-to-r dark:from-[#ff7a45] dark:to-[#ec4899] text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                    }`}
+                  >
+                    Group {g}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative flex-1 md:max-w-sm">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={matchSearch}
+                  onChange={(e) => setMatchSearch(e.target.value)}
+                  placeholder="Search Match ID, club, or player..."
+                  className="w-full h-11 pl-10 pr-4 rounded-2xl nm-input text-xs font-semibold"
+                />
+              </div>
+            </div>
+
+            {/* Active Group Standings Table */}
+            <div className="nm-flat rounded-[26px] overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-black tracking-tight text-slate-900 dark:text-white">
+                    Group {selectedGroup} Standings
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Top 2 clubs qualify for Knockout · Points & goals tracked across {matchesPerTie}-match club ties
+                  </p>
+                </div>
+                <span className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                  {activeGroupRows.length} Clubs
+                </span>
+              </div>
+
+              {activeGroupRows.length === 0 ? (
+                <div className="p-10 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-2xl nm-inset mx-auto flex items-center justify-center text-slate-400">
+                    <LayoutGrid className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                      No clubs assigned to Group {selectedGroup} yet
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                      Approve enrolled clubs and seed them across Groups A–D to begin the group stage.
+                    </p>
+                  </div>
+                  {isHost && (
+                    <div className="pt-1">
+                      <Button size="sm" variant="primary" onClick={() => setTab('manage')}>
+                        Open Manage Terminal
+                      </Button>
                     </div>
-                  ) : (
-                    <>
-                      {assignTarget && (
-                        <div className="p-4 rounded-2xl bg-indigo-500/12 border border-indigo-400/40 space-y-2.5">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-black uppercase tracking-wider text-indigo-700 dark:text-sky-300">
-                              Select Approved Player for {assignTarget.side.toUpperCase()} Slot
-                            </span>
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              onClick={() => setAssignTarget(null)}
-                            >
-                              Cancel
-                            </Button>
-                          </div>
-                          <div className="flex flex-wrap gap-2">
-                            {approvedPlayers.map((reg) => (
-                              <button
-                                key={reg.id}
-                                type="button"
-                                onClick={async () => {
-                                  await assignPlayerToBracketSlot(
-                                    selectedTournament,
-                                    assignTarget.matchId,
-                                    assignTarget.side,
-                                    reg
-                                  );
-                                  setAssignTarget(null);
-                                }}
-                                className="px-3 py-1.5 rounded-xl nm-chip-btn text-xs font-bold cursor-pointer"
-                              >
-                                {reg.inGameName} ({reg.ovr})
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-                        {knockoutMatchesByStage.map(({ stage, matches }) => (
-                          <div key={stage} className="space-y-3">
-                            <div className="flex items-center justify-between px-1">
-                              <span className="text-xs font-black uppercase tracking-widest text-indigo-600 dark:text-[#ff7a45] flex items-center gap-1.5">
-                                {stage === 'FINAL' && <Crown className="w-3.5 h-3.5 text-amber-500" />}
-                                {stage.replace('_', ' ')}
-                              </span>
-                              <StatusBadge tone="slate">{matches.length} Match</StatusBadge>
-                            </div>
-                            <div className="space-y-3">{matches.map(renderMatchCard)}</div>
-                          </div>
-                        ))}
-                      </div>
-                    </>
                   )}
                 </div>
-              )}
-
-              {/* PARTICIPANTS & HOST MANAGEMENT TAB */}
-              {hubTab === 'participants' && (
-                <div className="space-y-5">
-                  {isHostOrAdmin && pendingPlayers.length > 0 && (
-                    <div className="nm-flat rounded-3xl p-5 space-y-3 border border-amber-400/35">
-                      <div className="flex items-center justify-between">
-                        <h3 className="text-sm font-black uppercase italic text-amber-600 dark:text-amber-300">
-                          Pending Approval Queue ({pendingPlayers.length})
-                        </h3>
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {pendingPlayers.map((reg) => {
-                          const preset = getClubPreset(reg.clubId);
-                          return (
-                            <div
-                              key={reg.id}
-                              className="nm-inset rounded-2xl p-3 flex items-center justify-between gap-3"
-                            >
-                              <button
-                                type="button"
-                                onClick={() => setSelectedPlayer(reg)}
-                                className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
-                              >
-                                <ClubCrest
-                                  shortCode={preset.shortCode}
-                                  accentColor={preset.accentColor}
-                                  size="sm"
-                                />
-                                <div className="min-w-0">
-                                  <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
-                                    {reg.inGameName}
-                                  </div>
-                                  <div className="text-[10px] font-mono text-slate-400">
-                                    UID {reg.inGameUID} · {reg.ovr} OVR
-                                  </div>
-                                </div>
-                              </button>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <Button
-                                  size="xs"
-                                  variant="success"
-                                  onClick={() => decideRegistration(selectedTournament, reg, 'APPROVED')}
-                                >
-                                  <Check className="w-3 h-3" />
-                                  Approve
-                                </Button>
-                                <Button
-                                  size="xs"
-                                  variant="danger"
-                                  onClick={() => decideRegistration(selectedTournament, reg, 'REJECTED')}
-                                >
-                                  Reject
-                                </Button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-base font-black uppercase italic text-slate-900 dark:text-white flex items-center gap-2">
-                        <Users className="w-4 h-4 text-indigo-500" />
-                        Registered Players ({selectedRegistrations.length})
-                      </h3>
-                      {isHostOrAdmin && (
-                        <div className="flex items-center gap-2">
-                          {selectedTournament.format === 'group_knockout' &&
-                            !selectedTournament.groupsInitialized && (
-                              <Button
-                                size="xs"
-                                variant="primary"
-                                onClick={() => startGroupStage(selectedTournament)}
-                              >
-                                Launch Groups
-                              </Button>
-                            )}
-                          {!selectedTournament.knockoutInitialized && (
-                            <Button
-                              size="xs"
-                              variant="premium"
-                              onClick={() => startKnockoutStage(selectedTournament)}
-                            >
-                              Seed Knockout
-                            </Button>
-                          )}
-                          {!confirmDelete ? (
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              onClick={() => setConfirmDelete(true)}
-                            >
-                              <Trash2 className="w-3 h-3" />
-                              Delete Cup
-                            </Button>
-                          ) : (
-                            <Button
-                              size="xs"
-                              variant="danger"
-                              onClick={() => removeTournament(selectedTournament)}
-                            >
-                              Confirm Delete
-                            </Button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {selectedRegistrations.length === 0 ? (
-                      <div className="nm-inset rounded-2xl p-8 text-center text-xs text-slate-400">
-                        No players registered yet. Click &ldquo;Join Tournament&rdquo; above to enter!
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {selectedRegistrations.map((reg) => {
-                          const preset = getClubPreset(reg.clubId);
-                          return (
-                            <button
-                              key={reg.id}
-                              type="button"
-                              onClick={() => setSelectedPlayer(reg)}
-                              className="nm-inset rounded-2xl p-3.5 flex items-center justify-between gap-2 text-left hover:border-indigo-400/50 transition-all cursor-pointer"
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <ClubCrest
-                                  shortCode={preset.shortCode}
-                                  accentColor={preset.accentColor}
-                                  size="sm"
-                                />
-                                <div className="min-w-0">
-                                  <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
-                                    {reg.inGameName}
-                                  </div>
-                                  <div className="text-[10px] font-mono text-slate-400">
-                                    UID {reg.inGameUID} · {reg.ovr} OVR
-                                  </div>
-                                </div>
-                              </div>
-                              <StatusBadge
-                                tone={
-                                  reg.status === 'APPROVED'
-                                    ? 'emerald'
-                                    : reg.status === 'REJECTED'
-                                    ? 'rose'
-                                    : 'amber'
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse min-w-[540px]">
+                    <thead>
+                      <tr className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200/80 dark:border-white/10 bg-slate-100/60 dark:bg-white/[0.02]">
+                        <th className="py-3 px-5 w-14">Pos</th>
+                        <th className="py-3 px-3">Club</th>
+                        <th className="py-3 px-2.5 text-center">P</th>
+                        <th className="py-3 px-2.5 text-center">W</th>
+                        <th className="py-3 px-2.5 text-center">D</th>
+                        <th className="py-3 px-2.5 text-center">L</th>
+                        <th className="py-3 px-2.5 text-center">GF</th>
+                        <th className="py-3 px-2.5 text-center">GA</th>
+                        <th className="py-3 px-2.5 text-center">GD</th>
+                        <th className="py-3 px-5 text-right">PTS</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200/70 dark:divide-white/[0.06] tabular-nums">
+                      {activeGroupRows.map((row, idx) => {
+                        const preset = getClubPreset(row.clubId);
+                        const qualifies = idx < 2;
+                        return (
+                          <tr
+                            key={row.clubId}
+                            className={`text-xs transition-colors hover:bg-slate-200/40 dark:hover:bg-white/[0.03] ${
+                              qualifies ? 'bg-indigo-50/70 dark:bg-indigo-500/[0.08]' : ''
+                            }`}
+                          >
+                            <td className="py-3.5 px-5 font-mono font-black">
+                              <span
+                                className={
+                                  qualifies
+                                    ? 'text-indigo-600 dark:text-[#ff7a45]'
+                                    : 'text-slate-400 dark:text-slate-500'
                                 }
                               >
-                                {reg.status}
-                              </StatusBadge>
-                            </button>
-                          );
-                        })}
+                                {String(idx + 1).padStart(2, '0')}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-3">
+                              <div className="flex items-center gap-3">
+                                <ClubCrest
+                                  clubId={row.clubId}
+                                  shortCode={preset.shortCode}
+                                  accentColor={preset.accentColor}
+                                  size="sm"
+                                />
+                                <span className="font-bold text-slate-900 dark:text-white truncate">
+                                  {row.inGameName}
+                                </span>
+                                {qualifies && (
+                                  <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-300 hidden sm:inline">
+                                    Qualifies
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-2.5 text-center font-mono font-semibold text-slate-600 dark:text-slate-300">
+                              {row.played}
+                            </td>
+                            <td className="py-3.5 px-2.5 text-center font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                              {row.won}
+                            </td>
+                            <td className="py-3.5 px-2.5 text-center font-mono font-semibold text-slate-500 dark:text-slate-400">
+                              {row.drawn}
+                            </td>
+                            <td className="py-3.5 px-2.5 text-center font-mono font-bold text-rose-600 dark:text-rose-400">
+                              {row.lost}
+                            </td>
+                            <td className="py-3.5 px-2.5 text-center font-mono font-semibold text-slate-700 dark:text-slate-200">
+                              {row.gf}
+                            </td>
+                            <td className="py-3.5 px-2.5 text-center font-mono font-semibold text-slate-500 dark:text-slate-400">
+                              {row.ga}
+                            </td>
+                            <td
+                              className={`py-3.5 px-2.5 text-center font-mono font-bold ${
+                                row.gd > 0
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : row.gd < 0
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-slate-500'
+                              }`}
+                            >
+                              {row.gd > 0 ? `+${row.gd}` : row.gd}
+                            </td>
+                            <td className="py-3.5 px-5 text-right font-mono text-sm font-black text-slate-900 dark:text-white">
+                              {row.points}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Group Fixtures */}
+            <div className="space-y-3.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+                <h3 className="text-base font-black tracking-tight text-slate-900 dark:text-white">
+                  Group {selectedGroup} Fixtures ({filteredGroupMatches.length})
+                </h3>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  Expand any club tie to report or verify all {teamSize} pairs × {legsPerPairing}{' '}
+                  {legsPerPairing === 2 ? 'Home & Away legs' : 'leg'}
+                </span>
+              </div>
+
+              {filteredGroupMatches.length === 0 ? (
+                <div className="nm-flat rounded-[24px] p-10 text-center space-y-2">
+                  <Swords className="w-7 h-7 text-slate-400 mx-auto" />
+                  <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                    No fixtures deployed for Group {selectedGroup}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {normalizedSearch
+                      ? 'No ties matched your search query. Try clearing the search box.'
+                      : 'Once the host deploys group fixtures, all 2-leg club ties will appear here.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {filteredGroupMatches.map((m) => (
+                    <ClubTieMatchCard
+                      key={m.id}
+                      match={m}
+                      resultUploadAuthority={selectedTournament.resultUploadAuthority}
+                      currentUid={authUser?.uid}
+                      canActAsAdminOrRef={canActAsAdminOrRef}
+                      onCopyMatchCode={(code) => handleCopy(code, 'Match ID')}
+                      onReportLeg={reportPlayerLeg}
+                      onConfirmOrDisputeLeg={confirmOrDisputePlayerLeg}
+                      onResolveLegAsAdmin={resolvePlayerLegAsAdmin}
+                      onOpenAggregateModal={(target, mode) =>
+                        setReportTarget({ match: target, mode })
+                      }
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* TAB 2: BRACKETS (Quarter / Semi / Final + 3rd Place Bronze)    */}
+        {/* ============================================================== */}
+        {!detailLoading && tab === 'brackets' && (
+          <div className="space-y-6">
+            {/* Stage Selector + Search */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="nm-inset rounded-2xl p-1.5 inline-flex items-center gap-1 overflow-x-auto no-scrollbar">
+                {availableBracketTabs.map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setBracketStage(st)}
+                    className={`min-h-[40px] px-4 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-all ${
+                      bracketStage === st
+                        ? 'bg-slate-900 dark:bg-gradient-to-r dark:from-[#ff7a45] dark:to-[#ec4899] text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                    }`}
+                  >
+                    {st === 'QTR'
+                      ? 'Quarter-Finals'
+                      : st === 'SEMI'
+                      ? 'Semi-Finals'
+                      : st === 'FINAL'
+                      ? 'Final & 3rd'
+                      : st}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative flex-1 md:max-w-sm">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={matchSearch}
+                  onChange={(e) => setMatchSearch(e.target.value)}
+                  placeholder="Search knockout match ID or club..."
+                  className="w-full h-11 pl-10 pr-4 rounded-2xl nm-input text-xs font-semibold"
+                />
+              </div>
+            </div>
+
+            {/* Stage Heading */}
+            <div className="flex items-center justify-between px-1">
+              <div>
+                <h2 className="text-xl font-black tracking-tight text-slate-900 dark:text-white">
+                  {bracketStage === 'QTR'
+                    ? 'Quarter-Finals Bracket'
+                    : bracketStage === 'SEMI'
+                    ? 'Semi-Finals Bracket'
+                    : bracketStage === 'FINAL'
+                    ? 'Grand Final & 3rd Place Bronze'
+                    : `${bracketStage} Knockout`}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Aggregate score across {matchesPerTie} player matches decides who advances
+                </p>
+              </div>
+            </div>
+
+            {/* FINAL & 3RD PLACE VIEW */}
+            {bracketStage === 'FINAL' ? (
+              <div className="space-y-6">
+                {selectedTournament.championName && (
+                  <div className="rounded-[26px] p-6 bg-amber-50 dark:bg-amber-500/15 border border-amber-300 dark:border-amber-400/40 text-center space-y-1.5">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                      <Trophy className="w-4 h-4 text-amber-500" />
+                      Tournament Champion
+                    </div>
+                    <div className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 dark:text-white">
+                      {selectedTournament.championName}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  <div className="space-y-3">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300 px-1">
+                      Grand Final
+                    </h3>
+                    {finalMatch ? (
+                      renderBracketVisualCard(finalMatch, 1)
+                    ) : (
+                      <div className="nm-flat rounded-[22px] p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                        Grand Final bracket not seeded yet. Advance from Semi-Finals in the Manage tab.
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-3">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-300 px-1">
+                      3rd Place Bronze Medal Battle
+                    </h3>
+                    {thirdPlaceMatch ? (
+                      renderBracketVisualCard(thirdPlaceMatch, 2)
+                    ) : (
+                      <div className="nm-flat rounded-[22px] p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                        3rd Place playoff will unlock automatically after Semi-Finals complete.
                       </div>
                     )}
                   </div>
                 </div>
-              )}
-            </>
-          )}
-        </div>
+              </div>
+            ) : (
+              /* LEFT & RIGHT BRACKET 2-COLUMN GRID */
+              (() => {
+                const half = Math.ceil(bracketStageMatches.length / 2);
+                const leftMatches = bracketStageMatches.slice(0, half);
+                const rightMatches = bracketStageMatches.slice(half);
 
-        {/* Invited Lock Hint Footer */}
-        {selectedTournament.entryType === 'invited' && !myRegistration && (
-          <div className="px-6 py-2.5 border-t border-slate-200/80 dark:border-white/10 text-[11px] text-amber-600 dark:text-amber-300 flex items-center gap-1.5">
-            <Lock className="w-3.5 h-3.5" />
-            Private Invited Cup — ask the organizer for the INV-XXXXXX key to register.
+                if (bracketStageMatches.length === 0) {
+                  return (
+                    <div className="nm-flat rounded-[26px] p-10 text-center space-y-3">
+                      <div className="w-12 h-12 rounded-2xl nm-inset mx-auto flex items-center justify-center text-indigo-600 dark:text-[#ff7a45]">
+                        <GitBranch className="w-5 h-5" />
+                      </div>
+                      <div className="text-base font-bold text-slate-900 dark:text-white">
+                        Knockout bracket not seeded yet
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                        Complete the Group Stage matches and run Auto-Progression in Manage to seed
+                        the Top 2 clubs from Groups A–D.
+                      </p>
+                      {isHost && (
+                        <div className="pt-1">
+                          <Button size="sm" variant="primary" onClick={() => setTab('manage')}>
+                            Open Manage Terminal
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                    <div className="space-y-3.5">
+                      <div className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 px-1">
+                        Left Bracket
+                      </div>
+                      {leftMatches.map((m, i) => renderBracketVisualCard(m, i + 1))}
+                    </div>
+                    <div className="space-y-3.5">
+                      <div className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 px-1">
+                        Right Bracket
+                      </div>
+                      {rightMatches.map((m, i) => renderBracketVisualCard(m, half + i + 1))}
+                    </div>
+                  </div>
+                );
+              })()
+            )}
+
+            {/* Full Expandable Knockout 2-Leg Fixtures */}
+            {bracketStageMatches.length > 0 && (
+              <div className="space-y-3.5 pt-4 border-t border-slate-200/80 dark:border-white/10">
+                <h3 className="text-base font-black tracking-tight text-slate-900 dark:text-white px-1">
+                  Knockout 2-Leg Fixtures ({bracketStageMatches.length})
+                </h3>
+                <div className="space-y-4">
+                  {bracketStageMatches.map((m) => (
+                    <ClubTieMatchCard
+                      key={m.id}
+                      match={m}
+                      resultUploadAuthority={selectedTournament.resultUploadAuthority}
+                      currentUid={authUser?.uid}
+                      canActAsAdminOrRef={canActAsAdminOrRef}
+                      onCopyMatchCode={(code) => handleCopy(code, 'Match ID')}
+                      onReportLeg={reportPlayerLeg}
+                      onConfirmOrDisputeLeg={confirmOrDisputePlayerLeg}
+                      onResolveLegAsAdmin={resolvePlayerLegAsAdmin}
+                      onOpenAggregateModal={(target, mode) =>
+                        setReportTarget({ match: target, mode })
+                      }
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* TAB 3: CLUBS (Approvals + Club Squads with Earned Player Pts)  */}
+        {/* ============================================================== */}
+        {!detailLoading && tab === 'clubs' && (
+          <div className="space-y-6">
+            {/* Pending Club Approval Queue (Admin only) */}
+            {isHost && pendingRegs.length > 0 && (
+              <div className="nm-flat rounded-[26px] p-5 space-y-3.5 border border-amber-400/50 dark:border-amber-400/30">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-black tracking-tight text-amber-800 dark:text-amber-300">
+                    Pending Club Approval Queue ({pendingRegs.length})
+                  </h3>
+                  <StatusBadge tone="amber">Action Required</StatusBadge>
+                </div>
+                <div className="space-y-2.5">
+                  {pendingRegs.map((reg) => {
+                    const preset = getClubPreset(reg.clubId);
+                    return (
+                      <div
+                        key={reg.id}
+                        className="nm-inset rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3">
+                          <ClubCrest
+                            clubId={reg.clubId}
+                            shortCode={preset.shortCode}
+                            accentColor={preset.accentColor}
+                            size="sm"
+                          />
+                          <div>
+                            <div className="text-sm font-bold text-slate-900 dark:text-white">
+                              {reg.inGameName}
+                            </div>
+                            <div className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                              {reg.inGameUID} · AVG OVR {reg.ovr}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="xs"
+                            variant="primary"
+                            onClick={() =>
+                              decideRegistration(selectedTournament, reg, 'APPROVED')
+                            }
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            Approve Club
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="danger"
+                            onClick={() =>
+                              decideRegistration(selectedTournament, reg, 'REJECTED')
+                            }
+                          >
+                            Reject
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Sub-toggle: Club Squads vs Individual Player Points */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="nm-inset rounded-2xl p-1.5 inline-flex gap-1">
+                <button
+                  type="button"
+                  onClick={() => setClubsSubTab('rosters')}
+                  className={`min-h-[40px] px-4 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-all ${
+                    clubsSubTab === 'rosters'
+                      ? 'bg-slate-900 dark:bg-gradient-to-r dark:from-[#ff7a45] dark:to-[#ec4899] text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                  }`}
+                >
+                  Clubs & Player Points ({visibleClubs.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setClubsSubTab('leaderboard')}
+                  className={`min-h-[40px] px-4 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-all ${
+                    clubsSubTab === 'leaderboard'
+                      ? 'bg-slate-900 dark:bg-gradient-to-r dark:from-[#ff7a45] dark:to-[#ec4899] text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                  }`}
+                >
+                  Player Points Table ({playerStandings.length})
+                </button>
+              </div>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Individual scoring: 3 pts Leg Win · 1 pt Draw
+              </span>
+            </div>
+
+            {clubsSubTab === 'rosters' ? (
+              visibleClubs.length === 0 ? (
+                <div className="nm-flat rounded-[26px] p-10 text-center space-y-2">
+                  <Users className="w-7 h-7 text-slate-400 mx-auto" />
+                  <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                    No approved clubs enrolled yet
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Approved clubs and their squad players&apos; earned tournament points will appear
+                    here.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {visibleClubs.map((club) => {
+                    const preset = getClubPreset(club.clubId);
+                    const squadPlayers = leagueState.players
+                      .filter((p) => p.clubId === club.clubId)
+                      .sort((a, b) => {
+                        const ptsA = playerStandingById[a.id]?.points ?? 0;
+                        const ptsB = playerStandingById[b.id]?.points ?? 0;
+                        return ptsB - ptsA || b.ovr - a.ovr;
+                      });
+
+                    const matchClubPlayers = playerStandings.filter(
+                      (ps) =>
+                        ps.clubId === club.clubId &&
+                        !squadPlayers.some((sp) => sp.id === ps.playerId)
+                    );
+
+                    const totalClubPlayerPts = [
+                      ...squadPlayers.map((p) => playerStandingById[p.id]?.points ?? 0),
+                      ...matchClubPlayers.map((p) => p.points),
+                    ].reduce((sum, v) => sum + v, 0);
+
+                    const isOpen = expandedClubId === club.clubId || visibleClubs.length <= 4;
+
+                    return (
+                      <div key={club.clubId} className="nm-flat rounded-[24px] p-5 space-y-3.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedClubId((prev) =>
+                              prev === club.clubId ? null : club.clubId
+                            )
+                          }
+                          className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <ClubCrest
+                              clubId={club.clubId}
+                              shortCode={club.shortCode}
+                              accentColor={preset.accentColor}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-sm font-black text-slate-900 dark:text-white truncate">
+                                {club.clubName}
+                              </div>
+                              <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                                <span className="font-mono">OVR {club.ovr}</span>
+                                {club.groupName && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-bold text-indigo-600 dark:text-[#ff7a45]">
+                                      Group {club.groupName}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            <div className="text-right">
+                              <div className="text-sm font-mono font-black tabular-nums text-indigo-600 dark:text-[#ff7a45]">
+                                {totalClubPlayerPts}
+                              </div>
+                              <div className="text-[10px] font-semibold text-slate-400">
+                                Player Pts
+                              </div>
+                            </div>
+                            {isOpen ? (
+                              <ChevronUp className="w-4 h-4 text-slate-400" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 text-slate-400" />
+                            )}
+                          </div>
+                        </button>
+
+                        {isOpen && (
+                          <div className="pt-3 border-t border-slate-200/80 dark:border-white/10 space-y-1.5">
+                            <div className="grid grid-cols-[1fr_auto_auto_auto] gap-2 px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              <span>Player</span>
+                              <span className="text-center w-16">P (W-D-L)</span>
+                              <span className="text-center w-11">Goals</span>
+                              <span className="text-right w-10">PTS</span>
+                            </div>
+
+                            {squadPlayers.map((p) => {
+                              const st = playerStandingById[p.id];
+                              return (
+                                <div
+                                  key={p.id}
+                                  className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-2 px-3 py-2.5 rounded-xl nm-inset text-xs tabular-nums"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="font-bold text-slate-900 dark:text-white truncate">
+                                      {p.name}
+                                    </div>
+                                    <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                                      OVR {p.ovr}
+                                    </div>
+                                  </div>
+                                  <span className="text-[11px] font-mono text-slate-600 dark:text-slate-300 text-center w-16">
+                                    {st ? `${st.played} (${st.won}-${st.drawn}-${st.lost})` : '0 (0-0-0)'}
+                                  </span>
+                                  <span className="text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-200 text-center w-11">
+                                    {st ? `${st.gf}:${st.ga}` : '0:0'}
+                                  </span>
+                                  <span className="font-mono text-sm font-black text-indigo-600 dark:text-[#ff7a45] text-right w-10">
+                                    {st?.points ?? 0}
+                                  </span>
+                                </div>
+                              );
+                            })}
+
+                            {matchClubPlayers.map((st) => (
+                              <div
+                                key={st.playerId}
+                                className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-2 px-3 py-2.5 rounded-xl nm-inset text-xs tabular-nums"
+                              >
+                                <span className="font-bold text-slate-900 dark:text-white truncate">
+                                  {st.playerName}
+                                </span>
+                                <span className="text-[11px] font-mono text-slate-600 dark:text-slate-300 text-center w-16">
+                                  {st.played} ({st.won}-{st.drawn}-{st.lost})
+                                </span>
+                                <span className="text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-200 text-center w-11">
+                                  {st.gf}:{st.ga}
+                                </span>
+                                <span className="font-mono text-sm font-black text-indigo-600 dark:text-[#ff7a45] text-right w-10">
+                                  {st.points}
+                                </span>
+                              </div>
+                            ))}
+
+                            {squadPlayers.length === 0 && matchClubPlayers.length === 0 && (
+                              <div className="text-xs text-slate-500 dark:text-slate-400 px-2 py-2">
+                                No squad players registered in this club yet.
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            ) : (
+              /* Individual Player Points Leaderboard */
+              <div className="nm-flat rounded-[26px] overflow-hidden">
+                {playerStandings.length === 0 ? (
+                  <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                    Individual player points will appear here once 2-leg matches are played.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse min-w-[540px]">
+                      <thead>
+                        <tr className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200/80 dark:border-white/10 bg-slate-100/60 dark:bg-white/[0.02]">
+                          <th className="py-3 px-5">Pos</th>
+                          <th className="py-3 px-3">Player</th>
+                          <th className="py-3 px-3">Club</th>
+                          <th className="py-3 px-2.5 text-center">P</th>
+                          <th className="py-3 px-2.5 text-center">W</th>
+                          <th className="py-3 px-2.5 text-center">D</th>
+                          <th className="py-3 px-2.5 text-center">L</th>
+                          <th className="py-3 px-2.5 text-center">GF</th>
+                          <th className="py-3 px-2.5 text-center">GD</th>
+                          <th className="py-3 px-5 text-right">PTS</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200/70 dark:divide-white/[0.06] text-xs tabular-nums">
+                        {playerStandings.map((ps, idx) => (
+                          <tr
+                            key={ps.playerId}
+                            className="hover:bg-slate-200/40 dark:hover:bg-white/[0.03] transition-colors"
+                          >
+                            <td className="py-3 px-5 font-mono font-bold text-slate-400">
+                              {String(idx + 1).padStart(2, '0')}
+                            </td>
+                            <td className="py-3 px-3 font-bold text-slate-900 dark:text-white">
+                              {ps.playerName}
+                            </td>
+                            <td className="py-3 px-3 font-semibold text-slate-600 dark:text-slate-300">
+                              {ps.clubName}
+                            </td>
+                            <td className="py-3 px-2.5 text-center font-mono text-slate-600 dark:text-slate-300">
+                              {ps.played}
+                            </td>
+                            <td className="py-3 px-2.5 text-center font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                              {ps.won}
+                            </td>
+                            <td className="py-3 px-2.5 text-center font-mono text-slate-500">
+                              {ps.drawn}
+                            </td>
+                            <td className="py-3 px-2.5 text-center font-mono font-bold text-rose-600 dark:text-rose-400">
+                              {ps.lost}
+                            </td>
+                            <td className="py-3 px-2.5 text-center font-mono font-semibold text-slate-700 dark:text-slate-200">
+                              {ps.gf}
+                            </td>
+                            <td className="py-3 px-2.5 text-center font-mono font-semibold text-slate-700 dark:text-slate-200">
+                              {ps.gd > 0 ? `+${ps.gd}` : ps.gd}
+                            </td>
+                            <td className="py-3 px-5 text-right font-mono text-sm font-black text-indigo-600 dark:text-[#ff7a45]">
+                              {ps.points}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* TAB 4: RULES (Numbered Official Rules + Admin Editor)          */}
+        {/* ============================================================== */}
+        {!detailLoading && tab === 'rules' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+              <div>
+                <h2 className="text-xl font-black tracking-tight text-slate-900 dark:text-white">
+                  Official Tournament Rules
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Club-vs-Club {teamSize}v{teamSize} ·{' '}
+                  {legsPerPairing === 2 ? '2 Legs (Home & Away)' : '1 Leg'} ({matchesPerTie}{' '}
+                  matches per tie)
+                </p>
+              </div>
+              {isHost && !editingRules && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setDraftRules([...tournamentRules]);
+                    setEditingRules(true);
+                  }}
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  Edit Rules
+                </Button>
+              )}
+            </div>
+
+            {editingRules ? (
+              <div className="nm-flat rounded-[26px] p-5 space-y-3.5">
+                {draftRules.map((rule, idx) => (
+                  <div key={idx} className="flex items-start gap-2.5">
+                    <span className="mt-2.5 text-xs font-mono font-black text-indigo-600 dark:text-[#ff7a45] w-6">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <textarea
+                      rows={2}
+                      maxLength={240}
+                      value={rule}
+                      onChange={(e) => {
+                        const next = [...draftRules];
+                        next[idx] = e.target.value;
+                        setDraftRules(next);
+                      }}
+                      className="flex-1 p-3 rounded-xl nm-input text-xs resize-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setDraftRules((prev) => prev.filter((_, i) => i !== idx))}
+                      className="mt-2 p-2 rounded-xl text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                      aria-label="Remove rule"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    disabled={draftRules.length >= 20}
+                    onClick={() => setDraftRules((prev) => [...prev, ''])}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Rule
+                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button size="xs" variant="outline" onClick={() => setEditingRules(false)}>
+                      Cancel
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      disabled={savingMeta}
+                      onClick={handleSaveRules}
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      Save Rules
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {tournamentRules.map((rule, idx) => (
+                  <div
+                    key={idx}
+                    className="nm-flat rounded-[22px] p-4 sm:p-5 flex items-start gap-4"
+                  >
+                    <span className="w-9 h-9 rounded-xl bg-slate-900 dark:bg-[#ff7a45] text-white font-mono text-xs font-black flex items-center justify-center shrink-0">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <p className="text-sm font-medium text-slate-700 dark:text-slate-200 leading-relaxed pt-1.5">
+                      {rule}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* TAB 5: SUPPORT (Official Contact Channels + Admin Editor)      */}
+        {/* ============================================================== */}
+        {!detailLoading && tab === 'support' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+              <div>
+                <h2 className="text-xl font-black tracking-tight text-slate-900 dark:text-white">
+                  Tournament Support & Channels
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Official organizer links for fixture coordination and dispute desk
+                </p>
+              </div>
+              {isHost && !editingSupport && (
+                <Button size="sm" variant="secondary" onClick={() => setEditingSupport(true)}>
+                  <Edit3 className="w-3.5 h-3.5" />
+                  Edit Links
+                </Button>
+              )}
+            </div>
+
+            {editingSupport ? (
+              <div className="nm-flat rounded-[26px] p-5 space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="url"
+                    value={draftSupport.messengerLink}
+                    onChange={(e) =>
+                      setDraftSupport({ ...draftSupport, messengerLink: e.target.value })
+                    }
+                    placeholder="Facebook / Messenger Group URL"
+                    className="h-11 px-3.5 rounded-xl nm-input text-xs"
+                  />
+                  <input
+                    type="url"
+                    value={draftSupport.whatsappLink}
+                    onChange={(e) =>
+                      setDraftSupport({ ...draftSupport, whatsappLink: e.target.value })
+                    }
+                    placeholder="WhatsApp Group URL or Number"
+                    className="h-11 px-3.5 rounded-xl nm-input text-xs"
+                  />
+                  <input
+                    type="url"
+                    value={draftSupport.discordLink}
+                    onChange={(e) =>
+                      setDraftSupport({ ...draftSupport, discordLink: e.target.value })
+                    }
+                    placeholder="Discord Server URL"
+                    className="h-11 px-3.5 rounded-xl nm-input text-xs"
+                  />
+                  <input
+                    type="url"
+                    value={draftSupport.telegramLink}
+                    onChange={(e) =>
+                      setDraftSupport({ ...draftSupport, telegramLink: e.target.value })
+                    }
+                    placeholder="Telegram Channel URL"
+                    className="h-11 px-3.5 rounded-xl nm-input text-xs"
+                  />
+                  <input
+                    type="url"
+                    value={draftSupport.otherSocialLink}
+                    onChange={(e) =>
+                      setDraftSupport({ ...draftSupport, otherSocialLink: e.target.value })
+                    }
+                    placeholder="Other Official Link"
+                    className="h-11 px-3.5 rounded-xl nm-input text-xs sm:col-span-2"
+                  />
+                </div>
+                <textarea
+                  rows={3}
+                  maxLength={300}
+                  value={draftSupport.supportNotice}
+                  onChange={(e) =>
+                    setDraftSupport({ ...draftSupport, supportNotice: e.target.value })
+                  }
+                  placeholder="Organizer support notice..."
+                  className="w-full p-3.5 rounded-xl nm-input text-xs resize-none"
+                />
+                <div className="flex justify-end gap-2">
+                  <Button size="xs" variant="outline" onClick={() => setEditingSupport(false)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    disabled={savingMeta}
+                    onClick={handleSaveSupport}
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    Save Support Info
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {selectedTournament.supportNotice && (
+                  <div className="nm-flat rounded-[22px] p-5 text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+                    {selectedTournament.supportNotice}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {[
+                    {
+                      label: 'Facebook / Messenger Group',
+                      href: selectedTournament.messengerLink,
+                      tone: 'from-blue-600 to-sky-500',
+                    },
+                    {
+                      label: 'WhatsApp Community',
+                      href: formatWhatsAppHref(selectedTournament.whatsappLink),
+                      tone: 'from-emerald-600 to-teal-500',
+                    },
+                    {
+                      label: 'Discord Arena Server',
+                      href: selectedTournament.discordLink,
+                      tone: 'from-indigo-600 to-violet-600',
+                    },
+                    {
+                      label: 'Telegram Updates',
+                      href: selectedTournament.telegramLink,
+                      tone: 'from-sky-500 to-cyan-500',
+                    },
+                    {
+                      label: 'Official Portal Link',
+                      href: selectedTournament.otherSocialLink,
+                      tone: 'from-amber-500 to-orange-500',
+                    },
+                  ]
+                    .filter((item) => Boolean(item.href))
+                    .map((item) => (
+                      <a
+                        key={item.label}
+                        href={item.href!}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={`rounded-2xl p-5 bg-gradient-to-r ${item.tone} text-white flex items-center justify-between gap-3 shadow-md hover:opacity-95 transition-opacity`}
+                      >
+                        <div>
+                          <div className="text-[11px] font-semibold opacity-90">
+                            Official Channel
+                          </div>
+                          <div className="text-sm font-black tracking-tight mt-0.5">
+                            {item.label}
+                          </div>
+                        </div>
+                        <ExternalLink className="w-5 h-5 shrink-0" />
+                      </a>
+                    ))}
+                </div>
+
+                {!selectedTournament.messengerLink &&
+                  !selectedTournament.whatsappLink &&
+                  !selectedTournament.discordLink &&
+                  !selectedTournament.telegramLink &&
+                  !selectedTournament.otherSocialLink && (
+                    <div className="nm-flat rounded-[24px] p-10 text-center space-y-1.5">
+                      <HelpCircle className="w-7 h-7 text-slate-400 mx-auto" />
+                      <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                        No external support channels linked yet
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Reach out to organizer{' '}
+                        <strong className="text-slate-800 dark:text-white">
+                          {selectedTournament.organizerName}
+                        </strong>{' '}
+                        for match scheduling and assistance.
+                      </p>
+                    </div>
+                  )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* TAB 6: MANAGE (Dual-Theme Tournament Command - Admin Only)     */}
+        {/* ============================================================== */}
+        {!detailLoading && tab === 'manage' && isHost && (
+          <TournamentCommandPanel
+            tournament={selectedTournament}
+            registrations={selectedRegistrations}
+            matches={selectedMatches}
+            onAutoProgress={() => autoProgressStage(selectedTournament)}
+            onAutoGroupSetup={() => autoSetupGroups(selectedTournament)}
+            onAutoMatchDeploy={() => deployGroupMatches(selectedTournament)}
+            onManualGroupAssign={(regId, grp) =>
+              assignClubGroupManual(selectedTournament, regId, grp)
+            }
+            onManualMatchDeploy={(input) => deployManualClubMatch(selectedTournament, input)}
+            onUpdateUploadAuthority={async (authority) => {
+              await updateTournamentConfig(selectedTournament, {
+                resultUploadAuthority: authority,
+              });
+            }}
+            onEmergencyReset={async () => {
+              await resetTournamentEmergency(selectedTournament);
+            }}
+            onDeleteTournament={async () => {
+              await removeTournament(selectedTournament);
+              closeTournamentHub();
+            }}
+            onCopyInviteKey={(key) => handleCopy(key, 'Invite Key')}
+          />
         )}
       </div>
 
-      <PlayerInfoModal player={selectedPlayer} onClose={() => setSelectedPlayer(null)} />
-      <ScoreReportModal
-        match={reportTarget?.match || null}
-        mode={reportTarget?.mode || 'report'}
-        onClose={() => setReportTarget(null)}
-        onSubmit={async (hs, as, penUid, proof) => {
-          if (!reportTarget) return;
-          if (reportTarget.mode === 'admin_resolve') {
-            await resolveDisputeAsHost(reportTarget.match, hs, as, penUid);
-          } else {
-            await submitMatchReport(reportTarget.match, hs, as, penUid, proof);
-          }
-        }}
-      />
-    </div>
+      {/* Aggregate Admin Override / Legacy Score Modal */}
+      {reportTarget && (
+        <ScoreReportModal
+          match={reportTarget.match}
+          mode={reportTarget.mode === 'resolve' ? 'admin_resolve' : 'report'}
+          onClose={() => setReportTarget(null)}
+          onSubmit={async (hs, as, penUid, proof) => {
+            if (reportTarget.mode === 'resolve') {
+              await resolveDisputeAsHost(reportTarget.match, hs, as, penUid);
+            } else {
+              await submitMatchReport(reportTarget.match, hs, as, penUid, proof);
+            }
+            setReportTarget(null);
+          }}
+        />
+      )}
+    </section>
   );
 }

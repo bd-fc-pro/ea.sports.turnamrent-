@@ -668,7 +668,7 @@ export function AdminPanelView({
                             const isCap = homeClub?.captainId === p.id;
                             return (
                               <option key={p.id} value={p.id}>
-                                {p.name} ({p.position}) {isCap ? '[C · +$2.25M]' : '(+$1.5M)'}
+                                {p.name} ({p.ovr} OVR) {isCap ? '[C · +$2.25M]' : '(+$1.5M)'}
                               </option>
                             );
                           })}
@@ -706,7 +706,7 @@ export function AdminPanelView({
                             const isCap = awayClub?.captainId === p.id;
                             return (
                               <option key={p.id} value={p.id}>
-                                {p.name} ({p.position}) {isCap ? '[C · +$2.25M]' : '(+$1.5M)'}
+                                {p.name} ({p.ovr} OVR) {isCap ? '[C · +$2.25M]' : '(+$1.5M)'}
                               </option>
                             );
                           })}

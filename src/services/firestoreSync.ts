@@ -1,14 +1,21 @@
 import {
   collection,
   doc,
+  DocumentData,
+  documentId,
+  DocumentSnapshot,
   Firestore,
   getDoc,
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
+  Query,
+  QuerySnapshot,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
@@ -134,14 +141,31 @@ async function loadSubcollection<T>(
   sub: LeagueSubcollectionKey
 ): Promise<T[]> {
   const subPath = `leagues/${leagueId}/${sub}`;
+  const pageSize = 100;
+  const collected: T[] = [];
+  let cursorDoc: DocumentSnapshot<DocumentData> | null = null;
   try {
-    const q = query(
-      collection(targetDb, 'leagues', leagueId, sub),
-      where('ownerId', '==', uid),
-      limit(250)
-    );
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...d.data() } as T));
+    while (true) {
+      const q: Query<DocumentData> = cursorDoc
+        ? query(
+            collection(targetDb, 'leagues', leagueId, sub),
+            where('ownerId', '==', uid),
+            orderBy(documentId()),
+            startAfter(cursorDoc),
+            limit(pageSize)
+          )
+        : query(
+            collection(targetDb, 'leagues', leagueId, sub),
+            where('ownerId', '==', uid),
+            orderBy(documentId()),
+            limit(pageSize)
+          );
+      const snap: QuerySnapshot<DocumentData> = await getDocs(q);
+      snap.docs.forEach((d) => collected.push({ id: d.id, ...d.data() } as T));
+      if (snap.docs.length < pageSize) break;
+      cursorDoc = snap.docs[snap.docs.length - 1];
+    }
+    return collected;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, subPath);
   }
@@ -401,7 +425,7 @@ function buildNewsPayload(uid: string, item: NewsItem) {
 async function commitChunked(
   targetDb: Firestore,
   ops: Array<(batch: ReturnType<typeof writeBatch>) => void>,
-  chunkSize = 5
+  chunkSize = 200
 ): Promise<void> {
   for (let i = 0; i < ops.length; i += chunkSize) {
     const batch = writeBatch(targetDb);
@@ -466,15 +490,15 @@ export async function saveFullLeagueToCloud(
         const q = query(
           collection(targetDb, 'leagues', leagueId, sub),
           where('ownerId', '==', uid),
-          limit(150)
+          limit(200)
         );
         const snap = await getDocs(q);
         if (snap.empty) break;
         const deleteOps = snap.docs.map((d) => (batch: ReturnType<typeof writeBatch>) => {
           batch.delete(d.ref);
         });
-        await commitChunked(targetDb, deleteOps, 5);
-        if (snap.size < 150) break;
+        await commitChunked(targetDb, deleteOps, 200);
+        if (snap.size < 200) break;
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, subPath);
@@ -486,7 +510,7 @@ export async function saveFullLeagueToCloud(
     ops: Array<(batch: ReturnType<typeof writeBatch>) => void>
   ) => {
     try {
-      await commitChunked(targetDb, ops, 5);
+      await commitChunked(targetDb, ops, 200);
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `leagues/${leagueId}/${sub}`);
     }
@@ -783,7 +807,7 @@ export async function syncDemoPlayersBatch(
       })
     );
 
-    await commitChunked(targetDb, ops, 12);
+    await commitChunked(targetDb, ops, 200);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `leagues/${leagueId}/players`);
   }
@@ -850,6 +874,7 @@ export async function syncTransferExecution(
     player: Player;
     updatedOffers?: TransferOffer[];
     newsItem?: NewsItem;
+    soldAuctionId?: string;
     nextRevisions: LeagueRevisions;
   },
   targetDb: Firestore = primaryDb
@@ -904,6 +929,13 @@ export async function syncTransferExecution(
       batch.set(doc(targetDb, 'leagues', leagueId, 'news', sanitizeId(params.newsItem.id)), {
         ...buildNewsPayload(uid, params.newsItem),
         createdAt: serverTimestamp(),
+      });
+    }
+
+    if (params.soldAuctionId && targetDb === primaryDb) {
+      batch.update(doc(primaryDb, 'auctions', sanitizeId(params.soldAuctionId)), {
+        status: 'SOLD',
+        updatedAt: serverTimestamp(),
       });
     }
 
@@ -1066,7 +1098,7 @@ export async function syncMatchResult(
       })
     );
 
-    await commitChunked(targetDb, ops, 5);
+    await commitChunked(targetDb, ops, 200);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `leagues/${leagueId}/matches/${params.match.id}`);
   }

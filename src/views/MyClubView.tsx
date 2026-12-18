@@ -19,8 +19,9 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { NavTab, Player, Position } from '../types/league';
+import { NavTab, Player } from '../types/league';
 import { useLeague } from '../context/LeagueContext';
+import { useTournaments } from '../context/TournamentContext';
 import {
   formatMoney,
   getClubBenchIds,
@@ -39,7 +40,13 @@ import { Button, ModalShell, StatusBadge, SurfaceCard } from '../components/ui/P
 import { ClubBrandAsset, getClubBrandAsset } from '../data/clubBranding';
 import PITCH_IMG from '../assets/images/tactical_pitch_bg_1796960864719.jpg';
 
-function ClubBannerBackdrop({ brand }: { brand: ClubBrandAsset | null }) {
+function ClubBannerBackdrop({
+  brand,
+  animated = false,
+}: {
+  brand: ClubBrandAsset | null;
+  animated?: boolean;
+}) {
   const stripeClass = brand?.bannerStripeClass || 'bg-white/15';
   const patternType = brand?.patternType || 'diagonal';
 
@@ -75,6 +82,19 @@ function ClubBannerBackdrop({ brand }: { brand: ClubBrandAsset | null }) {
         </>
       )}
 
+      {animated && (
+        <>
+          <div
+            aria-hidden="true"
+            className="club-banner-aura absolute -inset-4 pointer-events-none"
+          />
+          <div
+            aria-hidden="true"
+            className="club-banner-sheen absolute inset-y-0 -left-1/3 w-1/2 pointer-events-none"
+          />
+        </>
+      )}
+
       {brand?.logoUrl && (
         <img
           src={brand.logoUrl}
@@ -82,7 +102,9 @@ function ClubBannerBackdrop({ brand }: { brand: ClubBrandAsset | null }) {
           aria-hidden="true"
           referrerPolicy="no-referrer"
           loading="lazy"
-          className="absolute -right-5 -bottom-6 w-32 h-32 object-contain opacity-[0.16] group-hover:opacity-25 group-hover:scale-105 transition-all duration-300 pointer-events-none select-none"
+          className={`absolute -right-5 -bottom-6 w-32 h-32 object-contain opacity-[0.16] group-hover:opacity-30 group-hover:scale-110 transition-all duration-300 pointer-events-none select-none ${
+            animated ? 'club-banner-crest-float' : ''
+          }`}
         />
       )}
 
@@ -149,6 +171,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
     quickReleasePlayer,
     respondToOffer,
   } = useLeague();
+  const { playerTournamentStatsMap } = useTournaments();
 
   const [enteredClubId, setEnteredClubId] = useState<string | null>(null);
   const [selectedClubId, setSelectedClubId] = useState<string>(userClub.id);
@@ -171,7 +194,6 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
   const [signInName, setSignInName] = useState<string>(
     userProfile?.inGameName || authUser?.displayName || ''
   );
-  const [signInPosition, setSignInPosition] = useState<Position>('ATT');
   const [signInOvr, setSignInOvr] = useState<number>(userProfile?.ovr || 104);
   const [signInSlot, setSignInSlot] = useState<'AUTO' | 'ACTIVE' | 'BENCH'>('AUTO');
 
@@ -274,7 +296,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
     signIntoClubAsPlayer({
       clubId: displayedClub.id,
       name: signInName,
-      position: signInPosition,
+      position: 'ATT',
       ovr: signInOvr,
       nationality: 'BD',
       slotPreference: signInSlot,
@@ -410,7 +432,9 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                   const rosterCount = getClubSquadCount(club);
                   const activeCount = club.activePlayerIds.length;
                   const clubBenchCount = getClubBenchIds(club).length;
-                  const clubMeta = CLUB_GROUP_MAP[club.id];
+                  const winRate =
+                    club.played > 0 ? Math.round((club.won / club.played) * 100) : 0;
+                  const goalDiff = club.gf - club.ga;
                   const brand = getClubBrandAsset(club.id);
                   const clubCaptain = club.captainId
                     ? state.players.find((p) => p.id === club.captainId)
@@ -442,16 +466,16 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                       {/* Top Official Club Broadcast Banner */}
                       <div>
                         <div
-                          className={`relative h-36 w-full bg-gradient-to-br ${
+                          className={`club-banner-animated relative h-36 w-full bg-gradient-to-br ${
                             brand?.bannerGradient || 'from-slate-800 via-indigo-900 to-slate-950'
                           } overflow-hidden px-4 pt-3.5 pb-4 flex flex-col justify-between`}
                         >
-                          <ClubBannerBackdrop brand={brand} />
+                          <ClubBannerBackdrop brand={brand} animated />
 
                           {/* Unboxed Broadcast Kicker & Ownership Status */}
                           <div className="relative z-10 flex items-center justify-between gap-2 text-[10px] leading-none">
                             <span className="font-bold uppercase tracking-[0.14em] text-white/90 truncate drop-shadow-sm">
-                              {brand?.leagueShort || clubMeta?.leagueLabel || club.city} · {club.shortCode}
+                              BD FC
                             </span>
                             <span
                               className={`shrink-0 font-black uppercase tracking-[0.14em] drop-shadow-sm ${
@@ -480,9 +504,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                                 {club.name}
                               </h3>
                               <p className="text-[11px] font-medium text-white/80 truncate mt-0.5">
-                                {brand?.stadium || club.city}
-                                <span aria-hidden="true"> · </span>
-                                {brand?.nickname || club.city}
+                                Manager: {club.managerName || 'Unassigned'}
                               </p>
                             </div>
                           </div>
@@ -493,10 +515,15 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                           <div className="grid grid-cols-2 pb-3.5 border-b border-slate-100 dark:border-white/[0.08]">
                             <div className="pr-3">
                               <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                Club Budget
+                                Win Rate
                               </div>
-                              <div className="font-mono text-lg font-black text-emerald-600 dark:text-emerald-400 tabular-nums leading-tight mt-0.5">
-                                {formatMoney(club.budget)}
+                              <div className="flex items-baseline gap-1.5 mt-0.5">
+                                <span className="font-mono text-lg font-black text-emerald-600 dark:text-emerald-400 tabular-nums leading-tight">
+                                  {winRate}%
+                                </span>
+                                <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 tabular-nums">
+                                  {club.played} MP
+                                </span>
                               </div>
                             </div>
                             <div className="pl-3 border-l border-slate-100 dark:border-white/[0.08]">
@@ -514,42 +541,89 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                             </div>
                           </div>
 
-                          <div className="space-y-1.5">
+                          <div className="space-y-2">
+                            <div className="grid grid-cols-3 gap-2 text-center">
+                              <div className="rounded-xl bg-slate-50 dark:bg-white/[0.04] py-1.5 px-1 border border-slate-100 dark:border-white/[0.06]">
+                                <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                                  Goals
+                                </div>
+                                <div className="font-mono text-sm font-black text-slate-900 dark:text-white tabular-nums">
+                                  {club.gf}
+                                </div>
+                              </div>
+                              <div className="rounded-xl bg-slate-50 dark:bg-white/[0.04] py-1.5 px-1 border border-slate-100 dark:border-white/[0.06]">
+                                <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                                  GD
+                                </div>
+                                <div
+                                  className={`font-mono text-sm font-black tabular-nums ${
+                                    goalDiff > 0
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : goalDiff < 0
+                                      ? 'text-rose-600 dark:text-rose-400'
+                                      : 'text-slate-700 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {goalDiff > 0 ? `+${goalDiff}` : goalDiff}
+                                </div>
+                              </div>
+                              <div className="rounded-xl bg-slate-50 dark:bg-white/[0.04] py-1.5 px-1 border border-slate-100 dark:border-white/[0.06]">
+                                <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                                  Points
+                                </div>
+                                <div className="font-mono text-sm font-black text-indigo-600 dark:text-amber-300 tabular-nums">
+                                  {club.points}
+                                </div>
+                              </div>
+                            </div>
                             <div
-                              className="grid grid-cols-7 gap-1.5"
-                              aria-label={`${rosterCount} of ${MAX_SQUAD_SIZE} players signed`}
+                              className="grid grid-cols-10 gap-1"
+                              aria-label={`Win rate ${winRate}%`}
                             >
-                              {Array.from({ length: MAX_SQUAD_SIZE }).map((_, slotIdx) => {
-                                const isFilled = slotIdx < rosterCount;
-                                const isBenchSlot = slotIdx >= MAX_ACTIVE_SIZE;
+                              {Array.from({ length: 10 }).map((_, segIdx) => {
+                                const filled = segIdx < Math.round(winRate / 10);
                                 return (
                                   <span
-                                    key={slotIdx}
-                                    className={`h-2 rounded-full transition-colors ${
-                                      isFilled
-                                        ? isBenchSlot
-                                          ? 'bg-sky-500 dark:bg-sky-400'
-                                          : 'bg-emerald-500 dark:bg-emerald-400'
+                                    key={segIdx}
+                                    className={`h-1.5 rounded-full transition-colors ${
+                                      filled
+                                        ? 'bg-emerald-500 dark:bg-emerald-400'
                                         : 'bg-slate-200/90 dark:bg-white/10'
                                     }`}
                                   />
                                 );
                               })}
                             </div>
-                            <div className="flex items-center justify-between text-[10px] font-medium text-slate-400 dark:text-slate-500">
-                              <span>5 Active Starters</span>
-                              <span>2 Bench</span>
-                            </div>
                           </div>
 
                           <div className="pt-2.5 border-t border-slate-100 dark:border-white/[0.08] space-y-1.5 text-xs">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-slate-500 dark:text-slate-400 font-medium shrink-0">
-                                Manager
+                                Record
                               </span>
-                              <span className="font-bold text-slate-900 dark:text-slate-100 truncate">
-                                {club.ownerUid ? club.managerName : 'Available'}
-                              </span>
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                                  {club.won}W · {club.drawn}D · {club.lost}L
+                                </span>
+                                {club.form.length > 0 && (
+                                  <span className="inline-flex items-center gap-0.5 shrink-0">
+                                    {club.form.slice(-3).map((res, idx) => (
+                                      <span
+                                        key={idx}
+                                        className={`w-4 h-4 rounded text-[9px] font-black inline-flex items-center justify-center ${
+                                          res === 'W'
+                                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                            : res === 'D'
+                                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                                            : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                        }`}
+                                      >
+                                        {res}
+                                      </span>
+                                    ))}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-slate-500 dark:text-slate-400 font-medium shrink-0">
@@ -716,7 +790,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                       {currentCaptain && (
                         <span className="inline-flex items-center gap-1 font-bold text-amber-300">
                           <Crown className="w-3.5 h-3.5" />
-                          Captain: {currentCaptain.name} ({currentCaptain.ovr} {currentCaptain.position})
+                          Captain: {currentCaptain.name} ({currentCaptain.ovr} OVR)
                         </span>
                       )}
                     </div>
@@ -818,7 +892,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                       >
                         {squadPlayers.map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.shortName} ({p.ovr} {p.position})
+                            {p.shortName} ({p.ovr} OVR)
                           </option>
                         ))}
                       </select>
@@ -878,7 +952,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                       </div>
                       <div>
                         <div className="text-sm font-black text-slate-900 dark:text-white">
-                          Signed In: {userSignedInThisClub.name} ({userSignedInThisClub.ovr} {userSignedInThisClub.position})
+                          Signed In: {userSignedInThisClub.name} ({userSignedInThisClub.ovr} OVR)
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400">
                           Active in {displayedClub.name}’s {MAX_SQUAD_SIZE}-player squad.
@@ -896,7 +970,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                     onSubmit={handleClubSignInSubmit}
                     className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end"
                   >
-                    <div className="lg:col-span-4 space-y-1">
+                    <div className="lg:col-span-5 space-y-1">
                       <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
                         Player In-Game Name
                       </label>
@@ -912,21 +986,6 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                     </div>
                     <div className="lg:col-span-2 space-y-1">
                       <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Position
-                      </label>
-                      <select
-                        value={signInPosition}
-                        onChange={(e) => setSignInPosition(e.target.value as Position)}
-                        className="w-full h-11 px-3 rounded-xl nm-input text-xs font-bold cursor-pointer"
-                      >
-                        <option value="ATT">ATT</option>
-                        <option value="MID">MID</option>
-                        <option value="DEF">DEF</option>
-                        <option value="GK">GK</option>
-                      </select>
-                    </div>
-                    <div className="lg:col-span-2 space-y-1">
-                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
                         Team OVR
                       </label>
                       <input
@@ -938,7 +997,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                         className="w-full h-11 px-3 rounded-xl nm-input text-xs font-mono font-bold"
                       />
                     </div>
-                    <div className="lg:col-span-2 space-y-1">
+                    <div className="lg:col-span-3 space-y-1">
                       <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
                         Squad Role
                       </label>
@@ -980,9 +1039,18 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
               Starting 5 starters out of your {MAX_SQUAD_SIZE}-player squad. Captain [C] earns 1.5x goal value growth.
             </p>
           </div>
-          <StatusBadge tone="emerald">
-            {activePlayers.length}/{MAX_ACTIVE_SIZE} Active Starters
-          </StatusBadge>
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge tone="amber">
+              {squadPlayers.reduce(
+                (sum, p) => sum + (playerTournamentStatsMap[p.id]?.points ?? 0),
+                0
+              )}{' '}
+              Squad Cup Pts
+            </StatusBadge>
+            <StatusBadge tone="emerald">
+              {activePlayers.length}/{MAX_ACTIVE_SIZE} Active Starters
+            </StatusBadge>
+          </div>
         </div>
 
         <div className="relative rounded-[2.5rem] overflow-hidden border-2 border-white/50 dark:border-white/15 bg-[#12172b] p-5 sm:p-6 shadow-2xl">

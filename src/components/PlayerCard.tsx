@@ -1,9 +1,10 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Camera, Crown, Link2, Loader2, Tag, Trash2, Upload } from 'lucide-react';
-import { Club, Player, Position } from '../types/league';
+import { Club, Player } from '../types/league';
 import { formatMoney } from '../utils/leagueEngine';
 import { useLeague } from '../context/LeagueContext';
+import { useTournaments } from '../context/TournamentContext';
 import { processPlayerPortraitFile } from '../utils/imageUpload';
 import { ClubCrest } from './ClubCrest';
 import { Button, ModalShell } from './ui/Primitives';
@@ -20,26 +21,6 @@ interface PlayerCardProps {
 type StatTab = 'DEFENCE' | 'DISTRIBUTION' | 'ATTACK' | 'VALUE';
 
 const STAT_TABS: StatTab[] = ['DEFENCE', 'DISTRIBUTION', 'ATTACK', 'VALUE'];
-
-const POSITION_FULL_NAME: Record<Position, string> = {
-  ATT: 'Forward',
-  MID: 'Midfielder',
-  DEF: 'Defender',
-  GK: 'Goalkeeper',
-};
-
-const PITCH_DOT_COORDS: Record<Position, { cx: number; cy: number }> = {
-  ATT: { cx: 80, cy: 29 },
-  MID: { cx: 50, cy: 29 },
-  DEF: { cx: 24, cy: 29 },
-  GK: { cx: 10, cy: 29 },
-};
-
-function defaultTabForPosition(position: Position): StatTab {
-  if (position === 'ATT') return 'ATTACK';
-  if (position === 'MID') return 'DISTRIBUTION';
-  return 'DEFENCE';
-}
 
 function splitPlayerName(fullName: string, shortName: string): { upper: string; primary: string } {
   const parts = fullName.trim().split(/\s+/).filter(Boolean);
@@ -138,8 +119,11 @@ export function PlayerCard({
 }: PlayerCardProps) {
   const uid = useId().replace(/:/g, '');
   const { canManageTournaments, updatePlayerPhoto, pushToast } = useLeague();
+  const { playerTournamentStatsMap } = useTournaments();
+  const tournamentStats = playerTournamentStatsMap[player.id];
+  const earnedTournamentPts = tournamentStats?.points ?? 0;
 
-  const [activeTab, setActiveTab] = useState<StatTab>(() => defaultTabForPosition(player.position));
+  const [activeTab, setActiveTab] = useState<StatTab>('ATTACK');
   const [photoFailed, setPhotoFailed] = useState(false);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [urlInput, setUrlInput] = useState(player.photoUrl || '');
@@ -158,7 +142,6 @@ export function PlayerCard({
   );
 
   const delta = Math.round(player.marketValue - player.baseValue);
-  const dot = PITCH_DOT_COORDS[player.position];
   const kitAccent = club?.accentColor || '#2563eb';
   const showPhoto = Boolean(player.photoUrl && !photoFailed);
 
@@ -171,26 +154,9 @@ export function PlayerCard({
         ? Math.round(((player.marketValue - player.baseValue) / player.baseValue) * 100)
         : 0;
 
-    const attackRate =
-      player.position === 'ATT'
-        ? clampPct(player.ovr * 0.62 + player.goals * 4.5)
-        : player.position === 'MID'
-        ? clampPct(player.ovr * 0.52 + player.goals * 4)
-        : clampPct(player.ovr * 0.34 + player.goals * 3.5);
-
-    const passRating =
-      player.position === 'MID'
-        ? clampPct(player.ovr * 0.96)
-        : player.position === 'ATT'
-        ? clampPct(player.ovr * 0.87)
-        : clampPct(player.ovr * 0.84);
-
-    const defIndex =
-      player.position === 'DEF' || player.position === 'GK'
-        ? clampPct(player.ovr * 0.96)
-        : player.position === 'MID'
-        ? clampPct(player.ovr * 0.72)
-        : clampPct(player.ovr * 0.44);
+    const attackRate = clampPct(player.ovr * 0.6 + player.goals * 4.2);
+    const passRating = clampPct(player.ovr * 0.9);
+    const defIndex = clampPct(player.ovr * 0.84);
 
     const ovrPct = clampPct(player.ovr);
 
@@ -209,12 +175,9 @@ export function PlayerCard({
           },
         ],
         bottomStats: [
-          { value: padTwo(player.goals), label: 'season goals' },
-          { value: padTwo(player.matchesPlayed), label: 'matches played' },
-          {
-            value: delta >= 0 ? `+${formatMoney(delta)}` : `-${formatMoney(Math.abs(delta))}`,
-            label: 'value change',
-          },
+          { value: padTwo(earnedTournamentPts), label: 'cup points' },
+          { value: padTwo(player.goals + (tournamentStats?.gf ?? 0)), label: 'total goals' },
+          { value: padTwo(player.matchesPlayed + (tournamentStats?.played ?? 0)), label: 'matches played' },
         ],
       };
     }
@@ -246,7 +209,7 @@ export function PlayerCard({
         gauges: [
           {
             valueLabel: `${defIndex}%`,
-            caption: player.position === 'GK' ? 'save command' : 'duel strength',
+            caption: 'duel strength',
             percent: defIndex,
           },
           {
@@ -256,9 +219,9 @@ export function PlayerCard({
           },
         ],
         bottomStats: [
-          { value: player.position, label: 'pitch zone' },
+          { value: player.tier, label: 'card tier' },
           { value: padTwo(player.matchesPlayed), label: 'appearances' },
-          { value: isBench ? 'RES' : 'XI', label: isBench ? 'bench role' : 'active five' },
+          { value: isBench ? 'SUB' : 'ACT', label: isBench ? 'bench role' : 'active five' },
         ],
       };
     }
@@ -290,7 +253,7 @@ export function PlayerCard({
         },
       ],
     };
-  }, [activeTab, delta, isBench, isCaptain, player]);
+  }, [activeTab, earnedTournamentPts, isBench, isCaptain, player, tournamentStats?.gf, tournamentStats?.played]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -572,31 +535,12 @@ export function PlayerCard({
                 </h3>
               </div>
 
-              {/* Minimal Wireframe Pitch Mini-Map */}
-              <svg
-                viewBox="0 0 100 58"
-                className="w-[74px] h-[44px] sm:w-[84px] sm:h-[50px] shrink-0"
-                aria-label={`Position zone: ${POSITION_FULL_NAME[player.position]}`}
+              <span
+                className="text-[10px] font-mono font-bold uppercase tracking-widest text-sky-100/85 border border-white/20 bg-white/[0.06] px-2 py-1 rounded-md shrink-0"
+                title="Player Card Tier"
               >
-                <rect
-                  x="2"
-                  y="2"
-                  width="96"
-                  height="54"
-                  rx="2"
-                  fill="rgba(255,255,255,0.02)"
-                  stroke="rgba(255,255,255,0.24)"
-                  strokeWidth="1.2"
-                />
-                <line x1="50" y1="2" x2="50" y2="56" stroke="rgba(255,255,255,0.22)" strokeWidth="1" />
-                <circle cx="50" cy="29" r="9" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="1" />
-                <rect x="2" y="14" width="14" height="30" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="1" />
-                <rect x="84" y="14" width="14" height="30" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="1" />
-                <rect x="2" y="21" width="5" height="16" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
-                <rect x="93" y="21" width="5" height="16" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
-                <circle cx={dot.cx} cy={dot.cy} r="7" fill="#38bdf8" fillOpacity="0.25" />
-                <circle cx={dot.cx} cy={dot.cy} r="3" fill="#ffffff" />
-              </svg>
+                {player.tier}
+              </span>
             </div>
 
             {/* 3-Column Bio Strip */}
@@ -612,19 +556,22 @@ export function PlayerCard({
 
               <div className="min-w-0">
                 <div className="text-[9px] font-medium text-sky-200/60 lowercase tracking-wide">
-                  position
+                  squad role
                 </div>
                 <div className="text-[11px] sm:text-xs font-semibold text-white truncate mt-0.5">
-                  {POSITION_FULL_NAME[player.position]}
+                  {isCaptain ? 'Captain' : !club ? 'Free Agent' : isBench ? 'Bench Sub' : 'Active Starter'}
                 </div>
               </div>
 
               <div className="min-w-0">
                 <div className="text-[9px] font-medium text-sky-200/60 lowercase tracking-wide">
-                  market value
+                  earned cup pts
                 </div>
-                <div className="text-[11px] sm:text-xs font-semibold text-white tabular-nums truncate mt-0.5">
-                  {formatMoney(player.marketValue)}
+                <div className="text-[11px] sm:text-xs font-black text-amber-300 tabular-nums truncate mt-0.5">
+                  {earnedTournamentPts} PTS{' '}
+                  {tournamentStats && tournamentStats.played > 0
+                    ? `(${tournamentStats.won}W-${tournamentStats.drawn}D-${tournamentStats.lost}L)`
+                    : ''}
                 </div>
               </div>
             </div>

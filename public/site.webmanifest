@@ -1,0 +1,23 @@
+{
+  "name": "BD FC PRO — FC Mobile Esports League",
+  "short_name": "BD FC PRO",
+  "description": "Official BD FC PRO FC Mobile esports club league, 7-player squad manager, live player auctions, and competitive tournament arena.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#171828",
+  "theme_color": "#171828",
+  "icons": [
+    {
+      "src": "/icons/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

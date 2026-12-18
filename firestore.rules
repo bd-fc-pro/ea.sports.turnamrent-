@@ -49,8 +49,12 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
 
+    function userProfileData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
     function userProfileRole() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+      return userProfileData().role;
     }
 
     function isLeagueAdmin() {
@@ -120,9 +124,17 @@ service cloud.firestore {
     }
 
     // Master Gate: Single get() lookup on parent tournament workspace
+    function tournamentData(tournamentId) {
+      return get(/databases/$(database)/documents/tournaments/$(tournamentId)).data;
+    }
+
     function isTournamentCreator(tournamentId) {
       return isSignedIn() &&
-        get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.creatorUid == request.auth.uid;
+        tournamentData(tournamentId).creatorUid == request.auth.uid;
+    }
+
+    function isPublicTournament(tournamentId) {
+      return tournamentData(tournamentId).entryType == 'public';
     }
 
     // Master Gate: Single get() lookup on parent clubTie workspace
@@ -402,32 +414,43 @@ service cloud.firestore {
           'groupsInitialized', 'knockoutInitialized', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'shortCode', 'title', 'description', 'organizerName', 'creatorUid', 'format',
-          'competitionType', 'teamSize',
+          'id', 'shortCode', 'title', 'seasonLabel', 'description', 'organizerName', 'creatorUid', 'format',
+          'competitionType', 'teamSize', 'legsPerPairing',
           'maxSlots', 'entryType', 'inviteKey', 'prizePool', 'rewardSplit', 'status',
-          'messengerLink', 'whatsappLink', 'discordLink', 'telegramLink',
+          'resultUploadAuthority', 'rules',
+          'messengerLink', 'whatsappLink', 'discordLink', 'telegramLink', 'otherSocialLink', 'supportNotice',
           'registeredCount', 'groupsInitialized', 'knockoutInitialized',
           'championUid', 'championName', 'createdAt', 'updatedAt'
         ]) &&
         data.id == tournamentId && isValidId(data.id) &&
         data.shortCode is string && data.shortCode.size() >= 4 && data.shortCode.size() <= 16 && data.shortCode.matches('^[A-Z0-9\\-]+$') &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+        (!('seasonLabel' in data) || isOptionalString(data.seasonLabel, 40)) &&
         (!('description' in data) || isOptionalString(data.description, 400)) &&
         data.organizerName is string && data.organizerName.size() >= 1 && data.organizerName.size() <= 60 &&
         isValidId(data.creatorUid) &&
         data.format in ['group_knockout', 'knockout'] &&
         (!('competitionType' in data) || data.competitionType == null || data.competitionType in ['PREMIER_LEAGUE', 'LA_LIGA', 'LIGUE_1', 'UCL', 'ASIA_CUP', 'WORLD_CUP', 'BDFC_LEAGUE']) &&
         (!('teamSize' in data) || data.teamSize == null || data.teamSize in [4, 5, 6, 7]) &&
+        (!('legsPerPairing' in data) || data.legsPerPairing == null || data.legsPerPairing in [1, 2]) &&
         data.maxSlots in [8, 16, 32] &&
         data.entryType in ['public', 'invited'] &&
         (!('inviteKey' in data) || isOptionalString(data.inviteKey, 24)) &&
         (!('prizePool' in data) || isOptionalString(data.prizePool, 60)) &&
         data.rewardSplit in ['winner_only', 'top_3'] &&
         data.status in ['REGISTRATION', 'ACTIVE', 'COMPLETED'] &&
+        (!('resultUploadAuthority' in data) || data.resultUploadAuthority == null || data.resultUploadAuthority in ['PLAYER', 'PUBLISHER_ONLY']) &&
+        (!('rules' in data) || (
+          data.rules is list &&
+          data.rules.size() <= 20 &&
+          (data.rules.size() == 0 || (data.rules[0] is string && data.rules[0].size() <= 240))
+        )) &&
         (!('messengerLink' in data) || isOptionalString(data.messengerLink, 240)) &&
         (!('whatsappLink' in data) || isOptionalString(data.whatsappLink, 240)) &&
         (!('discordLink' in data) || isOptionalString(data.discordLink, 240)) &&
         (!('telegramLink' in data) || isOptionalString(data.telegramLink, 240)) &&
+        (!('otherSocialLink' in data) || isOptionalString(data.otherSocialLink, 240)) &&
+        (!('supportNotice' in data) || isOptionalString(data.supportNotice, 400)) &&
         data.registeredCount is int && data.registeredCount >= 0 && data.registeredCount <= 64 &&
         data.groupsInitialized is bool &&
         data.knockoutInitialized is bool &&
@@ -470,8 +493,11 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'matchCode', 'tournamentId', 'stage', 'groupName', 'roundOrder', 'matchIndex',
+          'teamSize', 'legsPerPairing',
           'homeUid', 'awayUid', 'homeName', 'awayName', 'homeClubId', 'awayClubId',
-          'homeOvr', 'awayOvr', 'homeScore', 'awayScore', 'penaltyWinnerUid', 'winnerUid',
+          'homeOvr', 'awayOvr', 'homeScore', 'awayScore', 'homeLegWins', 'awayLegWins',
+          'playerLegs', 'participantUids',
+          'penaltyWinnerUid', 'winnerUid',
           'status', 'reportedByUid', 'disputedByUid', 'disputeReason', 'proofSummary',
           'scheduledAt', 'createdAt', 'updatedAt'
         ]) &&
@@ -482,6 +508,8 @@ service cloud.firestore {
         (!('groupName' in data) || isOptionalString(data.groupName, 8)) &&
         data.roundOrder is int && data.roundOrder >= 0 && data.roundOrder <= 20 &&
         data.matchIndex is int && data.matchIndex >= 0 && data.matchIndex <= 64 &&
+        (!('teamSize' in data) || data.teamSize == null || data.teamSize in [4, 5, 6, 7]) &&
+        (!('legsPerPairing' in data) || data.legsPerPairing == null || data.legsPerPairing in [1, 2]) &&
         (!('homeUid' in data) || isOptionalString(data.homeUid, 128)) &&
         (!('awayUid' in data) || isOptionalString(data.awayUid, 128)) &&
         data.homeName is string && data.homeName.size() >= 1 && data.homeName.size() <= 60 &&
@@ -490,8 +518,20 @@ service cloud.firestore {
         (!('awayClubId' in data) || isOptionalShortId(data.awayClubId)) &&
         (!('homeOvr' in data) || data.homeOvr == null || (data.homeOvr is int && data.homeOvr >= 50 && data.homeOvr <= 130)) &&
         (!('awayOvr' in data) || data.awayOvr == null || (data.awayOvr is int && data.awayOvr >= 50 && data.awayOvr <= 130)) &&
-        (!('homeScore' in data) || data.homeScore == null || (data.homeScore is int && data.homeScore >= 0 && data.homeScore <= 50)) &&
-        (!('awayScore' in data) || data.awayScore == null || (data.awayScore is int && data.awayScore >= 0 && data.awayScore <= 50)) &&
+        (!('homeScore' in data) || data.homeScore == null || (data.homeScore is int && data.homeScore >= 0 && data.homeScore <= 200)) &&
+        (!('awayScore' in data) || data.awayScore == null || (data.awayScore is int && data.awayScore >= 0 && data.awayScore <= 200)) &&
+        (!('homeLegWins' in data) || data.homeLegWins == null || (data.homeLegWins is int && data.homeLegWins >= 0 && data.homeLegWins <= 14)) &&
+        (!('awayLegWins' in data) || data.awayLegWins == null || (data.awayLegWins is int && data.awayLegWins >= 0 && data.awayLegWins <= 14)) &&
+        (!('playerLegs' in data) || (
+          data.playerLegs is list &&
+          data.playerLegs.size() <= 14 &&
+          (data.playerLegs.size() == 0 || data.playerLegs[0] is map)
+        )) &&
+        (!('participantUids' in data) || (
+          data.participantUids is list &&
+          data.participantUids.size() <= 18 &&
+          (data.participantUids.size() == 0 || isValidId(data.participantUids[0]))
+        )) &&
         (!('penaltyWinnerUid' in data) || isOptionalString(data.penaltyWinnerUid, 128)) &&
         (!('winnerUid' in data) || isOptionalString(data.winnerUid, 128)) &&
         data.status in ['scheduled', 'reported', 'disputed', 'completed'] &&
@@ -706,10 +746,10 @@ service cloud.firestore {
       allow delete: if isVerified() && isValidSha256(emailHash) && isAdmin();
     }
 
-    // Multi-Database Shard Registry
+    // Multi-Database Shard Registry (strictly Master Admin only)
     match /dbShards/{shardId} {
-      allow get: if isValidShortId(shardId) && isSignedIn();
-      allow list: if isSignedIn() && (resource.data.status in ['ACTIVE', 'READ_ONLY'] || isAdmin());
+      allow get: if isValidShortId(shardId) && isAdmin();
+      allow list: if isAdmin();
       allow create: if isVerified() &&
         isValidShortId(shardId) &&
         isValidDatabaseShard(incoming(), shardId) &&
@@ -752,7 +792,6 @@ service cloud.firestore {
         (
           isAdmin() ||
           (isOwner(userId) && (
-            // Standard non-privileged profile & competitive card update
             ('role' in existing() &&
              incoming().role == existing().role &&
              incoming().diff(existing()).affectedKeys().hasOnly([
@@ -760,12 +799,10 @@ service cloud.firestore {
                'ovr', 'clubId', 'fbUrl', 'whatsappNumber', 'leagueName',
                'leagueMessengerGroupLink', 'profileCompleted', 'updatedAt'
              ])) ||
-            // Safe one-time migration of legacy profile missing role
             (!('role' in existing()) &&
              incoming().role == 'PLAYER' &&
              (!('assignedClubId' in incoming()) || incoming().assignedClubId == null) &&
              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'selectedClubId', 'role', 'assignedClubId', 'updatedAt'])) ||
-            // Applying a Master Admin pre-assigned role from /roleAssignments/{emailHash}
             (hasPreAssignedRole(incoming().role) &&
              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'selectedClubId', 'role', 'assignedClubId', 'updatedAt']))
           ))
@@ -773,14 +810,14 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // Root League Workspaces (with push-driven revision counters for offline cache sync)
+    // Root League Workspaces (strictly isolated per ownerId, or Master Admin)
     match /leagues/{leagueId} {
       allow get: if isValidId(leagueId) && isSignedIn() && (
         leagueId == ('league-' + request.auth.uid) ||
         (resource != null && existing().ownerId == request.auth.uid) ||
-        isLeagueAdmin()
+        isAdmin()
       );
-      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isLeagueAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
       allow create: if isSignedIn() &&
         isValidId(leagueId) &&
         isValidLeague(incoming()) &&
@@ -794,7 +831,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          isLeagueAdmin() ||
+          isAdmin() ||
           (existing().ownerId == request.auth.uid && (
             incoming().diff(existing()).affectedKeys().hasOnly(['userClubId', 'lastClientId', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['userClubId', 'updatedAt']) ||
@@ -807,8 +844,8 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(leagueId) && (existing().ownerId == request.auth.uid || isAdmin());
 
       match /clubs/{clubId} {
-        allow get: if isValidId(leagueId) && isValidId(clubId) && (isLeagueOwner(leagueId) || isLeagueAdmin());
-        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isLeagueAdmin());
+        allow get: if isValidId(leagueId) && isValidId(clubId) && (isLeagueOwner(leagueId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
         allow create: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(clubId) &&
@@ -816,7 +853,7 @@ service cloud.firestore {
           incoming().ownerId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isLeagueOwner(leagueId) || isLeagueAdmin());
+          (isLeagueOwner(leagueId) || isAdmin());
         allow update: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(clubId) &&
@@ -825,7 +862,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           (
-            isLeagueAdmin() ||
+            isAdmin() ||
             (isLeagueOwner(leagueId) && (
               incoming().diff(existing()).affectedKeys().hasOnly(['activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'captainUid', 'captainMode', 'updatedAt']) ||
@@ -840,8 +877,8 @@ service cloud.firestore {
       }
 
       match /players/{playerId} {
-        allow get: if isValidId(leagueId) && isValidId(playerId) && (isLeagueOwner(leagueId) || isLeagueAdmin());
-        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isLeagueAdmin());
+        allow get: if isValidId(leagueId) && isValidId(playerId) && (isLeagueOwner(leagueId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
         allow create: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(playerId) &&
@@ -849,7 +886,7 @@ service cloud.firestore {
           incoming().ownerId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isLeagueOwner(leagueId) || isLeagueAdmin());
+          (isLeagueOwner(leagueId) || isAdmin());
         allow update: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(playerId) &&
@@ -858,7 +895,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           (
-            isLeagueAdmin() ||
+            isAdmin() ||
             (isLeagueOwner(leagueId) && (
               incoming().diff(existing()).affectedKeys().hasOnly(['listedForSale', 'askingPrice', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['clubId', 'listedForSale', 'askingPrice', 'updatedAt']) ||
@@ -867,12 +904,12 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly(['photoUrl', 'updatedAt'])
             ))
           );
-        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(playerId) && (isLeagueOwner(leagueId) || isLeagueAdmin());
+        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(playerId) && (isLeagueOwner(leagueId) || isAdmin());
       }
 
       match /matches/{matchId} {
-        allow get: if isValidId(leagueId) && isValidId(matchId) && (isLeagueOwner(leagueId) || isLeagueAdmin());
-        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isLeagueAdmin());
+        allow get: if isValidId(leagueId) && isValidId(matchId) && (isLeagueOwner(leagueId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
         allow create: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(matchId) &&
@@ -880,7 +917,7 @@ service cloud.firestore {
           incoming().ownerId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isLeagueOwner(leagueId) || isLeagueAdmin());
+          (isLeagueOwner(leagueId) || isAdmin());
         allow update: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(matchId) &&
@@ -889,19 +926,19 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           (
-            isLeagueAdmin() ||
+            isAdmin() ||
             (isLeagueOwner(leagueId) &&
               existing().status == 'UPCOMING' &&
               incoming().status == 'COMPLETED' &&
               incoming().diff(existing()).affectedKeys().hasOnly(['homeScore', 'awayScore', 'status', 'goalscorers', 'playedAt', 'homePrize', 'awayPrize', 'updatedAt'])
             )
           );
-        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(matchId) && (isLeagueOwner(leagueId) || isLeagueAdmin());
+        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(matchId) && (isLeagueOwner(leagueId) || isAdmin());
       }
 
       match /offers/{offerId} {
-        allow get: if isValidId(leagueId) && isValidId(offerId) && (isLeagueOwner(leagueId) || isLeagueAdmin());
-        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isLeagueAdmin());
+        allow get: if isValidId(leagueId) && isValidId(offerId) && (isLeagueOwner(leagueId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
         allow create: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(offerId) &&
@@ -909,7 +946,7 @@ service cloud.firestore {
           incoming().ownerId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isLeagueOwner(leagueId) || isLeagueAdmin());
+          (isLeagueOwner(leagueId) || isAdmin());
         allow update: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(offerId) &&
@@ -918,28 +955,28 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           (
-            isLeagueAdmin() ||
+            isAdmin() ||
             (isLeagueOwner(leagueId) &&
               existing().status == 'PENDING' &&
               incoming().status in ['ACCEPTED', 'REJECTED'] &&
               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
             )
           );
-        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(offerId) && (isLeagueOwner(leagueId) || isLeagueAdmin());
+        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(offerId) && (isLeagueOwner(leagueId) || isAdmin());
       }
 
       match /news/{newsId} {
-        allow get: if isValidId(leagueId) && isValidId(newsId) && (isLeagueOwner(leagueId) || isLeagueAdmin());
-        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isLeagueAdmin());
+        allow get: if isValidId(leagueId) && isValidId(newsId) && (isLeagueOwner(leagueId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
         allow create: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(newsId) &&
           isValidNews(incoming()) &&
           incoming().ownerId == request.auth.uid &&
           incoming().createdAt == request.time &&
-          (isLeagueOwner(leagueId) || isLeagueAdmin());
+          (isLeagueOwner(leagueId) || isAdmin());
         allow update: if isVerified() && isValidId(leagueId) && isValidId(newsId) && isValidNews(incoming()) && isAdmin();
-        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(newsId) && (isLeagueOwner(leagueId) || isLeagueAdmin());
+        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(newsId) && (isLeagueOwner(leagueId) || isAdmin());
       }
     }
 
@@ -948,8 +985,17 @@ service cloud.firestore {
     // =========================================================================
 
     match /tournaments/{tournamentId} {
-      allow get: if isValidId(tournamentId) && isSignedIn();
-      allow list: if isSignedIn();
+      allow get: if isValidId(tournamentId) && isSignedIn() && (
+        resource == null ||
+        existing().entryType == 'public' ||
+        existing().creatorUid == request.auth.uid ||
+        isLeagueAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.entryType == 'public' ||
+        resource.data.creatorUid == request.auth.uid ||
+        isLeagueAdmin()
+      );
       allow create: if isSignedIn() &&
         isValidId(tournamentId) &&
         isValidTournament(incoming(), tournamentId) &&
@@ -957,7 +1003,8 @@ service cloud.firestore {
         incoming().status == 'REGISTRATION' &&
         incoming().registeredCount == 0 &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        isLeagueAdmin();
       allow update: if isSignedIn() &&
         isValidId(tournamentId) &&
         isValidTournament(incoming(), tournamentId) &&
@@ -966,26 +1013,46 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (isLeagueAdmin() || existing().creatorUid == request.auth.uid);
-      allow delete: if isSignedIn() && isValidId(tournamentId) && (isLeagueAdmin() || existing().creatorUid == request.auth.uid);
+      allow delete: if isSignedIn() && isValidId(tournamentId) && (isAdmin() || (isLeagueAdmin() && existing().creatorUid == request.auth.uid));
 
       match /registrations/{regId} {
-        allow get: if isValidId(tournamentId) && isValidId(regId) && isSignedIn();
-        allow list: if isValidId(tournamentId) && isSignedIn();
+        allow get: if isValidId(tournamentId) && isValidId(regId) && isSignedIn() && (
+          resource == null ||
+          existing().uid == request.auth.uid ||
+          isTournamentCreator(tournamentId) ||
+          isLeagueAdmin()
+        );
+        allow list: if isValidId(tournamentId) && isSignedIn() && (
+          resource.data.uid == request.auth.uid ||
+          isTournamentCreator(tournamentId) ||
+          isLeagueAdmin()
+        );
         allow create: if isSignedIn() &&
           isValidId(tournamentId) &&
           isValidId(regId) &&
-          isOwner(regId) &&
           isValidRegistration(incoming(), tournamentId, regId) &&
+          regId == incoming().clubId &&
           incoming().uid == request.auth.uid &&
           incoming().status == 'PENDING' &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time;
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/tournaments/$(tournamentId)) &&
+          (
+            isLeagueAdmin() ||
+            (
+              isClubManagerOrAdmin() &&
+              (!('assignedClubId' in userProfileData()) ||
+                userProfileData().assignedClubId == null ||
+                userProfileData().assignedClubId == incoming().clubId)
+            )
+          );
         allow update: if isSignedIn() &&
           isValidId(tournamentId) &&
           isValidId(regId) &&
           isValidRegistration(incoming(), tournamentId, regId) &&
           incoming().id == existing().id &&
           incoming().uid == existing().uid &&
+          incoming().clubId == existing().clubId &&
           incoming().tournamentId == existing().tournamentId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
@@ -993,12 +1060,29 @@ service cloud.firestore {
         allow delete: if isSignedIn() &&
           isValidId(tournamentId) &&
           isValidId(regId) &&
-          (isLeagueAdmin() || isTournamentCreator(tournamentId) || (isOwner(regId) && existing().status == 'PENDING'));
+          (isLeagueAdmin() || isTournamentCreator(tournamentId) || (existing().uid == request.auth.uid && existing().status == 'PENDING'));
       }
 
       match /tMatches/{matchId} {
-        allow get: if isValidId(tournamentId) && isValidId(matchId) && isSignedIn();
-        allow list: if isValidId(tournamentId) && isSignedIn();
+        allow get: if isValidId(tournamentId) && isValidId(matchId) && isSignedIn() && (
+          resource == null ||
+          existing().homeUid == request.auth.uid ||
+          existing().awayUid == request.auth.uid ||
+          ('participantUids' in existing() && existing().participantUids is list && request.auth.uid in existing().participantUids) ||
+          isPublicTournament(tournamentId) ||
+          isTournamentCreator(tournamentId) ||
+          isReferee() ||
+          isLeagueAdmin()
+        );
+        allow list: if isValidId(tournamentId) && isSignedIn() && (
+          isPublicTournament(tournamentId) ||
+          isTournamentCreator(tournamentId) ||
+          isReferee() ||
+          isLeagueAdmin() ||
+          resource.data.homeUid == request.auth.uid ||
+          resource.data.awayUid == request.auth.uid ||
+          ('participantUids' in resource.data && resource.data.participantUids is list && request.auth.uid in resource.data.participantUids)
+        );
         allow create: if isSignedIn() &&
           isValidId(tournamentId) &&
           isValidId(matchId) &&
@@ -1018,27 +1102,41 @@ service cloud.firestore {
             isLeagueAdmin() ||
             isTournamentCreator(tournamentId) ||
             (isReferee() &&
+              existing().status != 'completed' &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'homeScore', 'awayScore', 'penaltyWinnerUid', 'winnerUid',
-                'status', 'disputeReason', 'updatedAt'
+                'homeScore', 'awayScore', 'homeLegWins', 'awayLegWins', 'playerLegs',
+                'penaltyWinnerUid', 'winnerUid', 'status', 'disputeReason', 'updatedAt'
               ])) ||
             (
-              (existing().homeUid == request.auth.uid || existing().awayUid == request.auth.uid) &&
+              existing().status != 'completed' &&
+              (!('resultUploadAuthority' in tournamentData(tournamentId)) ||
+                tournamentData(tournamentId).resultUploadAuthority != 'PUBLISHER_ONLY') &&
               (
-                // Player reports match score + proof summary
+                existing().homeUid == request.auth.uid ||
+                existing().awayUid == request.auth.uid ||
+                ('participantUids' in existing() && existing().participantUids is list && request.auth.uid in existing().participantUids)
+              ) &&
+              (
                 (existing().status == 'scheduled' &&
                  incoming().status == 'reported' &&
                  incoming().reportedByUid == request.auth.uid &&
                  incoming().diff(existing()).affectedKeys().hasOnly([
-                   'homeScore', 'awayScore', 'penaltyWinnerUid', 'status',
-                   'reportedByUid', 'proofSummary', 'updatedAt'
+                   'homeScore', 'awayScore', 'homeLegWins', 'awayLegWins', 'playerLegs',
+                   'penaltyWinnerUid', 'status', 'reportedByUid', 'proofSummary', 'updatedAt'
                  ])) ||
-                // Opponent confirms or disputes reported score
                 (existing().status == 'reported' &&
                  existing().reportedByUid != request.auth.uid &&
                  incoming().status in ['completed', 'disputed'] &&
                  incoming().diff(existing()).affectedKeys().hasOnly([
-                   'status', 'winnerUid', 'disputedByUid', 'disputeReason', 'updatedAt'
+                   'status', 'homeScore', 'awayScore', 'homeLegWins', 'awayLegWins', 'playerLegs',
+                   'winnerUid', 'disputedByUid', 'disputeReason', 'updatedAt'
+                 ])) ||
+                ('playerLegs' in existing() &&
+                 existing().playerLegs is list &&
+                 existing().playerLegs.size() > 0 &&
+                 incoming().diff(existing()).affectedKeys().hasOnly([
+                   'playerLegs', 'homeScore', 'awayScore', 'homeLegWins', 'awayLegWins',
+                   'status', 'winnerUid', 'reportedByUid', 'disputedByUid', 'disputeReason', 'proofSummary', 'updatedAt'
                  ]))
               )
             )
@@ -1047,19 +1145,39 @@ service cloud.firestore {
       }
     }
 
+    // Collection-Group rule for MyMatchesView & Referee dispute queue
+    match /{path=**}/tMatches/{matchId} {
+      allow list: if isSignedIn() && (
+        resource.data.homeUid == request.auth.uid ||
+        resource.data.awayUid == request.auth.uid ||
+        ('participantUids' in resource.data && resource.data.participantUids is list && request.auth.uid in resource.data.participantUids) ||
+        (resource.data.status in ['reported', 'disputed'] && isReferee()) ||
+        isAdmin()
+      );
+    }
+
     // =========================================================================
-    // Club-vs-Club 5v5 H2H Ties & Captain Match Deployment
+    // Club-vs-Club H2H Ties & Captain Match Deployment
     // =========================================================================
 
     match /clubTies/{tieId} {
-      allow get: if isValidId(tieId) && isSignedIn();
-      allow list: if isSignedIn();
+      allow get: if isValidId(tieId) && isSignedIn() && (
+        resource == null ||
+        existing().status in ['LINEUP_OPEN', 'DEPLOYED', 'COMPLETED'] ||
+        existing().creatorUid == request.auth.uid ||
+        isLeagueAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.status in ['LINEUP_OPEN', 'DEPLOYED', 'COMPLETED'] ||
+        isLeagueAdmin()
+      );
       allow create: if isSignedIn() &&
         isValidId(tieId) &&
         isValidClubTie(incoming(), tieId) &&
         incoming().creatorUid == request.auth.uid &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        isLeagueAdmin();
       allow update: if isSignedIn() &&
         isValidId(tieId) &&
         isValidClubTie(incoming(), tieId) &&
@@ -1068,33 +1186,58 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          isLeagueAdmin() ||
-          existing().creatorUid == request.auth.uid ||
-          ((existing().homeCaptainUid == request.auth.uid || existing().homeManagerUid == request.auth.uid) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'homeActiveIds', 'homeBenchId', 'homeBenchIds', 'homeDeployed', 'pairingOrderAwayIds', 'status', 'updatedAt'
-            ])) ||
-          ((existing().awayCaptainUid == request.auth.uid || existing().awayManagerUid == request.auth.uid) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'awayActiveIds', 'awayBenchId', 'awayBenchIds', 'awayDeployed', 'pairingOrderAwayIds', 'status', 'updatedAt'
-            ])) ||
-          ((isReferee() || existing().refereeUid == request.auth.uid) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'homeWins', 'awayWins', 'winnerClubId', 'status', 'updatedAt'
-            ]))
+          isAdmin() ||
+          (existing().status != 'COMPLETED' && (
+            isLeagueAdmin() ||
+            existing().creatorUid == request.auth.uid ||
+            ((existing().homeCaptainUid == request.auth.uid || existing().homeManagerUid == request.auth.uid) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'homeActiveIds', 'homeBenchId', 'homeBenchIds', 'homeDeployed', 'pairingOrderAwayIds', 'status', 'updatedAt'
+              ])) ||
+            ((existing().awayCaptainUid == request.auth.uid || existing().awayManagerUid == request.auth.uid) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'awayActiveIds', 'awayBenchId', 'awayBenchIds', 'awayDeployed', 'pairingOrderAwayIds', 'status', 'updatedAt'
+              ])) ||
+            ((isReferee() || existing().refereeUid == request.auth.uid) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'homeWins', 'awayWins', 'winnerClubId', 'status', 'updatedAt'
+              ]))
+          ))
         );
-      allow delete: if isSignedIn() && isValidId(tieId) && (isLeagueAdmin() || existing().creatorUid == request.auth.uid);
+      allow delete: if isSignedIn() && isValidId(tieId) && (isAdmin() || existing().creatorUid == request.auth.uid);
 
       match /boards/{boardId} {
-        allow get: if isValidId(tieId) && isValidId(boardId) && isSignedIn();
-        allow list: if isValidId(tieId) && isSignedIn();
+        allow get: if isValidId(tieId) && isValidId(boardId) && isSignedIn() && (
+          resource == null ||
+          clubTieData(tieId).homeDeployed == true ||
+          clubTieData(tieId).awayDeployed == true ||
+          clubTieData(tieId).status in ['DEPLOYED', 'COMPLETED'] ||
+          isClubTieLeader(tieId) ||
+          isReferee() ||
+          isAdmin()
+        );
+        allow list: if isValidId(tieId) && isSignedIn() && (
+          clubTieData(tieId).homeDeployed == true ||
+          clubTieData(tieId).awayDeployed == true ||
+          clubTieData(tieId).status in ['DEPLOYED', 'COMPLETED'] ||
+          isClubTieLeader(tieId) ||
+          isReferee() ||
+          isAdmin()
+        );
         allow create: if isSignedIn() &&
           isValidId(tieId) &&
           isValidId(boardId) &&
           isValidClubTieBoard(incoming(), tieId, boardId) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isLeagueAdmin() || isClubTieLeader(tieId));
+          (
+            isLeagueAdmin() ||
+            (isClubTieLeader(tieId) &&
+              incoming().status == 'scheduled' &&
+              incoming().homeScore == null &&
+              incoming().awayScore == null &&
+              incoming().winnerSide == null)
+          );
         allow update: if isSignedIn() &&
           isValidId(tieId) &&
           isValidId(boardId) &&
@@ -1104,31 +1247,41 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           (
-            isLeagueAdmin() ||
-            isClubTieLeader(tieId) ||
-            ((isReferee() || clubTieData(tieId).refereeUid == request.auth.uid) &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'homeScore', 'awayScore', 'status', 'disputeReason', 'resolvedByUid', 'winnerSide', 'updatedAt'
-              ])) ||
-            (
-              (existing().homePlayerUid == request.auth.uid || existing().awayPlayerUid == request.auth.uid) &&
+            isAdmin() ||
+            (existing().status != 'completed' && (
+              isLeagueAdmin() ||
+              (isClubTieLeader(tieId) &&
+                existing().status == 'scheduled' &&
+                incoming().status == 'scheduled' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'homePlayerId', 'homePlayerName', 'homePlayerUid',
+                  'awayPlayerId', 'awayPlayerName', 'awayPlayerUid',
+                  'updatedAt'
+                ])) ||
+              ((isReferee() || clubTieData(tieId).refereeUid == request.auth.uid) &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'homeScore', 'awayScore', 'status', 'disputeReason', 'resolvedByUid', 'winnerSide', 'updatedAt'
+                ])) ||
               (
-                (existing().status == 'scheduled' &&
-                 incoming().status == 'reported' &&
-                 incoming().reportedByUid == request.auth.uid &&
-                 incoming().diff(existing()).affectedKeys().hasOnly([
-                   'homeScore', 'awayScore', 'status', 'reportedByUid', 'proofSummary', 'updatedAt'
-                 ])) ||
-                (existing().status == 'reported' &&
-                 existing().reportedByUid != request.auth.uid &&
-                 incoming().status in ['completed', 'disputed'] &&
-                 incoming().diff(existing()).affectedKeys().hasOnly([
-                   'status', 'disputedByUid', 'disputeReason', 'winnerSide', 'updatedAt'
-                 ]))
+                (existing().homePlayerUid == request.auth.uid || existing().awayPlayerUid == request.auth.uid) &&
+                (
+                  (existing().status == 'scheduled' &&
+                   incoming().status == 'reported' &&
+                   incoming().reportedByUid == request.auth.uid &&
+                   incoming().diff(existing()).affectedKeys().hasOnly([
+                     'homeScore', 'awayScore', 'status', 'reportedByUid', 'proofSummary', 'updatedAt'
+                   ])) ||
+                  (existing().status == 'reported' &&
+                   existing().reportedByUid != request.auth.uid &&
+                   incoming().status in ['completed', 'disputed'] &&
+                   incoming().diff(existing()).affectedKeys().hasOnly([
+                     'status', 'disputedByUid', 'disputeReason', 'winnerSide', 'updatedAt'
+                   ]))
+                )
               )
-            )
+            ))
           );
-        allow delete: if isSignedIn() && isValidId(tieId) && isValidId(boardId) && (isLeagueAdmin() || isClubTieLeader(tieId));
+        allow delete: if isSignedIn() && isValidId(tieId) && isValidId(boardId) && (isAdmin() || isClubTieLeader(tieId));
       }
     }
 
@@ -1137,8 +1290,19 @@ service cloud.firestore {
     // =========================================================================
 
     match /auctions/{auctionId} {
-      allow get: if isValidId(auctionId) && isSignedIn();
-      allow list: if isSignedIn();
+      allow get: if isValidId(auctionId) && isSignedIn() && (
+        resource == null ||
+        existing().status == 'ACTIVE' ||
+        existing().highestBidderUid == request.auth.uid ||
+        existing().postedByUid == request.auth.uid ||
+        isLeagueAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.status == 'ACTIVE' ||
+        resource.data.highestBidderUid == request.auth.uid ||
+        resource.data.postedByUid == request.auth.uid ||
+        isLeagueAdmin()
+      );
       allow create: if isSignedIn() &&
         isValidId(auctionId) &&
         isValidAuction(incoming(), auctionId) &&
@@ -1157,7 +1321,8 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          isLeagueAdmin() ||
+          isAdmin() ||
+          (existing().status == 'ACTIVE' && isLeagueAdmin()) ||
           (
             isClubManagerOrAdmin() &&
             existing().status == 'ACTIVE' &&
@@ -1176,7 +1341,11 @@ service cloud.firestore {
 
     // Per-User Real-Time Notifications
     match /notifications/{notifId} {
-      allow get: if isSignedIn() && isValidId(notifId) && (existing().recipientUid == request.auth.uid || isAdmin());
+      allow get: if isSignedIn() && isValidId(notifId) && (
+        resource == null ||
+        existing().recipientUid == request.auth.uid ||
+        isAdmin()
+      );
       allow list: if isSignedIn() && (resource.data.recipientUid == request.auth.uid || isAdmin());
       allow create: if isSignedIn() &&
         isValidId(notifId) &&
@@ -1186,6 +1355,7 @@ service cloud.firestore {
         incoming().createdAt == request.time;
       allow update: if isSignedIn() &&
         isValidId(notifId) &&
+        isValidNotification(incoming(), notifId) &&
         (existing().recipientUid == request.auth.uid || isAdmin()) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
         incoming().read is bool;
@@ -1194,8 +1364,15 @@ service cloud.firestore {
 
     // Global Platform Announcements
     match /announcements/{annId} {
-      allow get: if isSignedIn() && isValidId(annId);
-      allow list: if isSignedIn();
+      allow get: if isValidId(annId) && isSignedIn() && (
+        resource == null ||
+        existing().active == true ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.active == true ||
+        isAdmin()
+      );
       allow create: if isVerified() &&
         isValidId(annId) &&
         isValidAnnouncement(incoming(), annId) &&

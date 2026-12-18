@@ -24,6 +24,7 @@ import {
   getTopScorer,
   sortStandings,
 } from '../utils/leagueEngine';
+import { BrandLogo } from '../components/BrandLogo';
 import { ClubCrest } from '../components/ClubCrest';
 import { BadgeTone, Button, StatusBadge, SurfaceCard } from '../components/ui/Primitives';
 import HERO_IMG from '../assets/images/hero_esports_arena_1796960863541.jpg';
@@ -39,6 +40,7 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
     userClub,
     authUser,
     canManageSystem,
+    canManageTournaments,
     needsProfileSetup,
     setAuthModalOpen,
     setProfileModalOpen,
@@ -104,9 +106,11 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
                 <Award className="w-3.5 h-3.5" />
                 All Cups ({allTournaments.length})
               </Button>
-              <Button size="sm" variant="primary" onClick={() => setCreateModalOpen(true)}>
-                Host Cup
-              </Button>
+              {canManageTournaments && (
+                <Button size="sm" variant="primary" onClick={() => setCreateModalOpen(true)}>
+                  Host Cup
+                </Button>
+              )}
             </div>
           </div>
 
@@ -257,12 +261,19 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
                 </span>
               </div>
 
-              <h1 className="text-3xl sm:text-5xl font-black uppercase italic tracking-tighter text-white leading-[1.02]">
-                BD FC PRO{' '}
-                <span className="bg-gradient-to-r from-[#ff7a45] via-[#ec4899] to-[#a855f7] bg-clip-text text-transparent">
-                  ARENA
-                </span>
-              </h1>
+              <div className="flex items-center gap-3.5 sm:gap-4">
+                <BrandLogo
+                  variant="light"
+                  className="h-12 sm:h-16 w-auto shrink-0 drop-shadow-[0_6px_18px_rgba(0,0,0,0.55)]"
+                  alt="BD FC PRO emblem"
+                />
+                <h1 className="text-3xl sm:text-5xl font-black uppercase italic tracking-tighter text-white leading-[1.02]">
+                  BD FC PRO{' '}
+                  <span className="bg-gradient-to-r from-[#ff7a45] via-[#ec4899] to-[#a855f7] bg-clip-text text-transparent">
+                    ARENA
+                  </span>
+                </h1>
+              </div>
 
               <p className="text-sm text-slate-200/90 max-w-xl leading-relaxed">
                 16-club · 7-player squad FC Mobile pro league powered by BD FC PRO Cloud. Every club starts with ৳5,000 to build its squad, appoint a Captain, and dominate live transfers.
@@ -404,7 +415,7 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
             </StatusBadge>
             {mvpPlayer && (
               <span className="font-mono text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                {mvpPlayer.ovr} OVR · {mvpPlayer.position}
+                {mvpPlayer.ovr} OVR
               </span>
             )}
           </div>
@@ -441,7 +452,7 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
             </StatusBadge>
             {goldenBoot && (
               <span className="font-mono text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                {goldenBoot.ovr} OVR · {goldenBoot.position}
+                {goldenBoot.ovr} OVR
               </span>
             )}
           </div>

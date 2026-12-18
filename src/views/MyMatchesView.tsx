@@ -25,11 +25,12 @@ import {
   TournamentMatchStatus,
 } from '../types/tournament';
 import { UserProfileRecord } from '../types/infrastructure';
-import { listUserProfiles } from '../services/rbacService';
+import { listOfficialUserProfiles } from '../services/rbacService';
 import { useLeague } from '../context/LeagueContext';
 import { useTournaments } from '../context/TournamentContext';
 import { ClubCrest } from '../components/ClubCrest';
 import { ClubTieDeployModal } from '../components/ClubTieDeployModal';
+import { ClubTieMatchCard } from '../components/ClubTieMatchCard';
 import { ScoreReportModal } from '../components/ScoreReportModal';
 import { Button, StatusBadge, SurfaceCard } from '../components/ui/Primitives';
 
@@ -85,6 +86,7 @@ export function MyMatchesView() {
     canManageTournaments,
     canActAsReferee,
     canDeployLineups,
+    pushToast,
   } = useLeague();
   const {
     myMatches,
@@ -92,11 +94,18 @@ export function MyMatchesView() {
     pendingApprovalsQueue,
     disputedMatchesQueue,
     allClubTies,
+    hasMoreClubTies,
+    loadingMoreClubTies,
+    loadMoreClubTies,
+    loadMyMatchesFeed,
+    loadClubTieBoards,
     tieBoardsById,
     openTournamentHub,
     submitMatchReport,
-    confirmOrDisputeMatch,
     resolveDisputeAsHost,
+    reportPlayerLeg,
+    confirmOrDisputePlayerLeg,
+    resolvePlayerLegAsAdmin,
     decideRegistration,
     createClubTie,
     generateLeagueMatchdayTies,
@@ -126,16 +135,23 @@ export function MyMatchesView() {
 
   useEffect(() => {
     if (!canManageSystem || !authUser) return;
-    listUserProfiles()
-      .then((users) => {
-        setOfficialDirectory(
-          users.filter(
-            (u) => u.role === 'REFEREE' || u.role === 'LEAGUE_ADMIN' || u.role === 'SUPER_ADMIN'
-          )
-        );
-      })
+    listOfficialUserProfiles()
+      .then(setOfficialDirectory)
       .catch(() => {});
   }, [authUser, canManageSystem]);
+
+  useEffect(() => {
+    loadMyMatchesFeed();
+  }, [loadMyMatchesFeed]);
+
+  useEffect(() => {
+    const deployedIds = allClubTies
+      .filter((t) => !t.isSandbox && (t.status !== 'LINEUP_OPEN' || t.homeDeployed || t.awayDeployed))
+      .map((t) => t.id);
+    if (deployedIds.length > 0) {
+      loadClubTieBoards(deployedIds);
+    }
+  }, [allClubTies, loadClubTieBoards]);
 
   const visibleMatches = useMemo(() => {
     if (statusFilter === 'all') return myMatches;
@@ -748,6 +764,18 @@ export function MyMatchesView() {
                   </SurfaceCard>
                 );
               })}
+              {hasMoreClubTies && (
+                <div className="flex justify-center pt-1">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={loadingMoreClubTies}
+                    onClick={loadMoreClubTies}
+                  >
+                    {loadingMoreClubTies ? 'Loading More Ties...' : 'Load More Club Ties'}
+                  </Button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -780,141 +808,50 @@ export function MyMatchesView() {
                 No Cup H2H Fixtures Yet
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                Join an open tournament or launch a Sandbox Cup to see your 1v1 tournament fixtures here.
+                Club Managers enroll clubs into Tournaments. Once Group or Knockout ties are deployed, your 2-Leg Home & Away fixtures appear here.
               </p>
             </SurfaceCard>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="space-y-5">
               {visibleMatches.map((m) => {
-                const homePreset = getClubPreset(m.homeClubId);
-                const awayPreset = getClubPreset(m.awayClubId);
-                const canReport = m.status === 'scheduled' && Boolean(m.homeUid && m.awayUid);
-                const canConfirmOrDispute =
-                  m.status === 'reported' &&
-                  (!authUser || m.reportedByUid !== authUser.uid || m.isSandbox);
-
-                const tone =
-                  m.status === 'completed'
-                    ? 'emerald'
-                    : m.status === 'disputed'
-                    ? 'rose'
-                    : m.status === 'reported'
-                    ? 'amber'
-                    : 'indigo';
-
+                const parentCup = allTournaments.find((t) => t.id === m.tournamentId);
                 return (
-                  <SurfaceCard key={m.id} className="p-5 space-y-4">
-                    <div className="flex items-center justify-between gap-2">
+                  <div key={m.id} className="space-y-2">
+                    <div className="flex items-center justify-between px-1">
                       <button
                         type="button"
                         onClick={() => openTournamentHub(m.tournamentId, m.matchCode)}
-                        className="text-left min-w-0 cursor-pointer group"
+                        className="text-[11px] font-black uppercase tracking-wider text-indigo-600 dark:text-[#ff7a45] hover:underline cursor-pointer"
                       >
-                        <div className="text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-[#ff7a45] group-hover:underline truncate">
-                          {m.tournamentTitle || 'Tournament Match'}
-                        </div>
-                        <div className="font-mono text-[11px] font-bold text-slate-400">
-                          {m.matchCode} · {m.stage}
-                          {m.groupName ? ` (Grp ${m.groupName})` : ''}
-                        </div>
+                        {m.tournamentTitle || parentCup?.title || 'Club Tournament'} → Open Hub
                       </button>
-                      <StatusBadge tone={tone}>{m.status}</StatusBadge>
-                    </div>
-
-                    <div className="nm-inset rounded-2xl p-4 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <ClubCrest
-                          shortCode={homePreset.shortCode}
-                          accentColor={homePreset.accentColor}
-                          size="sm"
-                        />
-                        <div className="min-w-0">
-                          <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
-                            {m.homeName}
-                          </div>
-                          {m.homeOvr && (
-                            <div className="text-[10px] font-mono text-slate-400">{m.homeOvr} OVR</div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="px-3 py-1.5 rounded-xl bg-white/75 dark:bg-white/[0.07] font-mono text-sm font-black text-slate-900 dark:text-white tabular-nums">
-                        {m.homeScore !== null && m.homeScore !== undefined
-                          ? `${m.homeScore} - ${m.awayScore}`
-                          : 'VS'}
-                      </div>
-
-                      <div className="flex items-center justify-end gap-2.5 min-w-0 text-right">
-                        <div className="min-w-0">
-                          <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
-                            {m.awayName}
-                          </div>
-                          {m.awayOvr && (
-                            <div className="text-[10px] font-mono text-slate-400">{m.awayOvr} OVR</div>
-                          )}
-                        </div>
-                        <ClubCrest
-                          shortCode={awayPreset.shortCode}
-                          accentColor={awayPreset.accentColor}
-                          size="sm"
-                        />
-                      </div>
-                    </div>
-
-                    {m.proofSummary && (
-                      <div className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 truncate">
-                        ✓ {m.proofSummary}
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 inline-flex items-center gap-1">
-                        <Clock className="w-3.5 h-3.5" />
-                        {m.scheduledAt || 'Open H2H Window'}
+                      <span className="text-[10px] font-mono text-slate-400">
+                        {m.scheduledAt || '2-Leg Home & Away Tie'}
                       </span>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          onClick={() => openTournamentHub(m.tournamentId, m.matchCode)}
-                        >
-                          Open Hub
-                        </Button>
-                        {canReport && (
-                          <Button
-                            size="xs"
-                            variant="primary"
-                            onClick={() => setModalTarget({ kind: 'cup', match: m, mode: 'report' })}
-                          >
-                            Report Score
-                          </Button>
-                        )}
-                        {canConfirmOrDispute && (
-                          <>
-                            <Button
-                              size="xs"
-                              variant="success"
-                              onClick={() => confirmOrDisputeMatch(m, 'confirm')}
-                            >
-                              <CheckCircle2 className="w-3 h-3" />
-                              Confirm
-                            </Button>
-                            <Button
-                              size="xs"
-                              variant="danger"
-                              onClick={() =>
-                                confirmOrDisputeMatch(m, 'dispute', 'Score disputed in H2H feed.')
-                              }
-                            >
-                              <Flag className="w-3 h-3" />
-                              Dispute
-                            </Button>
-                          </>
-                        )}
-                      </div>
                     </div>
-                  </SurfaceCard>
+                    <ClubTieMatchCard
+                      match={m}
+                      tournamentTitle={m.tournamentTitle || parentCup?.title}
+                      resultUploadAuthority={parentCup?.resultUploadAuthority}
+                      currentUid={authUser?.uid}
+                      canActAsAdminOrRef={canUseRefereeDesk}
+                      defaultExpanded={(m.playerLegs?.length || 0) > 0}
+                      onCopyMatchCode={(code) => {
+                        navigator.clipboard?.writeText(code).catch(() => {});
+                        pushToast('info', `Copied Match ID: ${code}`);
+                      }}
+                      onReportLeg={reportPlayerLeg}
+                      onConfirmOrDisputeLeg={confirmOrDisputePlayerLeg}
+                      onResolveLegAsAdmin={resolvePlayerLegAsAdmin}
+                      onOpenAggregateModal={(target, mode) =>
+                        setModalTarget({
+                          kind: 'cup',
+                          match: target,
+                          mode: mode === 'resolve' ? 'admin_resolve' : 'report',
+                        })
+                      }
+                    />
+                  </div>
                 );
               })}
             </div>

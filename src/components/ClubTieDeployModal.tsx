@@ -204,7 +204,7 @@ export function ClubTieDeployModal({
               {benchSlotCount === 0
                 ? 'All 7 squad players active (No bench)'
                 : benchPlayers.length > 0
-                ? benchPlayers.map((bp) => `${bp.shortName} (${bp.ovr} ${bp.position})`).join(' · ')
+                ? benchPlayers.map((bp) => `${bp.shortName} (${bp.ovr} OVR)`).join(' · ')
                 : 'None assigned'}
             </span>
           </div>
@@ -242,7 +242,7 @@ export function ClubTieDeployModal({
                         <span className="truncate">{myPlayer?.name || 'Select Starter'}</span>
                       </div>
                       <div className="text-[10px] font-mono text-slate-400">
-                        {myPlayer ? `${myPlayer.ovr} OVR · ${myPlayer.position}` : '—'}
+                        {myPlayer ? `${myPlayer.ovr} OVR` : '—'}
                       </div>
                     </div>
                   </div>
@@ -317,7 +317,7 @@ export function ClubTieDeployModal({
                   >
                     {oppRoster.map((op) => (
                       <option key={op.id} value={op.id}>
-                        {op.shortName} ({op.ovr} {op.position})
+                        {op.shortName} ({op.ovr} OVR)
                       </option>
                     ))}
                   </select>

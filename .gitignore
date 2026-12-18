@@ -7,4 +7,5 @@ coverage/
 .env*
 !.env.example
 EXTERNAL_DATABASES_BACKUP.md
+public/assets/aistudio/
 
