@@ -28,6 +28,7 @@ import { formatMoney, getClubSquadCount } from '../utils/leagueEngine';
 import { BrandLogo } from './BrandLogo';
 import { ClubCrest } from './ClubCrest';
 import { NotificationsDrawer } from './NotificationsDrawer';
+import { PWAInstallButton } from './PWAInstallButton';
 import { Button, StatusBadge } from './ui/Primitives';
 
 interface TopNavProps {
@@ -192,6 +193,9 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
               />
             </div>
 
+            {/* Native PWA Install Trigger (only visible when installable / iOS) */}
+            <PWAInstallButton variant="icon" />
+
             {/* Dual Theme Toggle Button */}
             <button
               type="button"
@@ -354,6 +358,9 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                   </Button>
                 </div>
               )}
+
+              {/* Installable PWA App Card */}
+              <PWAInstallButton variant="banner" onAfterClick={() => setDrawerOpen(false)} />
 
               {/* Appearance Switcher */}
               <div className="space-y-2">

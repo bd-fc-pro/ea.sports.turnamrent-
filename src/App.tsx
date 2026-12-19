@@ -17,6 +17,7 @@ import { FloatingAlertBanner } from './components/FloatingAlertBanner';
 import { AuthModal } from './components/AuthModal';
 import { ProfileSetupModal } from './components/ProfileSetupModal';
 import { CreateTournamentModal } from './components/CreateTournamentModal';
+import { OfflineIndicator } from './components/PWAInstallButton';
 import { ArenaHomeView } from './views/ArenaHomeView';
 import { TournamentsView } from './views/TournamentsView';
 import { MyMatchesView } from './views/MyMatchesView';
@@ -136,7 +137,8 @@ function LeagueShell() {
       <ProfileSetupModal />
       <CreateTournamentModal />
 
-      {/* Opaque Dual-Mode Toast Notifications */}
+      {/* Opaque Dual-Mode Toast Notifications & Offline Indicator */}
+      <OfflineIndicator />
       <ToastStack />
     </div>
   );

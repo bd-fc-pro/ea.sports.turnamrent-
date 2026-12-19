@@ -9,9 +9,16 @@ interface BrandLogoProps {
   highRes?: boolean;
 }
 
+function resolvePublicAsset(path: string): string {
+  const base = import.meta.env.BASE_URL || './';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  return `${normalizedBase}${path.replace(/^\/+/, '')}`;
+}
+
 /**
  * Renders the official BD FC PRO brand logo using resolution-matched
- * assets derived losslessly from the uploaded high-res master logo.
+ * assets derived losslessly from the uploaded high-res master logo,
+ * resolving cleanly on root domains and GitHub Pages subpaths.
  */
 export function BrandLogo({
   variant = 'badge',
@@ -20,13 +27,13 @@ export function BrandLogo({
   highRes = false,
 }: BrandLogoProps) {
   if (variant === 'badge') {
-    const src = highRes
-      ? '/icons/icon-512x512.png'
-      : '/assets/brand/bdfc-logo-square-256.png';
+    const square256 = resolvePublicAsset('assets/brand/bdfc-logo-square-256.png');
+    const square512 = resolvePublicAsset('icons/icon-512x512.png');
+    const src = highRes ? square512 : square256;
     return (
       <img
         src={src}
-        srcSet="/assets/brand/bdfc-logo-square-256.png 1x, /icons/icon-512x512.png 2x"
+        srcSet={`${square256} 1x, ${square512} 2x`}
         alt={alt}
         decoding="async"
         className={`object-contain select-none ${className}`}
@@ -37,7 +44,7 @@ export function BrandLogo({
   if (variant === 'light') {
     return (
       <img
-        src="/assets/brand/bdfc-logo-light.png"
+        src={resolvePublicAsset('assets/brand/bdfc-logo-light.png')}
         alt={alt}
         decoding="async"
         className={`object-contain select-none ${className}`}
@@ -48,7 +55,7 @@ export function BrandLogo({
   if (variant === 'dark') {
     return (
       <img
-        src="/assets/brand/bdfc-logo-dark.png"
+        src={resolvePublicAsset('assets/brand/bdfc-logo-dark.png')}
         alt={alt}
         decoding="async"
         className={`object-contain select-none ${className}`}
@@ -60,13 +67,13 @@ export function BrandLogo({
   return (
     <>
       <img
-        src="/assets/brand/bdfc-logo-dark.png"
+        src={resolvePublicAsset('assets/brand/bdfc-logo-dark.png')}
         alt={alt}
         decoding="async"
         className={`dark:hidden object-contain select-none ${className}`}
       />
       <img
-        src="/assets/brand/bdfc-logo-light.png"
+        src={resolvePublicAsset('assets/brand/bdfc-logo-light.png')}
         alt={alt}
         decoding="async"
         className={`hidden dark:block object-contain select-none ${className}`}
