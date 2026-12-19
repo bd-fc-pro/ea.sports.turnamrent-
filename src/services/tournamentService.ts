@@ -43,9 +43,14 @@ import {
   TournamentStage,
 } from '../types/tournament';
 import { Player } from '../types/league';
+import {
+  buildDemo16ClubTournamentBundle,
+  DEMO_TOURNAMENT_ID,
+  getDemoRosterForClub,
+} from '../data/demoTournamentSeed';
 import { BLUEPRINT_LIMITS, sanitizeId, truncateString } from '../utils/validation';
 
-const SANDBOX_STORAGE_KEY = 'bd_fc_pro_sandbox_tournaments_v3_clean';
+const SANDBOX_STORAGE_KEY = 'bd_fc_pro_sandbox_tournaments_v4_demo';
 const OFFLINE_TOURNAMENTS_CACHE_KEY = 'bd_fc_pro_cloud_tournaments_cache_v1';
 
 interface SandboxStore {
@@ -74,10 +79,15 @@ export function generateMatchCode(): string {
 }
 
 function createInitialSandboxStore(): SandboxStore {
+  const demo = buildDemo16ClubTournamentBundle();
   return {
-    tournaments: [],
-    registrations: {},
-    matches: {},
+    tournaments: [demo.tournament],
+    registrations: {
+      [demo.tournament.id]: demo.registrations,
+    },
+    matches: {
+      [demo.tournament.id]: demo.matches,
+    },
   };
 }
 
@@ -786,6 +796,7 @@ export function buildPlayerLegsForClubTie(params: {
   allPlayers: Player[];
   teamSize: TeamFormatSize;
   legsPerPairing: 1 | 2;
+  useDemoFallback?: boolean;
 }): { playerLegs: TournamentPlayerLeg[]; participantUids: string[] } {
   const {
     homeClubId,
@@ -797,6 +808,7 @@ export function buildPlayerLegsForClubTie(params: {
     allPlayers,
     teamSize,
     legsPerPairing,
+    useDemoFallback = false,
   } = params;
 
   const homeSquad = homeClubId
@@ -812,6 +824,13 @@ export function buildPlayerLegsForClubTie(params: {
         .slice(0, teamSize)
     : [];
 
+  const homeDemoFallback = useDemoFallback
+    ? getDemoRosterForClub(homeClubId, homeClubName, teamSize)
+    : [];
+  const awayDemoFallback = useDemoFallback
+    ? getDemoRosterForClub(awayClubId, awayClubName, teamSize)
+    : [];
+
   const legs: TournamentPlayerLeg[] = [];
   const uidSet = new Set<string>();
   if (homeUid) uidSet.add(homeUid);
@@ -821,11 +840,19 @@ export function buildPlayerLegsForClubTie(params: {
     const pairNumber = i + 1;
     const hp = homeSquad[i];
     const ap = awaySquad[i];
-    const homePlayerId = hp?.id || `${homeClubId || 'home'}-slot-${pairNumber}`;
-    const homePlayerName = truncateString(hp?.name || `${homeClubName} P${pairNumber}`, 60);
+    const hFallback = homeDemoFallback[i];
+    const aFallback = awayDemoFallback[i];
+    const homePlayerId = hp?.id || hFallback?.id || `${homeClubId || 'home'}-slot-${pairNumber}`;
+    const homePlayerName = truncateString(
+      hp?.name || hFallback?.name || `${homeClubName} P${pairNumber}`,
+      60
+    );
     const homePlayerUid = hp?.linkedUid || homeUid || null;
-    const awayPlayerId = ap?.id || `${awayClubId || 'away'}-slot-${pairNumber}`;
-    const awayPlayerName = truncateString(ap?.name || `${awayClubName} P${pairNumber}`, 60);
+    const awayPlayerId = ap?.id || aFallback?.id || `${awayClubId || 'away'}-slot-${pairNumber}`;
+    const awayPlayerName = truncateString(
+      ap?.name || aFallback?.name || `${awayClubName} P${pairNumber}`,
+      60
+    );
     const awayPlayerUid = ap?.linkedUid || awayUid || null;
 
     if (homePlayerUid) uidSet.add(homePlayerUid);
@@ -873,11 +900,14 @@ export function resolveMatchWinnerUid(
   const awayKey = match.awayClubId || match.awayUid || null;
   if (homeScore > awayScore) return homeKey;
   if (awayScore > homeScore) return awayKey;
-  if (typeof homeLegWins === 'number' && typeof awayLegWins === 'number') {
-    if (homeLegWins > awayLegWins) return homeKey;
-    if (awayLegWins > homeLegWins) return awayKey;
+  // Tiebreakers (leg wins / penalty winner) apply strictly to Knockout stages; Group ties draw cleanly.
+  if (match.stage !== 'GROUP') {
+    if (typeof homeLegWins === 'number' && typeof awayLegWins === 'number') {
+      if (homeLegWins > awayLegWins) return homeKey;
+      if (awayLegWins > homeLegWins) return awayKey;
+    }
+    if (penaltyWinnerUid) return penaltyWinnerUid;
   }
-  if (match.stage !== 'GROUP' && penaltyWinnerUid) return penaltyWinnerUid;
   return null;
 }
 
@@ -983,8 +1013,8 @@ function serializeMatchForFirestore(m: TournamentMatchRecord): Record<string, un
     legsPerPairing: m.legsPerPairing === 1 ? 1 : 2,
     homeUid: m.homeUid || null,
     awayUid: m.awayUid || null,
-    homeName: truncateString(m.homeName || 'TBD', 80),
-    awayName: truncateString(m.awayName || 'TBD', 80),
+    homeName: truncateString(m.homeName || 'TBD', 60),
+    awayName: truncateString(m.awayName || 'TBD', 60),
     homeClubId: m.homeClubId || null,
     awayClubId: m.awayClubId || null,
     homeOvr: typeof m.homeOvr === 'number' ? m.homeOvr : null,
@@ -1002,7 +1032,7 @@ function serializeMatchForFirestore(m: TournamentMatchRecord): Record<string, un
     disputedByUid: m.disputedByUid || null,
     disputeReason: m.disputeReason ? truncateString(m.disputeReason, 240) : null,
     proofSummary: m.proofSummary ? truncateString(m.proofSummary, 200) : null,
-    scheduledAt: m.scheduledAt || null,
+    scheduledAt: m.scheduledAt ? truncateString(m.scheduledAt, 40) : null,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -1142,6 +1172,7 @@ export async function deployGroupFixturesWithPlayerLegs(
           allPlayers,
           teamSize,
           legsPerPairing,
+          useDemoFallback: Boolean(tournament.isSandbox),
         });
 
         newMatches.push({
@@ -1170,7 +1201,10 @@ export async function deployGroupFixturesWithPlayerLegs(
           playerLegs,
           participantUids,
           status: 'scheduled',
-          scheduledAt: `Group ${gName} · Tie #${roundCounter} (${teamSize}v${teamSize} · ${playerLegs.length} Matches)`,
+          scheduledAt: truncateString(
+            `Group ${gName} · Tie #${roundCounter} (${teamSize}v${teamSize} · ${playerLegs.length}L)`,
+            40
+          ),
           isSandbox: tournament.isSandbox,
         });
         matchIndex += 1;
@@ -1254,6 +1288,7 @@ export async function createManualClubFixture(
     allPlayers,
     teamSize,
     legsPerPairing,
+    useDemoFallback: Boolean(tournament.isSandbox),
   });
 
   const roundOrderMap: Record<TournamentStage, number> = {
@@ -1266,8 +1301,12 @@ export async function createManualClubFixture(
     FINAL: 7,
   };
 
+  const randSuffix = Math.random().toString(36).slice(2, 6);
   const match: TournamentMatchRecord = {
-    id: sanitizeId(`man-${input.stage.toLowerCase()}-${Date.now().toString(36)}`, BLUEPRINT_LIMITS.ID_MAX),
+    id: sanitizeId(
+      `man-${input.stage.toLowerCase()}-${Date.now().toString(36)}-${randSuffix}`,
+      BLUEPRINT_LIMITS.ID_MAX
+    ),
     matchCode: generateMatchCode(),
     tournamentId: tournament.id,
     tournamentTitle: tournament.title,
@@ -1292,10 +1331,12 @@ export async function createManualClubFixture(
     playerLegs,
     participantUids,
     status: 'scheduled',
-    scheduledAt:
+    scheduledAt: truncateString(
       input.stage === 'GROUP'
-        ? `Group ${input.groupName || input.homeReg.groupName || 'A'} · Custom Tie (${teamSize}v${teamSize})`
-        : `${input.stage} · Custom Tie (${teamSize}v${teamSize})`,
+        ? `Group ${input.groupName || input.homeReg.groupName || 'A'} · Custom (${teamSize}v${teamSize})`
+        : `${input.stage} · Custom (${teamSize}v${teamSize})`,
+      40
+    ),
     isSandbox: tournament.isSandbox,
   };
 
@@ -1393,6 +1434,7 @@ export async function generateKnockoutBracketMatches(
               allPlayers,
               teamSize,
               legsPerPairing,
+              useDemoFallback: Boolean(tournament.isSandbox),
             })
           : { playerLegs: [], participantUids: [] };
 
@@ -1496,17 +1538,18 @@ function getClubSideFromMatch(
   if (match.status !== 'completed') return null;
   const homeKey = match.homeClubId || match.homeUid;
   const awayKey = match.awayClubId || match.awayUid;
+  const isKnockout = match.stage !== 'GROUP';
   const homeWon =
-    match.winnerUid === homeKey ||
-    match.winnerUid === match.homeUid ||
+    Boolean(match.winnerUid && (match.winnerUid === homeKey || match.winnerUid === match.homeUid)) ||
     (match.homeScore ?? 0) > (match.awayScore ?? 0) ||
-    ((match.homeScore ?? 0) === (match.awayScore ?? 0) &&
+    (isKnockout &&
+      (match.homeScore ?? 0) === (match.awayScore ?? 0) &&
       (match.homeLegWins ?? 0) > (match.awayLegWins ?? 0));
   const awayWon =
-    match.winnerUid === awayKey ||
-    match.winnerUid === match.awayUid ||
+    Boolean(match.winnerUid && (match.winnerUid === awayKey || match.winnerUid === match.awayUid)) ||
     (match.awayScore ?? 0) > (match.homeScore ?? 0) ||
-    ((match.homeScore ?? 0) === (match.awayScore ?? 0) &&
+    (isKnockout &&
+      (match.homeScore ?? 0) === (match.awayScore ?? 0) &&
       (match.awayLegWins ?? 0) > (match.homeLegWins ?? 0));
 
   if (!homeWon && !awayWon) return null;
@@ -1537,8 +1580,28 @@ export async function autoProgressTournamentStage(
   const legsPerPairing: 1 | 2 = tournament.legsPerPairing === 1 ? 1 : 2;
   const knockoutMatches = existingMatches.filter((m) => m.stage !== 'GROUP');
 
-  // Step A: Group Stage -> Knockout Quarter-Finals (Top 2 from Groups A/B/C/D)
+  // Step A: Direct Knockout OR Group Stage -> Knockout Quarter-Finals (Top 2 from Groups A/B/C/D)
   if (knockoutMatches.length === 0) {
+    if (tournament.format === 'knockout') {
+      const seededDirect = [...approvedRegs].sort((a, b) => b.ovr - a.ovr);
+      if (seededDirect.length < 2) {
+        throw new Error('Approve at least 2 clubs before generating Direct Knockout Bracket.');
+      }
+      await generateKnockoutBracketMatches(db, tournament, seededDirect, existingMatches, allPlayers);
+      return {
+        summary: `Seeded ${seededDirect.length} clubs directly into Knockout Bracket (${teamSize}v${teamSize})!`,
+      };
+    }
+
+    const groupMatches = existingMatches.filter((m) => m.stage === 'GROUP');
+    if (groupMatches.length === 0) {
+      throw new Error('Deploy Group Fixtures first before advancing to Knockout Stage.');
+    }
+    const completedGroupCount = groupMatches.filter((m) => m.status === 'completed').length;
+    if (completedGroupCount === 0) {
+      throw new Error('Complete group ties first before advancing Top 2 clubs to Quarter-Finals.');
+    }
+
     const standings = computeGroupStandings(approvedRegs, existingMatches);
     const groupKeys = Object.keys(standings).sort();
     if (groupKeys.length === 0) {
@@ -1600,8 +1663,12 @@ export async function autoProgressTournamentStage(
     }
 
     await generateKnockoutBracketMatches(db, tournament, seeded, existingMatches, allPlayers);
+    const remainingGroups = groupMatches.length - completedGroupCount;
     return {
-      summary: `Advanced Top ${seeded.length} clubs from Groups into Knockout Bracket with ${teamSize}v${teamSize} (${teamSize * legsPerPairing} matches/tie)!`,
+      summary:
+        remainingGroups > 0
+          ? `Advanced Top ${seeded.length} clubs to Quarter-Finals (${remainingGroups} group tie(s) were still unfinished).`
+          : `Advanced Top ${seeded.length} clubs from Groups into Quarter-Finals (${teamSize}v${teamSize} · ${teamSize * legsPerPairing} legs/tie)!`,
     };
   }
 
@@ -1609,33 +1676,46 @@ export async function autoProgressTournamentStage(
   const finalMatch = knockoutMatches.find((m) => m.stage === 'FINAL');
   if (finalMatch && finalMatch.status === 'completed') {
     const champ = getClubSideFromMatch(finalMatch, 'winner');
-    if (champ) {
-      if (tournament.isSandbox) {
-        const store = loadSandboxStore();
-        store.tournaments = store.tournaments.map((t) =>
-          t.id === tournament.id
-            ? {
-                ...t,
-                status: 'COMPLETED',
-                championUid: champ.clubId || champ.uid,
-                championName: champ.name,
-              }
-            : t
-        );
-        saveSandboxStore(store);
-      } else {
-        await updateDoc(doc(db, 'tournaments', tournament.id), {
-          status: 'COMPLETED',
-          championUid: champ.clubId || champ.uid || null,
-          championName: truncateString(champ.name, 80),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      return { summary: `Tournament completed! Crowned ${champ.name} as Champion!` };
+    if (!champ) {
+      throw new Error(
+        `Grand Final (${finalMatch.matchCode}) is tied on aggregate and leg wins. Use Admin Override on the Final to pick the tiebreaker winner.`
+      );
     }
+    if (tournament.isSandbox) {
+      const store = loadSandboxStore();
+      store.tournaments = store.tournaments.map((t) =>
+        t.id === tournament.id
+          ? {
+              ...t,
+              status: 'COMPLETED',
+              championUid: champ.clubId || champ.uid,
+              championName: truncateString(champ.name, 60),
+            }
+          : t
+      );
+      saveSandboxStore(store);
+    } else {
+      await updateDoc(doc(db, 'tournaments', tournament.id), {
+        status: 'COMPLETED',
+        championUid: champ.clubId || champ.uid || null,
+        championName: truncateString(champ.name, 60),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return { summary: `Tournament completed! Crowned ${champ.name} as Champion!` };
   }
 
-  // Step C: Propagate completed knockout rounds forward (R16 -> QTR -> SEMI -> FINAL + 3RD_PLACE)
+  // Check for any completed knockout match stuck in an exact draw with no tiebreaker winner
+  const tiedKnockout = knockoutMatches.find(
+    (m) => m.stage !== '3RD_PLACE' && m.status === 'completed' && !getClubSideFromMatch(m, 'winner')
+  );
+  if (tiedKnockout) {
+    throw new Error(
+      `Knockout tie ${tiedKnockout.matchCode} (${tiedKnockout.homeName} vs ${tiedKnockout.awayName}) is level on aggregate and leg wins. Use Admin Override to set the tiebreaker winner.`
+    );
+  }
+
+  // Step C: Propagate completed knockout rounds forward (R32 -> R16 -> QTR -> SEMI -> FINAL + 3RD_PLACE)
   const transitions: Array<{ from: TournamentStage; to: TournamentStage }> = [
     { from: 'R32', to: 'R16' },
     { from: 'R16', to: 'QTR' },
@@ -1677,7 +1757,11 @@ export async function autoProgressTournamentStage(
 
       if (!changed && (target.playerLegs?.length || 0) > 0) return;
 
-      const needsLegs = Boolean(nextHomeClubId && nextAwayClubId && (target.playerLegs?.length || 0) === 0);
+      const needsLegs = Boolean(
+        nextHomeClubId &&
+          nextAwayClubId &&
+          ((target.playerLegs?.length || 0) === 0 || (changed && target.status === 'scheduled'))
+      );
       const legsBundle = needsLegs
         ? buildPlayerLegsForClubTie({
             homeClubId: nextHomeClubId,
@@ -1689,6 +1773,7 @@ export async function autoProgressTournamentStage(
             allPlayers,
             teamSize,
             legsPerPairing,
+            useDemoFallback: Boolean(tournament.isSandbox),
           })
         : null;
 
@@ -1696,11 +1781,11 @@ export async function autoProgressTournamentStage(
         matchId: target.id,
         patch: {
           homeUid: nextHomeUid,
-          homeName: nextHomeName,
+          homeName: truncateString(nextHomeName, 60),
           homeClubId: nextHomeClubId,
           homeOvr: w1?.ovr ?? target.homeOvr ?? null,
           awayUid: nextAwayUid,
-          awayName: nextAwayName,
+          awayName: truncateString(nextAwayName, 60),
           awayClubId: nextAwayClubId,
           awayOvr: w2?.ovr ?? target.awayOvr ?? null,
           ...(legsBundle
@@ -1734,30 +1819,37 @@ export async function autoProgressTournamentStage(
             nextHomeName !== thirdMatch.homeName ||
             nextAwayName !== thirdMatch.awayName;
 
-          if (changed || (nextHomeClubId && nextAwayClubId && (thirdMatch.playerLegs?.length || 0) === 0)) {
-            const legsBundle =
-              nextHomeClubId && nextAwayClubId && (thirdMatch.playerLegs?.length || 0) === 0
-                ? buildPlayerLegsForClubTie({
-                    homeClubId: nextHomeClubId,
-                    homeClubName: nextHomeName,
-                    homeUid: nextHomeUid,
-                    awayClubId: nextAwayClubId,
-                    awayClubName: nextAwayName,
-                    awayUid: nextAwayUid,
-                    allPlayers,
-                    teamSize,
-                    legsPerPairing,
-                  })
-                : null;
+          const needsLegs = Boolean(
+            nextHomeClubId &&
+              nextAwayClubId &&
+              ((thirdMatch.playerLegs?.length || 0) === 0 ||
+                (changed && thirdMatch.status === 'scheduled'))
+          );
+
+          if (changed || needsLegs) {
+            const legsBundle = needsLegs
+              ? buildPlayerLegsForClubTie({
+                  homeClubId: nextHomeClubId,
+                  homeClubName: nextHomeName,
+                  homeUid: nextHomeUid,
+                  awayClubId: nextAwayClubId,
+                  awayClubName: nextAwayName,
+                  awayUid: nextAwayUid,
+                  allPlayers,
+                  teamSize,
+                  legsPerPairing,
+                  useDemoFallback: Boolean(tournament.isSandbox),
+                })
+              : null;
             updates.push({
               matchId: thirdMatch.id,
               patch: {
                 homeUid: nextHomeUid,
-                homeName: nextHomeName,
+                homeName: truncateString(nextHomeName, 60),
                 homeClubId: nextHomeClubId,
                 homeOvr: l1?.ovr ?? thirdMatch.homeOvr ?? null,
                 awayUid: nextAwayUid,
-                awayName: nextAwayName,
+                awayName: truncateString(nextAwayName, 60),
                 awayClubId: nextAwayClubId,
                 awayOvr: l2?.ovr ?? thirdMatch.awayOvr ?? null,
                 ...(legsBundle
@@ -1837,6 +1929,7 @@ export async function assignKnockoutSlot(
           allPlayers,
           teamSize,
           legsPerPairing,
+          useDemoFallback: Boolean(tournament.isSandbox),
         })
       : null;
 
@@ -1844,16 +1937,24 @@ export async function assignKnockoutSlot(
     ...(side === 'home'
       ? {
           homeUid: clubReg.uid,
-          homeName: clubReg.inGameName,
+          homeName: truncateString(clubReg.inGameName, 60),
           homeClubId: clubReg.clubId,
           homeOvr: clubReg.ovr,
         }
       : {
           awayUid: clubReg.uid,
-          awayName: clubReg.inGameName,
+          awayName: truncateString(clubReg.inGameName, 60),
           awayClubId: clubReg.clubId,
           awayOvr: clubReg.ovr,
         }),
+    homeScore: null,
+    awayScore: null,
+    homeLegWins: 0,
+    awayLegWins: 0,
+    winnerUid: null,
+    penaltyWinnerUid: null,
+    status: 'scheduled',
+    disputeReason: null,
     ...(legsBundle
       ? {
           playerLegs: legsBundle.playerLegs,
@@ -2136,24 +2237,37 @@ export async function adminResolveTournamentMatch(
   }
 }
 
+export interface TournamentSettingsPatch {
+  title?: string;
+  seasonLabel?: string | null;
+  description?: string;
+  prizePool?: string;
+  rewardSplit?: RewardSplit;
+  status?: TournamentRecord['status'];
+  entryType?: TournamentEntryType;
+  inviteKey?: string | null;
+  maxSlots?: 8 | 16 | 32;
+  teamSize?: TeamFormatSize;
+  legsPerPairing?: 1 | 2;
+  resultUploadAuthority?: ResultUploadAuthority;
+  rules?: string[];
+  messengerLink?: string | null;
+  whatsappLink?: string | null;
+  discordLink?: string | null;
+  telegramLink?: string | null;
+  otherSocialLink?: string | null;
+  supportNotice?: string | null;
+}
+
 export async function updateTournamentSettings(
   db: Firestore,
   tournament: TournamentRecord,
-  patch: Partial<{
-    seasonLabel: string | null;
-    description: string;
-    prizePool: string;
-    resultUploadAuthority: ResultUploadAuthority;
-    rules: string[];
-    messengerLink: string | null;
-    whatsappLink: string | null;
-    discordLink: string | null;
-    telegramLink: string | null;
-    otherSocialLink: string | null;
-    supportNotice: string | null;
-  }>
+  patch: TournamentSettingsPatch
 ): Promise<void> {
   const sanitized: Record<string, unknown> = {};
+  if (patch.title !== undefined && patch.title.trim()) {
+    sanitized.title = truncateString(patch.title.trim(), 80);
+  }
   if (patch.seasonLabel !== undefined) {
     sanitized.seasonLabel = patch.seasonLabel ? truncateString(patch.seasonLabel, 40) : null;
   }
@@ -2162,6 +2276,35 @@ export async function updateTournamentSettings(
   }
   if (patch.prizePool !== undefined) {
     sanitized.prizePool = truncateString(patch.prizePool, 60);
+  }
+  if (patch.rewardSplit !== undefined) {
+    sanitized.rewardSplit = patch.rewardSplit;
+  }
+  if (patch.status !== undefined) {
+    sanitized.status = patch.status;
+  }
+  if (patch.entryType !== undefined) {
+    sanitized.entryType = patch.entryType;
+    if (patch.entryType === 'public') {
+      sanitized.inviteKey = null;
+    } else if (!patch.inviteKey && !tournament.inviteKey) {
+      sanitized.inviteKey = generateInviteKey();
+    }
+  }
+  if (patch.inviteKey !== undefined) {
+    sanitized.inviteKey = patch.inviteKey ? truncateString(patch.inviteKey.trim().toUpperCase(), 24) : null;
+  }
+  if (patch.maxSlots !== undefined && (patch.maxSlots === 8 || patch.maxSlots === 16 || patch.maxSlots === 32)) {
+    sanitized.maxSlots = patch.maxSlots;
+  }
+  if (
+    patch.teamSize !== undefined &&
+    (patch.teamSize === 4 || patch.teamSize === 5 || patch.teamSize === 6 || patch.teamSize === 7)
+  ) {
+    sanitized.teamSize = patch.teamSize;
+  }
+  if (patch.legsPerPairing !== undefined && (patch.legsPerPairing === 1 || patch.legsPerPairing === 2)) {
+    sanitized.legsPerPairing = patch.legsPerPairing;
   }
   if (patch.resultUploadAuthority !== undefined) {
     sanitized.resultUploadAuthority = patch.resultUploadAuthority;
@@ -2208,6 +2351,336 @@ export async function updateTournamentSettings(
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `tournaments/${tournament.id}`);
   }
+}
+
+export async function adminEnrollClubsInTournament(
+  db: Firestore,
+  tournament: TournamentRecord,
+  adminUid: string,
+  clubs: Array<{ clubId: string; name: string; shortCode: string; ovr: number }>,
+  existingRegs: TournamentRegistrationRecord[]
+): Promise<number> {
+  const existingClubIds = new Set(existingRegs.map((r) => r.clubId));
+  const currentApprovedCount = existingRegs.filter((r) => r.status === 'APPROVED').length;
+  const openSlots = Math.max(0, tournament.maxSlots - currentApprovedCount);
+  const toEnroll = clubs.filter((c) => !existingClubIds.has(c.clubId)).slice(0, openSlots);
+
+  if (toEnroll.length === 0) return 0;
+
+  const nextApprovedCount = Math.min(64, currentApprovedCount + toEnroll.length);
+
+  if (tournament.isSandbox) {
+    const store = loadSandboxStore();
+    const list = store.registrations[tournament.id] || [];
+    const added: TournamentRegistrationRecord[] = toEnroll.map((c) => ({
+      id: sanitizeId(c.clubId, BLUEPRINT_LIMITS.ID_MAX),
+      tournamentId: tournament.id,
+      uid: `mgr-${c.clubId}`,
+      inGameName: truncateString(c.name, 50),
+      inGameUID: truncateString(c.shortCode, 24),
+      ovr: Math.max(50, Math.min(130, Math.round(c.ovr))),
+      clubId: sanitizeId(c.clubId, BLUEPRINT_LIMITS.SHORT_ID_MAX),
+      status: 'APPROVED',
+      groupName: null,
+      seedNumber: null,
+      createdAtMs: Date.now(),
+    }));
+    store.registrations[tournament.id] = [...list, ...added];
+    store.tournaments = store.tournaments.map((t) =>
+      t.id === tournament.id ? { ...t, registeredCount: nextApprovedCount } : t
+    );
+    saveSandboxStore(store);
+    return added.length;
+  }
+
+  try {
+    // Step 1: Create registration docs with status='PENDING' & uid=adminUid (strictly obeys Firestore create rule)
+    const createBatch = writeBatch(db);
+    toEnroll.forEach((c) => {
+      const safeClubId = sanitizeId(c.clubId, BLUEPRINT_LIMITS.SHORT_ID_MAX);
+      createBatch.set(doc(db, 'tournaments', tournament.id, 'registrations', safeClubId), {
+        id: safeClubId,
+        tournamentId: tournament.id,
+        uid: adminUid,
+        inGameName: truncateString(c.name, 50),
+        inGameUID: truncateString(c.shortCode, 24),
+        ovr: Math.max(50, Math.min(130, Math.round(c.ovr))),
+        clubId: safeClubId,
+        fbUrl: null,
+        whatsappNumber: null,
+        status: 'PENDING',
+        groupName: null,
+        seedNumber: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await createBatch.commit();
+
+    // Step 2: Approve all newly enrolled clubs & sync registeredCount
+    const approveBatch = writeBatch(db);
+    toEnroll.forEach((c) => {
+      const safeClubId = sanitizeId(c.clubId, BLUEPRINT_LIMITS.SHORT_ID_MAX);
+      approveBatch.update(doc(db, 'tournaments', tournament.id, 'registrations', safeClubId), {
+        status: 'APPROVED',
+        updatedAt: serverTimestamp(),
+      });
+    });
+    approveBatch.update(doc(db, 'tournaments', tournament.id), {
+      registeredCount: nextApprovedCount,
+      updatedAt: serverTimestamp(),
+    });
+    await approveBatch.commit();
+    return toEnroll.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `tournaments/${tournament.id}/registrations`);
+  }
+}
+
+export async function adminApproveAllPendingRegistrations(
+  db: Firestore,
+  tournament: TournamentRecord,
+  existingRegs: TournamentRegistrationRecord[]
+): Promise<number> {
+  const approvedCount = existingRegs.filter((r) => r.status === 'APPROVED').length;
+  const openSlots = Math.max(0, tournament.maxSlots - approvedCount);
+  const pending = existingRegs.filter((r) => r.status === 'PENDING').slice(0, openSlots);
+  if (pending.length === 0) return 0;
+
+  const nextTotal = Math.min(64, approvedCount + pending.length);
+  const pendingIds = new Set(pending.map((p) => p.id));
+
+  if (tournament.isSandbox) {
+    const store = loadSandboxStore();
+    store.registrations[tournament.id] = (store.registrations[tournament.id] || []).map((r) =>
+      pendingIds.has(r.id) ? { ...r, status: 'APPROVED' } : r
+    );
+    store.tournaments = store.tournaments.map((t) =>
+      t.id === tournament.id ? { ...t, registeredCount: nextTotal } : t
+    );
+    saveSandboxStore(store);
+    return pending.length;
+  }
+
+  try {
+    const batch = writeBatch(db);
+    pending.forEach((r) => {
+      batch.update(doc(db, 'tournaments', tournament.id, 'registrations', r.id), {
+        status: 'APPROVED',
+        updatedAt: serverTimestamp(),
+      });
+    });
+    batch.update(doc(db, 'tournaments', tournament.id), {
+      registeredCount: nextTotal,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return pending.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `tournaments/${tournament.id}/registrations`);
+  }
+}
+
+export async function adminRemoveClubRegistration(
+  db: Firestore,
+  tournament: TournamentRecord,
+  regId: string,
+  existingRegs: TournamentRegistrationRecord[]
+): Promise<void> {
+  const remainingApproved = existingRegs.filter(
+    (r) => r.id !== regId && r.status === 'APPROVED'
+  ).length;
+
+  if (tournament.isSandbox) {
+    const store = loadSandboxStore();
+    store.registrations[tournament.id] = (store.registrations[tournament.id] || []).filter(
+      (r) => r.id !== regId
+    );
+    store.tournaments = store.tournaments.map((t) =>
+      t.id === tournament.id ? { ...t, registeredCount: remainingApproved } : t
+    );
+    saveSandboxStore(store);
+    return;
+  }
+
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'tournaments', tournament.id, 'registrations', regId));
+    batch.update(doc(db, 'tournaments', tournament.id), {
+      registeredCount: Math.max(0, Math.min(64, remainingApproved)),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `tournaments/${tournament.id}/registrations/${regId}`);
+  }
+}
+
+export async function deleteTournamentMatch(
+  db: Firestore,
+  tournament: TournamentRecord,
+  matchId: string
+): Promise<void> {
+  if (tournament.isSandbox) {
+    const store = loadSandboxStore();
+    store.matches[tournament.id] = (store.matches[tournament.id] || []).filter(
+      (m) => m.id !== matchId
+    );
+    saveSandboxStore(store);
+    return;
+  }
+
+  try {
+    await deleteDoc(doc(db, 'tournaments', tournament.id, 'tMatches', matchId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `tournaments/${tournament.id}/tMatches/${matchId}`);
+  }
+}
+
+export function launchFreshDemoTournament(
+  creatorUid: string,
+  organizerName: string
+): TournamentRecord {
+  const store = loadSandboxStore();
+  const hasPrimaryDemo = store.tournaments.some((t) => t.id === DEMO_TOURNAMENT_ID);
+  const bundle = buildDemo16ClubTournamentBundle({
+    id: hasPrimaryDemo
+      ? sanitizeId(`demo-cup-${Date.now().toString(36)}`, BLUEPRINT_LIMITS.ID_MAX)
+      : DEMO_TOURNAMENT_ID,
+    shortCode: hasPrimaryDemo ? generateShortCode('DEMO') : 'BDFP16',
+    title: hasPrimaryDemo
+      ? `BD FC 16-Club Demo Cup #${store.tournaments.length + 1}`
+      : 'BD FC PRO 16-Club Champions Cup (Demo)',
+    creatorUid,
+    organizerName,
+  });
+
+  store.tournaments = [
+    bundle.tournament,
+    ...store.tournaments.filter((t) => t.id !== bundle.tournament.id),
+  ];
+  store.registrations[bundle.tournament.id] = bundle.registrations;
+  store.matches[bundle.tournament.id] = bundle.matches;
+  saveSandboxStore(store);
+  return bundle.tournament;
+}
+
+export function restoreDemoTournamentToFreshSeed(
+  tournamentId: string,
+  creatorUid: string,
+  organizerName: string
+): TournamentRecord {
+  const store = loadSandboxStore();
+  const existing = store.tournaments.find((t) => t.id === tournamentId);
+  const bundle = buildDemo16ClubTournamentBundle({
+    id: tournamentId,
+    shortCode: existing?.shortCode || 'BDFP16',
+    title: existing?.title || 'BD FC PRO 16-Club Champions Cup (Demo)',
+    creatorUid,
+    organizerName,
+  });
+
+  store.tournaments = store.tournaments.map((t) =>
+    t.id === tournamentId ? bundle.tournament : t
+  );
+  store.registrations[tournamentId] = bundle.registrations;
+  store.matches[tournamentId] = bundle.matches;
+  saveSandboxStore(store);
+  return bundle.tournament;
+}
+
+export function simulateSandboxCurrentStageMatches(
+  tournament: TournamentRecord,
+  existingMatches: TournamentMatchRecord[]
+): { simulatedTies: number; stageLabel: string } {
+  if (!tournament.isSandbox) {
+    throw new Error('Quick match simulation is available only on Demo / Sandbox tournaments.');
+  }
+
+  const stagePriority: TournamentStage[] = ['GROUP', 'R32', 'R16', 'QTR', 'SEMI', '3RD_PLACE', 'FINAL'];
+  const activeStage = stagePriority.find((st) =>
+    existingMatches.some(
+      (m) =>
+        m.stage === st &&
+        m.status !== 'completed' &&
+        Boolean(m.homeClubId && m.awayClubId) &&
+        (m.playerLegs?.length || 0) > 0
+    )
+  );
+
+  if (!activeStage) {
+    return { simulatedTies: 0, stageLabel: 'None' };
+  }
+
+  // If FINAL & 3RD_PLACE are both ready at the same time, simulate both together
+  const targetStages: TournamentStage[] =
+    activeStage === '3RD_PLACE' || activeStage === 'FINAL'
+      ? ['3RD_PLACE', 'FINAL']
+      : [activeStage];
+
+  let simulatedTies = 0;
+
+  const updatedMatches = existingMatches.map((m, idx) => {
+    if (!targetStages.includes(m.stage)) return m;
+    if (m.status === 'completed' || !m.homeClubId || !m.awayClubId) return m;
+    const legs = m.playerLegs || [];
+    if (legs.length === 0) return m;
+
+    simulatedTies += 1;
+    const nextLegs: TournamentPlayerLeg[] = legs.map((leg, legIdx) => {
+      if (leg.status === 'completed') return leg;
+      const seed = (idx + 1) * 97 + (legIdx + 1) * 31 + (m.homeOvr || 106);
+      const r1 = Math.abs(Math.sin(seed * 12.9898) * 43758.5453) % 1;
+      const r2 = Math.abs(Math.sin(seed * 78.233) * 24634.6345) % 1;
+      const hs = Math.floor(r1 * 4);
+      const as = Math.floor(r2 * 4);
+      return {
+        ...leg,
+        homeScore: hs,
+        awayScore: as,
+        status: 'completed',
+        disputeReason: null,
+        proofSummary: leg.proofSummary || 'Simulated Demo Leg',
+        winnerSide: hs > as ? 'home' : as > hs ? 'away' : 'draw',
+      };
+    });
+
+    // Ensure knockout ties don't end in an unresolved deadlock during demo simulation
+    let computed = recalculateClubMatchFromLegs(m, nextLegs);
+    if (m.stage !== 'GROUP' && !computed.winnerUid && nextLegs.length > 0) {
+      const last = nextLegs[nextLegs.length - 1];
+      const bumpedLegs = nextLegs.map((l, i) =>
+        i === nextLegs.length - 1
+          ? {
+              ...l,
+              homeScore: (last.homeScore ?? 0) + 1,
+              winnerSide:
+                (last.homeScore ?? 0) + 1 > (last.awayScore ?? 0)
+                  ? ('home' as const)
+                  : (last.awayScore ?? 0) > (last.homeScore ?? 0) + 1
+                  ? ('away' as const)
+                  : ('draw' as const),
+            }
+          : l
+      );
+      computed = recalculateClubMatchFromLegs(m, bumpedLegs);
+    }
+
+    return {
+      ...m,
+      ...computed,
+      disputeReason: null,
+    };
+  });
+
+  const store = loadSandboxStore();
+  store.matches[tournament.id] = updatedMatches;
+  saveSandboxStore(store);
+
+  return {
+    simulatedTies,
+    stageLabel: targetStages.join(' & '),
+  };
 }
 
 export async function emergencyResetTournament(

@@ -43,6 +43,9 @@ import {
   subscribeCloudClubTies,
 } from '../services/clubTieService';
 import {
+  adminApproveAllPendingRegistrations,
+  adminEnrollClubsInTournament,
+  adminRemoveClubRegistration,
   adminResolveTournamentMatch,
   assignKnockoutSlot,
   autoAssignTournamentGroups,
@@ -52,6 +55,7 @@ import {
   confirmOrDisputeTournamentMatch,
   createManualClubFixture,
   createTournamentRecord,
+  deleteTournamentMatch,
   deleteTournamentRecord,
   deployGroupFixturesWithPlayerLegs,
   emergencyResetTournament,
@@ -63,22 +67,27 @@ import {
   fetchUserTournamentMatches,
   generateGroupStageFixtures,
   generateKnockoutBracketMatches,
+  launchFreshDemoTournament,
   loadSandboxStore,
   markNotificationAsRead,
   publishGlobalAnnouncement,
   readCachedCloudTournaments,
   registerPlayerInTournament,
   reportTournamentMatchScore,
+  restoreDemoTournamentToFreshSeed,
   sendUserNotification,
   setAnnouncementActiveState,
   setRegistrationGroupManual,
+  simulateSandboxCurrentStageMatches,
   subscribeCloudTournaments,
   subscribeGlobalAnnouncements,
   subscribeUserNotifications,
+  TournamentSettingsPatch,
   updatePlayerLegResult,
   updateRegistrationDecision,
   updateTournamentSettings,
 } from '../services/tournamentService';
+import { getDemoRosterForClub } from '../data/demoTournamentSeed';
 import { db as primaryDb } from '../lib/firebase';
 import { useLeague } from './LeagueContext';
 
@@ -190,20 +199,15 @@ interface TournamentContextValue {
   ) => Promise<boolean>;
   updateTournamentConfig: (
     tournament: TournamentRecord,
-    patch: Partial<{
-      seasonLabel: string | null;
-      description: string;
-      prizePool: string;
-      resultUploadAuthority: ResultUploadAuthority;
-      rules: string[];
-      messengerLink: string | null;
-      whatsappLink: string | null;
-      discordLink: string | null;
-      telegramLink: string | null;
-      otherSocialLink: string | null;
-      supportNotice: string | null;
-    }>
+    patch: TournamentSettingsPatch
   ) => Promise<boolean>;
+  adminEnrollClubs: (tournament: TournamentRecord, clubIds: string[]) => Promise<number>;
+  adminApproveAllPending: (tournament: TournamentRecord) => Promise<number>;
+  adminRemoveClub: (tournament: TournamentRecord, regId: string) => Promise<boolean>;
+  deleteMatchFromTournament: (tournament: TournamentRecord, matchId: string) => Promise<boolean>;
+  createDemoTournament: () => Promise<TournamentRecord | null>;
+  restoreDemoTournament: (tournament: TournamentRecord) => Promise<boolean>;
+  simulateDemoStage: (tournament: TournamentRecord) => Promise<boolean>;
   resetTournamentEmergency: (tournament: TournamentRecord) => Promise<boolean>;
   playerTournamentStatsMap: Record<string, PlayerTournamentStanding>;
   submitMatchReport: (
@@ -1223,19 +1227,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
   const updateTournamentConfig = useCallback(
     async (
       tournament: TournamentRecord,
-      patch: Partial<{
-        seasonLabel: string | null;
-        description: string;
-        prizePool: string;
-        resultUploadAuthority: ResultUploadAuthority;
-        rules: string[];
-        messengerLink: string | null;
-        whatsappLink: string | null;
-        discordLink: string | null;
-        telegramLink: string | null;
-        otherSocialLink: string | null;
-        supportNotice: string | null;
-      }>
+      patch: TournamentSettingsPatch
     ): Promise<boolean> => {
       try {
         await updateTournamentSettings(primaryDb, tournament, patch);
@@ -1249,6 +1241,230 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       }
     },
     [pushToast]
+  );
+
+  const adminEnrollClubs = useCallback(
+    async (tournament: TournamentRecord, clubIds: string[]): Promise<number> => {
+      if (!canManageTournaments && !tournament.isSandbox) {
+        pushToast('error', 'Only Admin and Master Admin can directly enroll clubs.');
+        return 0;
+      }
+      const adminUid = authUser?.uid || 'sandbox-host';
+      try {
+        const det = await fetchTournamentDetails(primaryDb, tournament.id, tournament.isSandbox, {
+          uid: authUser?.uid || null,
+          isHostOrAdmin: true,
+        });
+        const payload = clubIds
+          .map((id) => leagueState.clubs.find((c) => c.id === id))
+          .filter((c): c is Club => Boolean(c))
+          .map((c) => {
+            const leagueRoster = leagueState.players.filter((p) => p.clubId === c.id);
+            const fallbackRoster = getDemoRosterForClub(c.id, c.name, tournament.teamSize || 6);
+            const avgOvr =
+              leagueRoster.length > 0
+                ? Math.round(leagueRoster.reduce((sum, p) => sum + p.ovr, 0) / leagueRoster.length)
+                : Math.round(
+                    fallbackRoster.reduce((sum, p) => sum + p.ovr, 0) / fallbackRoster.length
+                  );
+            return {
+              clubId: c.id,
+              name: c.name,
+              shortCode: c.shortCode,
+              ovr: avgOvr,
+            };
+          });
+
+        const addedCount = await adminEnrollClubsInTournament(
+          primaryDb,
+          tournament,
+          adminUid,
+          payload,
+          det.registrations
+        );
+        if (tournament.isSandbox) setSandboxStoreTick((n) => n + 1);
+        if (selectedTournamentId === tournament.id) {
+          await openTournamentHub(tournament.id);
+        }
+        await refreshAllDetails();
+        if (addedCount > 0) {
+          pushToast('success', `Enrolled & approved ${addedCount} club(s) into "${tournament.title}"!`);
+        } else {
+          pushToast('info', 'All selected clubs are already enrolled or tournament slots are full.');
+        }
+        return addedCount;
+      } catch (err) {
+        console.error(err);
+        pushToast('error', 'Could not enroll clubs into tournament.');
+        return 0;
+      }
+    },
+    [
+      authUser?.uid,
+      canManageTournaments,
+      leagueState.clubs,
+      leagueState.players,
+      openTournamentHub,
+      pushToast,
+      refreshAllDetails,
+      selectedTournamentId,
+    ]
+  );
+
+  const adminApproveAllPending = useCallback(
+    async (tournament: TournamentRecord): Promise<number> => {
+      try {
+        const det = await fetchTournamentDetails(primaryDb, tournament.id, tournament.isSandbox, {
+          uid: authUser?.uid || null,
+          isHostOrAdmin: true,
+        });
+        const count = await adminApproveAllPendingRegistrations(
+          primaryDb,
+          tournament,
+          det.registrations
+        );
+        if (tournament.isSandbox) setSandboxStoreTick((n) => n + 1);
+        if (selectedTournamentId === tournament.id) {
+          await openTournamentHub(tournament.id);
+        }
+        await refreshAllDetails();
+        pushToast(
+          count > 0 ? 'success' : 'info',
+          count > 0 ? `Approved ${count} pending club request(s)!` : 'No pending club requests to approve.'
+        );
+        return count;
+      } catch (err) {
+        console.error(err);
+        pushToast('error', 'Failed to bulk-approve club requests.');
+        return 0;
+      }
+    },
+    [authUser?.uid, openTournamentHub, pushToast, refreshAllDetails, selectedTournamentId]
+  );
+
+  const adminRemoveClub = useCallback(
+    async (tournament: TournamentRecord, regId: string): Promise<boolean> => {
+      try {
+        const det = await fetchTournamentDetails(primaryDb, tournament.id, tournament.isSandbox, {
+          uid: authUser?.uid || null,
+          isHostOrAdmin: true,
+        });
+        await adminRemoveClubRegistration(primaryDb, tournament, regId, det.registrations);
+        if (tournament.isSandbox) setSandboxStoreTick((n) => n + 1);
+        if (selectedTournamentId === tournament.id) {
+          await openTournamentHub(tournament.id);
+        }
+        await refreshAllDetails();
+        pushToast('info', 'Club removed from tournament roster.');
+        return true;
+      } catch (err) {
+        console.error(err);
+        pushToast('error', 'Could not remove club registration.');
+        return false;
+      }
+    },
+    [authUser?.uid, openTournamentHub, pushToast, refreshAllDetails, selectedTournamentId]
+  );
+
+  const deleteMatchFromTournament = useCallback(
+    async (tournament: TournamentRecord, matchId: string): Promise<boolean> => {
+      try {
+        await deleteTournamentMatch(primaryDb, tournament, matchId);
+        if (tournament.isSandbox) setSandboxStoreTick((n) => n + 1);
+        setSelectedMatches((prev) => prev.filter((m) => m.id !== matchId));
+        setAllMatchesIndex((prev) => prev.filter((m) => m.id !== matchId));
+        pushToast('info', 'Fixture deleted from tournament.');
+        return true;
+      } catch (err) {
+        console.error(err);
+        pushToast('error', 'Could not delete tournament fixture.');
+        return false;
+      }
+    },
+    [pushToast]
+  );
+
+  const createDemoTournament = useCallback(async (): Promise<TournamentRecord | null> => {
+    try {
+      const organizerName =
+        userProfile?.displayName || authUser?.displayName || 'BD FC Official Admin';
+      const created = launchFreshDemoTournament(authUser?.uid || 'sandbox-host', organizerName);
+      setSandboxStoreTick((n) => n + 1);
+      setSelectedTournamentId(created.id);
+      const det = await fetchTournamentDetails(primaryDb, created.id, true, {
+        uid: authUser?.uid || null,
+        isHostOrAdmin: true,
+      });
+      setSelectedRegistrations(det.registrations);
+      setSelectedMatches(det.matches);
+      pushToast(
+        'success',
+        `Launched 16-Club Demo Cup "${created.title}" (96 players · 4 Groups · 2-Leg ties)!`
+      );
+      return created;
+    } catch (err) {
+      console.error(err);
+      pushToast('error', 'Could not create 16-club demo tournament.');
+      return null;
+    }
+  }, [authUser, pushToast, userProfile?.displayName]);
+
+  const restoreDemoTournament = useCallback(
+    async (tournament: TournamentRecord): Promise<boolean> => {
+      if (!tournament.isSandbox) return false;
+      try {
+        const organizerName =
+          userProfile?.displayName || authUser?.displayName || tournament.organizerName;
+        restoreDemoTournamentToFreshSeed(
+          tournament.id,
+          authUser?.uid || 'sandbox-host',
+          organizerName
+        );
+        setSandboxStoreTick((n) => n + 1);
+        await openTournamentHub(tournament.id);
+        await refreshAllDetails();
+        pushToast('success', 'Restored 16-Club Demo Tournament to fresh Group Stage seed!');
+        return true;
+      } catch (err) {
+        console.error(err);
+        pushToast('error', 'Could not restore demo tournament.');
+        return false;
+      }
+    },
+    [authUser?.displayName, authUser?.uid, openTournamentHub, pushToast, refreshAllDetails, userProfile?.displayName]
+  );
+
+  const simulateDemoStage = useCallback(
+    async (tournament: TournamentRecord): Promise<boolean> => {
+      if (!tournament.isSandbox) {
+        pushToast('error', 'Quick simulation is only available on Demo tournaments.');
+        return false;
+      }
+      try {
+        const det = await fetchTournamentDetails(primaryDb, tournament.id, true, {
+          uid: authUser?.uid || null,
+          isHostOrAdmin: true,
+        });
+        const res = simulateSandboxCurrentStageMatches(tournament, det.matches);
+        setSandboxStoreTick((n) => n + 1);
+        await openTournamentHub(tournament.id);
+        await refreshAllDetails();
+        if (res.simulatedTies === 0) {
+          pushToast('info', 'All playable ties in the current stage are already completed. Click Advance Stage!');
+        } else {
+          pushToast(
+            'success',
+            `Simulated ${res.simulatedTies} ${res.stageLabel} club tie(s). Ready to review or Advance Stage!`
+          );
+        }
+        return true;
+      } catch (err) {
+        console.error(err);
+        pushToast('error', err instanceof Error ? err.message : 'Simulation failed.');
+        return false;
+      }
+    },
+    [authUser?.uid, openTournamentHub, pushToast, refreshAllDetails]
   );
 
   const resetTournamentEmergency = useCallback(
@@ -1886,6 +2102,13 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       confirmOrDisputePlayerLeg,
       resolvePlayerLegAsAdmin,
       updateTournamentConfig,
+      adminEnrollClubs,
+      adminApproveAllPending,
+      adminRemoveClub,
+      deleteMatchFromTournament,
+      createDemoTournament,
+      restoreDemoTournament,
+      simulateDemoStage,
       resetTournamentEmergency,
       playerTournamentStatsMap,
       submitMatchReport,
@@ -1955,6 +2178,13 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       confirmOrDisputePlayerLeg,
       resolvePlayerLegAsAdmin,
       updateTournamentConfig,
+      adminEnrollClubs,
+      adminApproveAllPending,
+      adminRemoveClub,
+      deleteMatchFromTournament,
+      createDemoTournament,
+      restoreDemoTournament,
+      simulateDemoStage,
       resetTournamentEmergency,
       playerTournamentStatsMap,
       submitMatchReport,

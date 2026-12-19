@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
-  CheckCircle2,
   Copy,
   Hash,
   Plus,
@@ -18,7 +17,7 @@ import {
 import { useLeague } from '../context/LeagueContext';
 import { useTournaments } from '../context/TournamentContext';
 import { TournamentHubModal } from '../components/TournamentHubModal';
-import { Button, StatusBadge, SurfaceCard } from '../components/ui/Primitives';
+import { Button, SurfaceCard } from '../components/ui/Primitives';
 
 export function TournamentsView() {
   const { authUser, canManageTournaments, pushToast } = useLeague();
@@ -30,6 +29,7 @@ export function TournamentsView() {
     loadMoreTournaments,
     setCreateModalOpen,
     openTournamentHub,
+    createDemoTournament,
   } = useTournaments();
 
   const [tab, setTab] = useState<'my-arena' | 'discover'>('discover');
@@ -83,10 +83,16 @@ export function TournamentsView() {
         </div>
 
         {canManageTournaments && (
-          <Button variant="primary" size="md" onClick={() => setCreateModalOpen(true)}>
-            <Plus className="w-4 h-4" />
-            Host Tournament
-          </Button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button variant="secondary" size="md" onClick={() => createDemoTournament()}>
+              <Sparkles className="w-4 h-4 text-indigo-600 dark:text-[#ff7a45]" />
+              16-Club Demo
+            </Button>
+            <Button variant="primary" size="md" onClick={() => setCreateModalOpen(true)}>
+              <Plus className="w-4 h-4" />
+              Host Tournament
+            </Button>
+          </div>
         )}
       </div>
 
@@ -179,178 +185,167 @@ export function TournamentsView() {
             const legsPerPairing = cup.legsPerPairing === 1 ? 1 : 2;
             const matchesPerTie = teamSize * legsPerPairing;
             const spotsLeft = Math.max(0, cup.maxSlots - cup.registeredCount);
-            const filledDots = Math.min(
-              6,
-              Math.max(
-                cup.registeredCount > 0 ? 1 : 0,
-                Math.round((cup.registeredCount / Math.max(1, cup.maxSlots)) * 6)
-              )
+            const fillPercent = Math.min(
+              100,
+              Math.round((cup.registeredCount / Math.max(1, cup.maxSlots)) * 100)
             );
-            const statusText =
-              cup.status === 'ACTIVE'
-                ? 'LIVE'
-                : cup.status === 'COMPLETED'
-                ? 'END'
-                : 'UPCOMING';
-            const statusStyle =
-              cup.status === 'ACTIVE'
-                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-500/30'
-                : cup.status === 'COMPLETED'
-                ? 'bg-slate-200/80 dark:bg-white/10 text-slate-600 dark:text-slate-300 border-slate-300/60 dark:border-white/15'
-                : 'bg-teal-500/15 text-teal-600 dark:text-teal-300 border-teal-500/30';
-            const statusDot =
-              cup.status === 'ACTIVE'
-                ? 'bg-emerald-500 animate-pulse'
-                : cup.status === 'COMPLETED'
-                ? 'bg-slate-400'
-                : 'bg-teal-500';
+            const isLive = cup.status === 'ACTIVE';
+            const isCompleted = cup.status === 'COMPLETED';
+            const statusText = isLive ? 'Live' : isCompleted ? 'Completed' : 'Upcoming';
+            const statusAccentBar = isLive
+              ? 'from-emerald-500 via-teal-500 to-emerald-400'
+              : isCompleted
+              ? 'from-amber-400 via-amber-500 to-orange-400'
+              : 'from-indigo-600 via-violet-500 to-indigo-400 dark:from-[#ff7a45] dark:via-[#ec4899] dark:to-[#8b5cf6]';
+            const statusTextColor = isLive
+              ? 'text-emerald-600 dark:text-emerald-400'
+              : isCompleted
+              ? 'text-amber-700 dark:text-amber-300'
+              : 'text-indigo-600 dark:text-[#ff7a45]';
 
             return (
               <SurfaceCard
                 key={cup.id}
                 hoverLift
                 delay={Math.min(0.24, idx * 0.04)}
-                className="p-5 flex flex-col justify-between gap-4 rounded-[28px]"
+                className="overflow-hidden flex flex-col justify-between rounded-[26px]"
               >
-                <div className="space-y-3.5">
-                  {/* Top Pill Row: Status | Format | Access */}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border ${statusStyle}`}
-                    >
-                      <span className={`w-1.5 h-1.5 rounded-full ${statusDot}`} />
-                      {statusText}
-                    </span>
+                {/* Top Status Accent Hairline */}
+                <div className={`h-1 w-full bg-gradient-to-r ${statusAccentBar}`} />
 
-                    <div className="flex items-center gap-1.5">
-                      <span className="px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-wider bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-white/10">
-                        {cup.format === 'group_knockout' ? 'GROUP + KNOCKOUT' : 'KNOCKOUT'}
-                      </span>
-                      <span
-                        className={`px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-wider border ${
-                          cup.entryType === 'invited'
-                            ? 'bg-fuchsia-500/10 text-fuchsia-600 dark:text-fuchsia-300 border-fuchsia-500/25'
-                            : 'bg-violet-500/10 text-violet-600 dark:text-violet-300 border-violet-500/25'
-                        }`}
+                <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between gap-5">
+                  <div className="space-y-4">
+                    {/* Clean Metadata Kicker + Copyable Cup ID */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400 min-w-0">
+                        <span className={`font-extrabold ${statusTextColor}`}>{statusText}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="truncate">{cup.seasonLabel || 'Season 01'}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="truncate">
+                          {cup.format === 'group_knockout' ? 'Group + KO' : 'Knockout'}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(cup.shortCode).catch(() => {});
+                          pushToast('info', `Copied Cup ID: ${cup.shortCode}`);
+                        }}
+                        title="Copy Tournament ID"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-200/70 dark:hover:bg-white/10 font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-[#ff7a45] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                       >
-                        {cup.entryType === 'invited' ? 'INVITED' : 'PUBLIC'}
+                        <Hash className="w-3 h-3 opacity-70" />
+                        {cup.shortCode}
+                        <Copy className="w-3 h-3 opacity-60" />
+                      </button>
+                    </div>
+
+                    {/* Title & Description */}
+                    <div className="space-y-1.5">
+                      <h2 className="text-xl font-black tracking-tight text-slate-900 dark:text-white leading-snug line-clamp-2 [text-wrap:balance]">
+                        {cup.title}
+                      </h2>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-2">
+                        {cup.description ||
+                          'Official club-vs-club championship with two-leg Home & Away player ties.'}
+                      </p>
+                    </div>
+
+                    {/* Organizer & Format Summary Line */}
+                    <div className="pt-3 border-t border-slate-200/80 dark:border-white/10 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                      <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-semibold truncate max-w-full">
+                        <Shield className="w-3.5 h-3.5 text-indigo-600 dark:text-[#ff7a45] shrink-0" />
+                        <span className="truncate">{cup.organizerName}</span>
                       </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono text-[11px] font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                        {teamSize}v{teamSize} ({matchesPerTie} matches/tie)
+                      </span>
+                      {cup.entryType === 'invited' && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-fuchsia-600 dark:text-fuchsia-300 font-semibold">
+                            Invite Only
+                          </span>
+                        </>
+                      )}
+                      {cup.isSandbox && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-violet-600 dark:text-violet-300 font-semibold">
+                            Demo
+                          </span>
+                        </>
+                      )}
                     </div>
-                  </div>
 
-                  {/* Season & Copyable ID Row */}
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                      <Trophy className="w-3.5 h-3.5 text-amber-500" />
-                      {cup.seasonLabel || 'SEASON 01'}
+                    {/* Prize Pool & Club Capacity Dual Inset Metrics */}
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="nm-inset rounded-2xl p-3.5 space-y-1">
+                        <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          Prize Pool
+                        </div>
+                        <div className="text-base font-black tracking-tight text-slate-900 dark:text-white truncate tabular-nums">
+                          {cup.prizePool || 'Trophy Cup'}
+                        </div>
+                        <div className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 truncate">
+                          {cup.rewardSplit === 'top_3' ? 'Top 3 clubs' : 'Champion club'}
+                        </div>
+                      </div>
+
+                      <div className="nm-inset rounded-2xl p-3.5 flex flex-col justify-between gap-2">
+                        <div className="flex items-baseline justify-between gap-1">
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            Clubs
+                          </span>
+                          <span className="font-mono text-xs font-black text-slate-900 dark:text-white tabular-nums">
+                            {cup.registeredCount}/{cup.maxSlots}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-slate-200/90 dark:bg-white/10 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${
+                              spotsLeft === 0
+                                ? 'bg-emerald-500'
+                                : 'bg-indigo-600 dark:bg-gradient-to-r dark:from-[#ff7a45] dark:to-[#ec4899]'
+                            }`}
+                            style={{ width: `${fillPercent}%` }}
+                          />
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                          {spotsLeft === 0
+                            ? 'All slots filled'
+                            : `${spotsLeft} ${spotsLeft === 1 ? 'spot' : 'spots'} open`}
+                        </div>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(cup.shortCode).catch(() => {});
-                        pushToast('info', `Copied Cup ID: ${cup.shortCode}`);
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-white/[0.06] hover:bg-indigo-50 dark:hover:bg-white/10 font-mono text-[10px] font-black text-indigo-600 dark:text-[#ff7a45] transition-colors cursor-pointer"
-                    >
-                      <Hash className="w-3 h-3 opacity-70" />
-                      {cup.shortCode}
-                      <Copy className="w-2.5 h-2.5 ml-0.5 opacity-70" />
-                    </button>
-                  </div>
 
-                  {/* Organizer Chip */}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100/90 dark:bg-white/[0.06] border border-slate-200/70 dark:border-white/10 text-[10px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                      <Shield className="w-3 h-3 text-indigo-500 dark:text-[#ff7a45]" />
-                      ORGANIZER:{' '}
-                      <span className="text-slate-900 dark:text-white">{cup.organizerName}</span>
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                    </span>
-                    {cup.isSandbox && (
-                      <StatusBadge tone="violet">
-                        <Sparkles className="w-3 h-3" />
-                        Demo
-                      </StatusBadge>
+                    {/* Champion Ribbon (if tournament completed) */}
+                    {cup.championName && (
+                      <div className="px-3.5 py-2 rounded-xl bg-amber-50 dark:bg-amber-500/12 border border-amber-300/70 dark:border-amber-400/30 flex items-center justify-between gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300 shrink-0">
+                          <Trophy className="w-3.5 h-3.5 text-amber-500" />
+                          Champion
+                        </span>
+                        <span className="font-black text-slate-900 dark:text-white truncate">
+                          {cup.championName}
+                        </span>
+                      </div>
                     )}
                   </div>
 
-                  {/* Title & Tagline */}
-                  <div>
-                    <h2 className="text-lg font-black uppercase tracking-tight text-slate-900 dark:text-white leading-snug line-clamp-2">
-                      {cup.title}
-                    </h2>
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">
-                      {cup.description || 'Join the club tournament and prove your squad dominance.'}
-                    </p>
-                  </div>
-
-                  {/* Format Pill Summary */}
-                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-black uppercase tracking-wider">
-                    <span className="px-2.5 py-1 rounded-lg bg-indigo-500/10 text-indigo-700 dark:text-indigo-300">
-                      {teamSize}v{teamSize} · {matchesPerTie} Matches/Tie
-                    </span>
-                    <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300">
-                      {legsPerPairing === 2 ? 'Home & Away' : 'Single Leg'}
-                    </span>
-                  </div>
-
-                  {/* Prize Pool & Slots Dual Inset Boxes */}
-                  <div className="grid grid-cols-2 gap-2.5 pt-1">
-                    <div className="nm-inset rounded-2xl p-3 space-y-1.5">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">
-                          Prize Pool
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded-full text-[8px] font-black uppercase bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
-                          {cup.rewardSplit === 'top_3' ? 'TOP 3' : '1ST'}
-                        </span>
-                      </div>
-                      <div className="text-base font-black tracking-tight text-slate-900 dark:text-white truncate">
-                        {cup.prizePool || 'TROPHY CUP'}
-                      </div>
-                      <div className="flex items-center gap-1 text-[9px] font-bold uppercase text-emerald-600 dark:text-emerald-400 truncate">
-                        <CheckCircle2 className="w-3 h-3 shrink-0" />
-                        {cup.rewardSplit === 'top_3' ? 'Top 3 Clubs' : 'Champion Club'}
-                      </div>
-                    </div>
-
-                    <div className="nm-inset rounded-2xl p-3 space-y-2 flex flex-col justify-between">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">
-                          Slots
-                        </span>
-                        <span className="text-xs font-mono font-black text-slate-900 dark:text-white">
-                          {cup.registeredCount}/{cup.maxSlots}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {Array.from({ length: 6 }).map((_, dotIdx) => (
-                          <span
-                            key={dotIdx}
-                            className={`w-2.5 h-2.5 rounded-full transition-colors ${
-                              dotIdx < filledDots
-                                ? 'bg-slate-900 dark:bg-[#ff7a45]'
-                                : 'bg-slate-300/80 dark:bg-white/15'
-                            }`}
-                          />
-                        ))}
-                      </div>
-                      <div className="text-[9px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        {spotsLeft} {spotsLeft === 1 ? 'SPOT' : 'SPOTS'} REMAINING
-                      </div>
-                    </div>
-                  </div>
+                  {/* Authoritative Full-Width Primary CTA */}
+                  <button
+                    type="button"
+                    onClick={() => openTournamentHub(cup.id)}
+                    className="group w-full min-h-[44px] py-2.5 px-4 rounded-2xl bg-slate-900 hover:bg-indigo-600 dark:bg-gradient-to-r dark:from-[#ff7a45] dark:via-[#ec4899] dark:to-[#8b5cf6] dark:hover:brightness-110 text-white font-bold text-xs tracking-wide inline-flex items-center justify-center gap-2 shadow-sm dark:shadow-[0_10px_24px_-8px_rgba(236,72,153,0.45)] transition-all duration-150 cursor-pointer active:scale-[0.98] whitespace-nowrap"
+                  >
+                    <span>{isCompleted ? 'View Results' : 'Enter Tournament'}</span>
+                    <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
+                  </button>
                 </div>
-
-                {/* Full-Width Enter Arena CTA */}
-                <button
-                  type="button"
-                  onClick={() => openTournamentHub(cup.id)}
-                  className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-400 hover:from-emerald-300 hover:to-teal-300 text-slate-950 font-black uppercase tracking-widest text-xs inline-flex items-center justify-center gap-2 shadow-md shadow-emerald-500/20 border-2 border-slate-900/80 dark:border-emerald-300/60 transition-all cursor-pointer active:scale-[0.98]"
-                >
-                  ENTER ARENA
-                  <ArrowRight className="w-4 h-4" />
-                </button>
               </SurfaceCard>
             );
           })}

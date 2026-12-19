@@ -84,6 +84,12 @@ export function TournamentHubModal() {
     submitMatchReport,
     resolveDisputeAsHost,
     updateTournamentConfig,
+    adminEnrollClubs,
+    adminApproveAllPending,
+    adminRemoveClub,
+    deleteMatchFromTournament,
+    restoreDemoTournament,
+    simulateDemoStage,
     resetTournamentEmergency,
     removeTournament,
   } = useTournaments();
@@ -589,6 +595,31 @@ export function TournamentHubModal() {
   const finalMatch = selectedMatches.find((m) => m.stage === 'FINAL') || null;
   const thirdPlaceMatch = selectedMatches.find((m) => m.stage === '3RD_PLACE') || null;
 
+  const disputedBadgeCount = selectedMatches.filter(
+    (m) => m.status === 'disputed' || (m.playerLegs || []).some((l) => l.status === 'disputed')
+  ).length;
+
+  const handleJumpToMatch = (target: TournamentMatchRecord) => {
+    setMatchSearch(target.matchCode);
+    if (target.stage === 'GROUP') {
+      if (target.groupName) setSelectedGroup(target.groupName);
+      setTab('groups');
+    } else {
+      const targetBracket: BracketStageTab =
+        target.stage === '3RD_PLACE' || target.stage === 'FINAL'
+          ? 'FINAL'
+          : target.stage === 'SEMI'
+          ? 'SEMI'
+          : target.stage === 'R16'
+          ? 'R16'
+          : target.stage === 'R32'
+          ? 'R32'
+          : 'QTR';
+      setBracketStage(targetBracket);
+      setTab('brackets');
+    }
+  };
+
   const tabsConfig: Array<{ id: HubTab; label: string; icon: React.ReactNode; badge?: number }> = [
     { id: 'groups', label: 'Groups', icon: <LayoutGrid className="w-4 h-4 shrink-0" /> },
     { id: 'brackets', label: 'Brackets', icon: <GitBranch className="w-4 h-4 shrink-0" /> },
@@ -601,7 +632,14 @@ export function TournamentHubModal() {
     { id: 'rules', label: 'Rules', icon: <FileText className="w-4 h-4 shrink-0" /> },
     { id: 'support', label: 'Support', icon: <HelpCircle className="w-4 h-4 shrink-0" /> },
     ...(isHost
-      ? [{ id: 'manage' as HubTab, label: 'Manage', icon: <Settings className="w-4 h-4 shrink-0" /> }]
+      ? [
+          {
+            id: 'manage' as HubTab,
+            label: 'Manage',
+            icon: <Settings className="w-4 h-4 shrink-0" />,
+            badge: disputedBadgeCount > 0 ? disputedBadgeCount : undefined,
+          },
+        ]
       : []),
   ];
 
@@ -1916,6 +1954,7 @@ export function TournamentHubModal() {
             tournament={selectedTournament}
             registrations={selectedRegistrations}
             matches={selectedMatches}
+            availableClubs={leagueState.clubs}
             onAutoProgress={() => autoProgressStage(selectedTournament)}
             onAutoGroupSetup={() => autoSetupGroups(selectedTournament)}
             onAutoMatchDeploy={() => deployGroupMatches(selectedTournament)}
@@ -1928,6 +1967,22 @@ export function TournamentHubModal() {
                 resultUploadAuthority: authority,
               });
             }}
+            onUpdateSettings={(patch) => updateTournamentConfig(selectedTournament, patch)}
+            onAdminEnrollClubs={(clubIds) => adminEnrollClubs(selectedTournament, clubIds)}
+            onAdminApproveAllPending={() => adminApproveAllPending(selectedTournament)}
+            onAdminRemoveClub={(regId) => adminRemoveClub(selectedTournament, regId)}
+            onDeleteMatch={(matchId) => deleteMatchFromTournament(selectedTournament, matchId)}
+            onJumpToMatch={handleJumpToMatch}
+            onSimulateDemoStage={
+              selectedTournament.isSandbox
+                ? () => simulateDemoStage(selectedTournament)
+                : undefined
+            }
+            onRestoreDemoSeed={
+              selectedTournament.isSandbox
+                ? () => restoreDemoTournament(selectedTournament)
+                : undefined
+            }
             onEmergencyReset={async () => {
               await resetTournamentEmergency(selectedTournament);
             }}
