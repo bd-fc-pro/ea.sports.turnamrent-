@@ -1,13 +1,591 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { Camera, Crown, Link2, Loader2, Tag, Trash2, Upload } from 'lucide-react';
+import {
+  Camera,
+  Check,
+  Crown,
+  Download,
+  Link2,
+  Loader2,
+  Tag,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { Club, Player } from '../types/league';
-import { formatMoney } from '../utils/leagueEngine';
 import { useLeague } from '../context/LeagueContext';
 import { useTournaments } from '../context/TournamentContext';
 import { processPlayerPortraitFile } from '../utils/imageUpload';
+import { downloadPlayerCardPng } from '../utils/playerCardExport';
+import { BrandLogo } from './BrandLogo';
 import { ClubCrest } from './ClubCrest';
 import { Button, ModalShell } from './ui/Primitives';
+
+export interface EsportsPlayerCardProps {
+  fullName: string;
+  idName: string;
+  ovr: number;
+  starRating: number;
+  price: number;
+  winRate: number;
+  photoUrl?: string | null;
+  clubId?: string | null;
+  clubShortCode?: string;
+  clubAccentColor?: string;
+  clubName?: string;
+  isCaptain?: boolean;
+  isBench?: boolean;
+  statusTag?: string | null;
+  canEditPhoto?: boolean;
+  onEditPhoto?: () => void;
+  showDownloadButton?: boolean;
+  actions?: React.ReactNode;
+  compact?: boolean;
+  className?: string;
+}
+
+function formatCardBdt(value: number): string {
+  const rounded = Math.max(0, Math.round(value));
+  return `${rounded.toLocaleString()} ৳`;
+}
+
+function clampWinRate(value: number): number {
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+/**
+ * Official BD FC PRO Broadcast Player Card:
+ * - Clean frost-white & pale-sky beveled outer frame with cyan halftone dot corners
+ * - Vivid electric sky-blue (#29a7f3) inner structural border & horizontal data dividers
+ * - Left full-bleed dark charcoal studio portrait + BD FC PRO watermark
+ * - Right pure-white 5-row data stack: I'D NAME, OVR (with cyan speed bursts), STAR, PRICE, WIN RATE double-ring gauge
+ * - Bottom overlapping white floating Club Crest square + angled geometric white/blue nameplate banner
+ * - Built-in 1-click high-resolution PNG card export button
+ */
+export function EsportsPlayerCard({
+  fullName,
+  idName,
+  ovr,
+  starRating,
+  price,
+  winRate,
+  photoUrl,
+  clubId,
+  clubShortCode = 'FA',
+  clubAccentColor = '#1469c4',
+  clubName,
+  isCaptain = false,
+  isBench = false,
+  statusTag,
+  canEditPhoto = false,
+  onEditPhoto,
+  showDownloadButton = true,
+  actions,
+  compact = false,
+  className = '',
+}: EsportsPlayerCardProps) {
+  const uid = useId().replace(/:/g, '');
+  const [photoFailed, setPhotoFailed] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [downloaded, setDownloaded] = useState(false);
+
+  useEffect(() => {
+    setPhotoFailed(false);
+  }, [photoUrl]);
+
+  const showPhoto = Boolean(photoUrl && !photoFailed);
+  const safeWinRate = clampWinRate(winRate);
+  const safeOvr = Math.max(50, Math.min(130, Math.round(ovr)));
+  const safeStar = Math.max(0, Math.min(500, Math.round(starRating)));
+
+  const innerRadius = 21;
+  const innerCircumference = 2 * Math.PI * innerRadius;
+  const innerOffset = innerCircumference - (safeWinRate / 100) * innerCircumference;
+
+  const outerRadius = 26;
+  const outerCircumference = 2 * Math.PI * outerRadius;
+  const outerOffset = outerCircumference - (Math.min(92, safeWinRate + 6) / 100) * outerCircumference;
+
+  const handleDownloadPng = async () => {
+    if (downloading) return;
+    setDownloading(true);
+    try {
+      await downloadPlayerCardPng({
+        fullName,
+        idName,
+        ovr: safeOvr,
+        starRating: safeStar,
+        price,
+        winRate: safeWinRate,
+        photoUrl: showPhoto ? photoUrl : null,
+        clubId,
+        clubShortCode,
+        clubAccentColor,
+        clubName,
+        isCaptain,
+      });
+      setDownloaded(true);
+      window.setTimeout(() => setDownloaded(false), 2200);
+    } catch (err) {
+      console.error('Failed to download player card PNG:', err);
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return (
+    <motion.article
+      whileHover={{ y: -3 }}
+      transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+      className={`group relative rounded-[1.45rem] p-2.5 sm:p-3 overflow-hidden select-none border ${
+        isCaptain
+          ? 'border-amber-400/90 shadow-[0_18px_36px_-14px_rgba(245,158,11,0.42)]'
+          : 'border-sky-200/95 dark:border-sky-400/45 shadow-[0_16px_36px_-14px_rgba(15,23,42,0.24)] dark:shadow-[0_22px_44px_-14px_rgba(2,6,23,0.82)]'
+      } bg-gradient-to-br from-white via-[#f3f9ff] to-[#e2f1fc] ${className}`}
+    >
+      {/* Subtle Pale-Sky Halftone Dot Matrix & Diagonal Sheen on Outer Frame */}
+      <svg
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 w-full h-full opacity-55"
+        preserveAspectRatio="none"
+      >
+        <defs>
+          <pattern
+            id={`halftone-${uid}`}
+            x="0"
+            y="0"
+            width="8"
+            height="8"
+            patternUnits="userSpaceOnUse"
+          >
+            <circle cx="2" cy="2" r="1.1" fill="#38bdf8" fillOpacity="0.32" />
+          </pattern>
+        </defs>
+        <rect x="0" y="0" width="76" height="120" fill={`url(#halftone-${uid})`} />
+        <rect x="0" y="84%" width="140" height="16%" fill={`url(#halftone-${uid})`} />
+        <polygon
+          points="240,0 320,0 180,460 100,460"
+          fill="#38bdf8"
+          fillOpacity="0.065"
+        />
+      </svg>
+
+      {/* Inner Crisp White Outer Rim */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 rounded-[1.45rem] ring-1 ring-inset ring-white/95"
+      />
+
+      {/* MAIN CARD POSTER BODY */}
+      <div className="relative z-10">
+        {/* Electric Sky-Blue Structural Frame (#29a7f3) */}
+        <div
+          className={`relative border-[5px] sm:border-[6px] ${
+            isCaptain ? 'border-amber-400' : 'border-[#29a7f3]'
+          } bg-white overflow-hidden`}
+        >
+          {/* 2-Column Clean Split: Portrait (57%) + Pure-White Data Stack (43%) */}
+          <div className="grid grid-cols-[57%_43%]">
+            {/* LEFT: Full-Bleed Charcoal Studio Portrait */}
+            <div
+              className={`relative ${
+                compact ? 'min-h-[304px] sm:min-h-[322px]' : 'min-h-[318px] sm:min-h-[340px]'
+              } bg-gradient-to-b from-[#171a23] via-[#0e1118] to-[#07090e] overflow-hidden flex items-end justify-center`}
+            >
+              {/* Soft Studio Smoke Glow */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_45%_32%,rgba(148,163,184,0.22),transparent_64%)]"
+              />
+
+              {/* Top-Left Official BD FC PRO Emblem */}
+              <div className="absolute top-2 left-2 z-20">
+                <BrandLogo
+                  variant="light"
+                  className="w-7 h-7 sm:w-8 sm:h-8 opacity-90 drop-shadow-[0_2px_6px_rgba(0,0,0,0.75)]"
+                />
+              </div>
+
+              {/* Top-Right Compact Role & Edit Portrait Affordance */}
+              <div className="absolute top-2 right-2 z-20 flex flex-col items-end gap-1">
+                {isCaptain && (
+                  <span
+                    title="Club Captain"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[8.5px] font-black uppercase tracking-wider shadow"
+                  >
+                    <Crown className="w-2.5 h-2.5" />
+                    C
+                  </span>
+                )}
+                {!isCaptain && isBench && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-900/85 border border-white/25 text-[8px] font-black uppercase tracking-wider text-slate-100">
+                    SUB
+                  </span>
+                )}
+                {statusTag && (
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#29a7f3] text-white text-[8px] font-black uppercase tracking-wider shadow-sm">
+                    <Tag className="w-2.5 h-2.5" />
+                    {statusTag}
+                  </span>
+                )}
+                {canEditPhoto && onEditPhoto && (
+                  <button
+                    type="button"
+                    onClick={onEditPhoto}
+                    title={`Upload or change portrait for ${fullName}`}
+                    aria-label={`Upload or change portrait for ${fullName}`}
+                    className="w-7 h-7 rounded-lg bg-slate-950/75 hover:bg-[#29a7f3] border border-white/30 text-white flex items-center justify-center shadow transition-colors cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Player Portrait Photo OR Custom Dark Studio Jersey Figure */}
+              {showPhoto ? (
+                <img
+                  src={photoUrl!}
+                  alt={`${fullName} portrait`}
+                  referrerPolicy="no-referrer"
+                  onError={() => setPhotoFailed(true)}
+                  className="relative z-10 w-full h-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]"
+                />
+              ) : (
+                <svg
+                  viewBox="0 0 210 290"
+                  className="relative z-10 w-full h-[92%] object-contain"
+                  preserveAspectRatio="xMidYMax meet"
+                  aria-hidden="true"
+                >
+                  <defs>
+                    <linearGradient id={`skin-${uid}`} x1="0%" y1="0%" x2="0%" y2="100%">
+                      <stop offset="0%" stopColor="#94a3b8" />
+                      <stop offset="100%" stopColor="#64748b" />
+                    </linearGradient>
+                    <linearGradient id={`kitNavy-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#1b2f58" />
+                      <stop offset="55%" stopColor="#0f1e3d" />
+                      <stop offset="100%" stopColor="#091226" />
+                    </linearGradient>
+                  </defs>
+
+                  {/* Head & Hair Silhouette */}
+                  <path
+                    d="M84 54 C84 30, 128 30, 128 54 C128 71, 120 85, 106 87 C92 85, 84 71, 84 54 Z"
+                    fill={`url(#skin-${uid})`}
+                  />
+                  <path
+                    d="M84 47 C86 28, 127 27, 129 47 C121 40, 92 40, 84 47 Z"
+                    fill="#1e293b"
+                  />
+                  <path
+                    d="M95 82 H117 V105 C110 112 102 112 95 105 Z"
+                    fill={`url(#skin-${uid})`}
+                  />
+
+                  {/* Shoulders & Sleeves */}
+                  <path
+                    d="M57 107 L16 147 L26 226 L55 218 L57 156 Z"
+                    fill={`url(#kitNavy-${uid})`}
+                  />
+                  <path
+                    d="M155 107 L196 147 L186 226 L157 218 L155 156 Z"
+                    fill={`url(#kitNavy-${uid})`}
+                  />
+
+                  {/* Tailored Jersey Torso */}
+                  <path
+                    d="M57 107 L91 95 C101 112 111 112 121 95 L155 107 L164 290 H48 Z"
+                    fill={`url(#kitNavy-${uid})`}
+                  />
+
+                  {/* Shoulder Piping */}
+                  <path
+                    d="M28 136 L90 96 M184 136 L122 96"
+                    stroke={clubAccentColor || '#29a7f3'}
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d="M90 96 Q106 116 122 96"
+                    fill="none"
+                    stroke="#e11d48"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                  />
+
+                  {/* Center Chest Emblem */}
+                  <text
+                    x="106"
+                    y="174"
+                    textAnchor="middle"
+                    fill="#ffffff"
+                    fillOpacity="0.9"
+                    fontSize="16"
+                    fontWeight="900"
+                    fontStyle="italic"
+                    letterSpacing="0.6"
+                  >
+                    BD FC
+                  </text>
+                  <text
+                    x="106"
+                    y="191"
+                    textAnchor="middle"
+                    fill="#38bdf8"
+                    fontSize="8.5"
+                    fontWeight="800"
+                    letterSpacing="1.6"
+                  >
+                    PRO LEAGUE
+                  </text>
+                </svg>
+              )}
+            </div>
+
+            {/* RIGHT: Pure White 5-Row Pro Data Column with Electric Blue Dividers */}
+            <div
+              className={`bg-white flex flex-col divide-y-[3.5px] ${
+                isCaptain ? 'divide-amber-400' : 'divide-[#29a7f3]'
+              } pb-12 sm:pb-14 text-center`}
+            >
+              {/* ROW 1: I'D NAME */}
+              <div className="px-1.5 py-2 flex flex-col items-center justify-center">
+                <span className="text-[8.5px] sm:text-[9.5px] font-black uppercase tracking-[0.12em] text-[#0c2d5c] leading-none">
+                  I&apos;D NAME
+                </span>
+                <span
+                  className="text-[11.5px] sm:text-[13px] font-extrabold text-[#0a0f1c] tracking-tight truncate max-w-full mt-1 leading-tight"
+                  title={idName}
+                >
+                  {idName}
+                </span>
+              </div>
+
+              {/* ROW 2: OVR WITH CYAN SPEED-BURST ACCENTS */}
+              <div className="relative px-1.5 py-2 flex flex-col items-center justify-center overflow-hidden">
+                {/* Left & Right Dynamic Speed Burst Accents */}
+                <svg
+                  viewBox="0 0 150 64"
+                  preserveAspectRatio="none"
+                  className="pointer-events-none absolute inset-0 w-full h-full"
+                  aria-hidden="true"
+                >
+                  <defs>
+                    <linearGradient id={`burstL-${uid}`} x1="0%" y1="100%" x2="100%" y2="30%">
+                      <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.55" />
+                      <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+                    </linearGradient>
+                    <linearGradient id={`burstR-${uid}`} x1="100%" y1="0%" x2="0%" y2="70%">
+                      <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.55" />
+                      <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+                    </linearGradient>
+                  </defs>
+                  {/* Left streaks */}
+                  <polygon points="0,64 0,30 42,36" fill={`url(#burstL-${uid})`} />
+                  <line x1="0" y1="58" x2="34" y2="40" stroke="#29a7f3" strokeOpacity="0.55" strokeWidth="1.2" />
+                  <line x1="0" y1="44" x2="28" y2="42" stroke="#29a7f3" strokeOpacity="0.45" strokeWidth="1" />
+                  {/* Right streaks */}
+                  <polygon points="150,8 150,42 108,34" fill={`url(#burstR-${uid})`} />
+                  <line x1="150" y1="14" x2="116" y2="32" stroke="#29a7f3" strokeOpacity="0.55" strokeWidth="1.2" />
+                  <line x1="150" y1="48" x2="122" y2="46" stroke="#29a7f3" strokeOpacity="0.45" strokeWidth="1" />
+                </svg>
+
+                <span className="relative z-10 text-[9px] sm:text-[10px] font-black uppercase tracking-[0.12em] text-[#0a0f1c] leading-none">
+                  OVR
+                </span>
+                <span className="relative z-10 text-[27px] sm:text-[31px] font-black tabular-nums leading-none text-[#18ad49] tracking-tight mt-0.5">
+                  {safeOvr}
+                </span>
+              </div>
+
+              {/* ROW 3: STAR */}
+              <div className="px-1.5 py-2 sm:py-2.5 flex flex-col items-center justify-center">
+                <span className="text-[9px] sm:text-[10px] font-black uppercase tracking-[0.12em] text-[#0a0f1c] leading-none">
+                  STAR
+                </span>
+                <div className="flex items-center justify-center gap-1 mt-0.5">
+                  <span className="text-[22px] sm:text-[25px] font-black tabular-nums leading-none bg-gradient-to-b from-[#f59e0b] to-[#ea580c] bg-clip-text text-transparent">
+                    {safeStar}
+                  </span>
+                  <svg
+                    viewBox="0 0 24 24"
+                    className="w-5 h-5 sm:w-5.5 sm:h-5.5 shrink-0"
+                    aria-hidden="true"
+                  >
+                    <defs>
+                      <linearGradient id={`goldStar-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stopColor="#fef08a" />
+                        <stop offset="48%" stopColor="#f59e0b" />
+                        <stop offset="100%" stopColor="#d97706" />
+                      </linearGradient>
+                    </defs>
+                    <path
+                      d="M12 2.2l2.92 5.92 6.53.95-4.73 4.6 1.12 6.51L12 17.1l-5.84 3.08 1.12-6.51-4.73-4.6 6.53-.95L12 2.2z"
+                      fill={`url(#goldStar-${uid})`}
+                      stroke="#d97706"
+                      strokeWidth="0.8"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </div>
+              </div>
+
+              {/* ROW 4: PRICE */}
+              <div className="px-1.5 py-2 sm:py-2.5 flex flex-col items-center justify-center">
+                <span className="text-[9px] sm:text-[10px] font-black uppercase tracking-[0.12em] text-[#0a0f1c] leading-none">
+                  PRICE
+                </span>
+                <span className="text-[18px] sm:text-[21px] font-black tabular-nums leading-tight text-[#0f9b8e] tracking-tight mt-0.5 truncate max-w-full">
+                  {formatCardBdt(price)}
+                </span>
+              </div>
+
+              {/* ROW 5: WIN RATE DOUBLE-RING RADIAL GAUGE */}
+              <div className="px-1.5 pt-2 pb-2 flex flex-col items-center justify-center flex-1">
+                <span className="text-[9px] sm:text-[10px] font-black uppercase tracking-[0.12em] text-[#0a0f1c] leading-none mb-1">
+                  WIN RATE
+                </span>
+                <div className="relative w-[56px] h-[56px] sm:w-[62px] sm:h-[62px] flex items-center justify-center">
+                  <svg viewBox="0 0 60 60" className="w-full h-full -rotate-90" aria-hidden="true">
+                    <defs>
+                      <linearGradient id={`winArc-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stopColor="#4cc3ff" />
+                        <stop offset="55%" stopColor="#29a7f3" />
+                        <stop offset="100%" stopColor="#0284c7" />
+                      </linearGradient>
+                    </defs>
+                    {/* Outer Thin Futuristic Accent Arc */}
+                    <circle
+                      cx="30"
+                      cy="30"
+                      r={outerRadius}
+                      fill="none"
+                      stroke="#38bdf8"
+                      strokeOpacity="0.72"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeDasharray={outerCircumference}
+                      strokeDashoffset={outerOffset}
+                    />
+                    {/* Main Track */}
+                    <circle
+                      cx="30"
+                      cy="30"
+                      r={innerRadius}
+                      fill="none"
+                      stroke="#e2e8f0"
+                      strokeWidth="4.5"
+                    />
+                    {/* Progress Arc */}
+                    <circle
+                      cx="30"
+                      cy="30"
+                      r={innerRadius}
+                      fill="none"
+                      stroke={`url(#winArc-${uid})`}
+                      strokeWidth="4.5"
+                      strokeLinecap="round"
+                      strokeDasharray={innerCircumference}
+                      strokeDashoffset={innerOffset}
+                      className="transition-[stroke-dashoffset] duration-500 ease-out"
+                    />
+                  </svg>
+                  <span className="absolute inset-0 flex items-center justify-center text-[11.5px] sm:text-[13px] font-black tabular-nums text-[#0c2d5c] tracking-tight">
+                    {safeWinRate}%
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* BOTTOM OVERLAPPING WHITE FLOATING CLUB SHIELD + ANGLED GEOMETRIC NAMEPLATE */}
+        <div className="relative z-20 -mt-9 -mx-1 flex items-center">
+          {/* Floating White Rounded-Square Club Shield */}
+          <div
+            title={clubName || 'Free Agent'}
+            className="relative z-20 w-[52px] h-[52px] sm:w-[58px] sm:h-[58px] rounded-xl bg-white border border-sky-100 shadow-[0_6px_18px_rgba(15,23,42,0.18)] flex items-center justify-center shrink-0 p-1.5"
+          >
+            <ClubCrest
+              clubId={clubId || undefined}
+              shortCode={clubShortCode}
+              accentColor={clubAccentColor}
+              size="sm"
+              className="!w-10 !h-10 sm:!w-11 sm:!h-11 !shadow-none"
+            />
+          </div>
+
+          {/* Angled White Geometric Nameplate Ribbon */}
+          <div
+            className="relative -ml-2.5 flex-1 min-w-0 h-10 sm:h-11 bg-white border border-sky-200/80 shadow-[0_6px_18px_-4px_rgba(15,23,42,0.2)] flex items-center pl-4 pr-4 overflow-hidden"
+            style={{
+              clipPath: 'polygon(0 0, 100% 0, 100% calc(100% - 11px), calc(100% - 11px) 100%, 0 100%)',
+            }}
+          >
+            {/* Top-left Cyan Geometric Trim */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 left-0 w-24 h-[3.5px] bg-[#5cc4ff]"
+            />
+            {/* Bottom-right Vivid Sky-Blue Geometric Trim */}
+            <div
+              aria-hidden="true"
+              className={`pointer-events-none absolute bottom-0 right-0 w-28 h-[4px] ${
+                isCaptain ? 'bg-amber-400' : 'bg-[#29a7f3]'
+              }`}
+            />
+            <h3
+              className="w-full text-left text-[13.5px] sm:text-[15.5px] font-black italic uppercase tracking-tight text-[#1469c4] truncate pl-1"
+              title={fullName}
+            >
+              {fullName}
+            </h3>
+          </div>
+        </div>
+      </div>
+
+      {/* SLEEK FOOTER BAR: PNG DOWNLOAD BUTTON + OPTIONAL CLUB/MARKET ACTIONS */}
+      {(showDownloadButton || actions) && (
+        <div className="relative z-10 mt-2.5 space-y-2">
+          {showDownloadButton && (
+            <button
+              type="button"
+              disabled={downloading}
+              onClick={handleDownloadPng}
+              aria-label={`Download ${fullName} card as PNG image`}
+              className={`w-full min-h-[38px] px-3 py-1.5 rounded-xl border text-[11px] font-black uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-[0.98] whitespace-nowrap ${
+                downloaded
+                  ? 'bg-emerald-500 border-emerald-500 text-white shadow-sm'
+                  : 'bg-white/95 hover:bg-[#29a7f3] text-[#0c2d5c] hover:text-white border-sky-200/90 hover:border-[#29a7f3] shadow-xs'
+              }`}
+            >
+              {downloading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : downloaded ? (
+                <Check className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Download className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>
+                {downloading
+                  ? 'Exporting PNG...'
+                  : downloaded
+                  ? 'PNG Downloaded'
+                  : 'Download PNG'}
+              </span>
+            </button>
+          )}
+
+          {actions && (
+            <div className="rounded-xl bg-white/95 dark:bg-[#131a2f]/95 border border-sky-200/80 dark:border-white/12 p-2.5 flex flex-wrap gap-2">
+              {actions}
+            </div>
+          )}
+        </div>
+      )}
+    </motion.article>
+  );
+}
 
 interface PlayerCardProps {
   player: Player;
@@ -18,97 +596,6 @@ interface PlayerCardProps {
   actions?: React.ReactNode;
 }
 
-type StatTab = 'DEFENCE' | 'DISTRIBUTION' | 'ATTACK' | 'VALUE';
-
-const STAT_TABS: StatTab[] = ['DEFENCE', 'DISTRIBUTION', 'ATTACK', 'VALUE'];
-
-function splitPlayerName(fullName: string, shortName: string): { upper: string; primary: string } {
-  const parts = fullName.trim().split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return {
-      upper: parts.slice(0, -1).join(' '),
-      primary: parts[parts.length - 1],
-    };
-  }
-  return {
-    upper: shortName,
-    primary: fullName,
-  };
-}
-
-function clampPct(value: number): number {
-  return Math.max(8, Math.min(98, Math.round(value)));
-}
-
-function padTwo(value: number): string {
-  return String(Math.max(0, Math.round(value))).padStart(2, '0');
-}
-
-interface RadialGaugeProps {
-  valueLabel: string;
-  caption: string;
-  percent: number;
-  gradientId: string;
-}
-
-function RadialGauge({ valueLabel, caption, percent, gradientId }: RadialGaugeProps) {
-  const radius = 29;
-  const circumference = 2 * Math.PI * radius;
-  const clamped = Math.max(6, Math.min(100, percent));
-  const strokeDashoffset = circumference - (clamped / 100) * circumference;
-
-  return (
-    <div className="flex flex-col items-center justify-center gap-1.5">
-      <div className="relative w-[72px] h-[72px] flex items-center justify-center">
-        <svg viewBox="0 0 72 72" className="w-full h-full -rotate-90" aria-hidden="true">
-          <defs>
-            <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#67e8f9" />
-              <stop offset="55%" stopColor="#38bdf8" />
-              <stop offset="100%" stopColor="#2563eb" />
-            </linearGradient>
-          </defs>
-          <circle
-            cx="36"
-            cy="36"
-            r={radius - 6}
-            fill="none"
-            stroke="rgba(255,255,255,0.08)"
-            strokeWidth="1"
-            strokeDasharray="2 4"
-          />
-          <circle
-            cx="36"
-            cy="36"
-            r={radius}
-            fill="none"
-            stroke="rgba(255,255,255,0.12)"
-            strokeWidth="6"
-          />
-          <circle
-            cx="36"
-            cy="36"
-            r={radius}
-            fill="none"
-            stroke={`url(#${gradientId})`}
-            strokeWidth="6"
-            strokeLinecap="round"
-            strokeDasharray={circumference}
-            strokeDashoffset={strokeDashoffset}
-            className="transition-[stroke-dashoffset] duration-500 ease-out"
-          />
-        </svg>
-        <span className="absolute inset-0 flex items-center justify-center text-[13px] font-bold tabular-nums text-white tracking-tight">
-          {valueLabel}
-        </span>
-      </div>
-      <span className="text-[9.5px] font-medium text-sky-100/75 text-center leading-tight">
-        {caption}
-      </span>
-    </div>
-  );
-}
-
 export function PlayerCard({
   player,
   club,
@@ -117,14 +604,10 @@ export function PlayerCard({
   compact = false,
   actions,
 }: PlayerCardProps) {
-  const uid = useId().replace(/:/g, '');
-  const { canManageTournaments, updatePlayerPhoto, pushToast } = useLeague();
+  const { authUser, canManageTournaments, updatePlayerPhoto, pushToast } = useLeague();
   const { playerTournamentStatsMap } = useTournaments();
   const tournamentStats = playerTournamentStatsMap[player.id];
-  const earnedTournamentPts = tournamentStats?.points ?? 0;
 
-  const [activeTab, setActiveTab] = useState<StatTab>('ATTACK');
-  const [photoFailed, setPhotoFailed] = useState(false);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [urlInput, setUrlInput] = useState(player.photoUrl || '');
   const [uploading, setUploading] = useState(false);
@@ -132,128 +615,54 @@ export function PlayerCard({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setPhotoFailed(false);
     setUrlInput(player.photoUrl || '');
   }, [player.photoUrl]);
 
-  const nameParts = useMemo(
-    () => splitPlayerName(player.name, player.shortName),
-    [player.name, player.shortName]
+  const canEditPhoto = Boolean(
+    canManageTournaments || (authUser && player.linkedUid && player.linkedUid === authUser.uid)
   );
 
-  const delta = Math.round(player.marketValue - player.baseValue);
-  const kitAccent = club?.accentColor || '#2563eb';
-  const showPhoto = Boolean(player.photoUrl && !photoFailed);
+  const derivedMetrics = useMemo(() => {
+    const starRating =
+      typeof player.starRating === 'number'
+        ? player.starRating
+        : Math.max(
+            5,
+            Math.min(
+              99,
+              (tournamentStats?.points ?? 0) +
+                player.goals * 2 +
+                Math.max(0, player.ovr - 95)
+            )
+          );
 
-  const tabMetrics = useMemo(() => {
-    const matches = Math.max(1, player.matchesPlayed);
-    const goalsPerMatch = player.goals / matches;
-    const minsPerGoal = player.goals > 0 ? Math.max(18, Math.round((matches * 90) / player.goals)) : 90;
-    const growthPct =
-      player.baseValue > 0
-        ? Math.round(((player.marketValue - player.baseValue) / player.baseValue) * 100)
-        : 0;
+    const winRate =
+      typeof player.winRate === 'number'
+        ? player.winRate
+        : tournamentStats && tournamentStats.played > 0
+        ? Math.round((tournamentStats.won / tournamentStats.played) * 100)
+        : Math.max(
+            45,
+            Math.min(96, Math.round(52 + (player.ovr - 90) * 1.15 + player.goals * 1.2))
+          );
 
-    const attackRate = clampPct(player.ovr * 0.6 + player.goals * 4.2);
-    const passRating = clampPct(player.ovr * 0.9);
-    const defIndex = clampPct(player.ovr * 0.84);
+    const displayPrice =
+      player.listedForSale && player.askingPrice
+        ? player.askingPrice
+        : player.clubId === null && player.signingMode === 'FIXED' && player.fixedPrice
+        ? player.fixedPrice
+        : player.marketValue;
 
-    const ovrPct = clampPct(player.ovr);
+    const statusTag = player.listedForSale
+      ? 'LISTED'
+      : player.clubId === null && player.signingMode === 'FIXED'
+      ? 'FIXED'
+      : player.clubId === null && player.signingMode === 'AUCTION'
+      ? 'AUCTION'
+      : null;
 
-    if (activeTab === 'ATTACK') {
-      return {
-        gauges: [
-          {
-            valueLabel: player.goals > 0 ? `${minsPerGoal}` : `${player.ovr}`,
-            caption: player.goals > 0 ? 'mins per goal' : 'attack rating',
-            percent: attackRate,
-          },
-          {
-            valueLabel: `${clampPct(player.goals > 0 ? 22 + goalsPerMatch * 36 : player.ovr * 0.42)}%`,
-            caption: 'conversion rate',
-            percent: clampPct(player.goals > 0 ? 22 + goalsPerMatch * 36 : player.ovr * 0.42),
-          },
-        ],
-        bottomStats: [
-          { value: padTwo(earnedTournamentPts), label: 'cup points' },
-          { value: padTwo(player.goals + (tournamentStats?.gf ?? 0)), label: 'total goals' },
-          { value: padTwo(player.matchesPlayed + (tournamentStats?.played ?? 0)), label: 'matches played' },
-        ],
-      };
-    }
-
-    if (activeTab === 'DISTRIBUTION') {
-      return {
-        gauges: [
-          {
-            valueLabel: `${passRating}%`,
-            caption: 'pass accuracy',
-            percent: passRating,
-          },
-          {
-            valueLabel: `${clampPct(player.ovr * 0.88 + (isCaptain ? 6 : 0))}%`,
-            caption: 'linkup index',
-            percent: clampPct(player.ovr * 0.88 + (isCaptain ? 6 : 0)),
-          },
-        ],
-        bottomStats: [
-          { value: `${player.ovr}`, label: 'overall rating' },
-          { value: player.tier, label: 'card tier' },
-          { value: isCaptain ? '1.5x' : '1.0x', label: 'goal boost' },
-        ],
-      };
-    }
-
-    if (activeTab === 'DEFENCE') {
-      return {
-        gauges: [
-          {
-            valueLabel: `${defIndex}%`,
-            caption: 'duel strength',
-            percent: defIndex,
-          },
-          {
-            valueLabel: `${clampPct(defIndex * 0.9 + matches * 1.4)}%`,
-            caption: 'tactical shape',
-            percent: clampPct(defIndex * 0.9 + matches * 1.4),
-          },
-        ],
-        bottomStats: [
-          { value: player.tier, label: 'card tier' },
-          { value: padTwo(player.matchesPlayed), label: 'appearances' },
-          { value: isBench ? 'SUB' : 'ACT', label: isBench ? 'bench role' : 'active five' },
-        ],
-      };
-    }
-
-    return {
-      gauges: [
-        {
-          valueLabel: `${ovrPct}`,
-          caption: 'ovr index',
-          percent: ovrPct,
-        },
-        {
-          valueLabel: `${growthPct >= 0 ? '+' : ''}${growthPct}%`,
-          caption: 'market delta',
-          percent: clampPct(50 + growthPct),
-        },
-      ],
-      bottomStats: [
-        { value: formatMoney(player.marketValue), label: 'market value' },
-        { value: formatMoney(player.baseValue), label: 'base value' },
-        {
-          value:
-            player.listedForSale && player.askingPrice
-              ? formatMoney(player.askingPrice)
-              : isCaptain
-              ? 'CAP'
-              : 'HOLD',
-          label: player.listedForSale && player.askingPrice ? 'asking price' : 'contract status',
-        },
-      ],
-    };
-  }, [activeTab, earnedTournamentPts, isBench, isCaptain, player, tournamentStats?.gf, tournamentStats?.played]);
+    return { starRating, winRate, displayPrice, statusTag };
+  }, [player, tournamentStats]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -266,7 +675,6 @@ export function PlayerCard({
       const dataUri = await processPlayerPortraitFile(file);
       const res = updatePlayerPhoto(player.id, dataUri);
       if (res.ok) {
-        setPhotoFailed(false);
         setPhotoModalOpen(false);
       } else {
         setPhotoError(res.message);
@@ -291,7 +699,6 @@ export function PlayerCard({
     }
     const res = updatePlayerPhoto(player.id, trimmed);
     if (res.ok) {
-      setPhotoFailed(false);
       setPhotoModalOpen(false);
     } else {
       setPhotoError(res.message);
@@ -300,356 +707,34 @@ export function PlayerCard({
 
   return (
     <>
-      <motion.article
-        whileHover={{ y: -3 }}
-        transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-        className={`group relative rounded-[1.75rem] overflow-hidden border bg-[#091845] flex flex-col sm:flex-row ${
-          isCaptain
-            ? 'border-amber-400/75 shadow-[0_22px_48px_-14px_rgba(245,158,11,0.34)]'
-            : 'border-sky-400/35 shadow-[0_22px_48px_-14px_rgba(7,19,54,0.68)]'
-        }`}
-      >
-        {/* LEFT/TOP WHITE STUDIO PORTRAIT COLUMN */}
-        <div className="sm:w-[34%] shrink-0 bg-gradient-to-br from-white via-[#f7f9fc] to-[#e9eef6] text-slate-900 relative flex flex-row sm:flex-col justify-between overflow-hidden border-b sm:border-b-0 sm:border-r border-slate-200/80 min-h-[144px] sm:min-h-[296px]">
-          {/* Subtle Architectural Studio Grid Lines */}
-          <svg
-            viewBox="0 0 200 320"
-            preserveAspectRatio="none"
-            className="pointer-events-none absolute inset-0 w-full h-full opacity-[0.45]"
-            aria-hidden="true"
-          >
-            <line x1="0" y1="78" x2="200" y2="38" stroke="#cbd5e1" strokeOpacity="0.35" strokeWidth="1" />
-            <line x1="0" y1="220" x2="200" y2="140" stroke="#cbd5e1" strokeOpacity="0.3" strokeWidth="1" />
-            <circle cx="150" cy="250" r="95" fill={kitAccent} fillOpacity="0.06" />
-          </svg>
+      <EsportsPlayerCard
+        fullName={player.name}
+        idName={player.shortName}
+        ovr={player.ovr}
+        starRating={derivedMetrics.starRating}
+        price={derivedMetrics.displayPrice}
+        winRate={derivedMetrics.winRate}
+        photoUrl={player.photoUrl}
+        clubId={club?.id}
+        clubShortCode={club?.shortCode || 'FA'}
+        clubAccentColor={club?.accentColor || '#1469c4'}
+        clubName={club?.name || 'Free Agent'}
+        isCaptain={isCaptain}
+        isBench={isBench}
+        statusTag={derivedMetrics.statusTag}
+        canEditPhoto={canEditPhoto}
+        onEditPhoto={() => {
+          setPhotoError(null);
+          setUrlInput(player.photoUrl || '');
+          setPhotoModalOpen(true);
+        }}
+        showDownloadButton
+        actions={actions}
+        compact={compact}
+      />
 
-          {/* Left/Top Metadata + Admin Photo Action */}
-          <div className="relative z-10 flex-1 sm:flex-none p-3.5 sm:p-4 flex flex-col justify-between sm:justify-start gap-2.5 min-w-0">
-            <div className="flex items-center gap-2.5">
-              <ClubCrest
-                shortCode={club?.shortCode || 'FA'}
-                accentColor={kitAccent}
-                clubId={club?.id}
-                size="sm"
-              />
-              <div className="w-px h-7 bg-slate-300/90 shrink-0" aria-hidden="true" />
-              <div className="min-w-0">
-                <div className="text-[8.5px] font-black uppercase tracking-wider leading-[1.2] text-slate-900 line-clamp-2">
-                  {club ? club.name : 'BD FC PRO · FREE AGENT'}
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-bold tracking-tight">
-                {isCaptain ? (
-                  <span className="inline-flex items-center gap-1 text-amber-600">
-                    <Crown className="w-3 h-3 shrink-0" />
-                    Captain [C]
-                  </span>
-                ) : isBench ? (
-                  <span className="text-slate-600">Bench Reserve</span>
-                ) : (
-                  <span className="text-sky-700">
-                    {club ? 'Matchday Starter' : 'Available Agent'}
-                  </span>
-                )}
-                {player.listedForSale && (
-                  <span className="inline-flex items-center gap-0.5 text-rose-600">
-                    <Tag className="w-2.5 h-2.5" />
-                    Listed
-                  </span>
-                )}
-                {player.clubId === null && player.signingMode === 'FIXED' && (
-                  <span className="inline-flex items-center gap-0.5 text-emerald-700">
-                    <Tag className="w-2.5 h-2.5" />
-                    Fixed {formatMoney(player.fixedPrice || player.marketValue)}
-                  </span>
-                )}
-                {player.clubId === null && player.signingMode === 'AUCTION' && (
-                  <span className="inline-flex items-center gap-0.5 text-amber-600">
-                    Auction Pool
-                  </span>
-                )}
-              </div>
-
-              {canManageTournaments && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPhotoError(null);
-                    setUrlInput(player.photoUrl || '');
-                    setPhotoModalOpen(true);
-                  }}
-                  aria-label={`Upload or change portrait for ${player.name}`}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-300/90 bg-white/90 text-[9.5px] font-bold text-slate-700 hover:border-sky-500 hover:text-sky-700 shadow-xs transition-colors cursor-pointer min-h-[28px]"
-                >
-                  <Camera className="w-3 h-3 shrink-0" />
-                  <span>{showPhoto ? 'Edit Photo' : 'Upload Photo'}</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Portrait Zone: Real Uploaded Image OR Pro Broadcast Kit Silhouette */}
-          <div
-            className={`relative z-10 w-[132px] sm:w-full ${
-              compact ? 'h-[144px] sm:h-[205px]' : 'h-[150px] sm:h-[220px]'
-            } shrink-0 sm:mt-auto flex items-end justify-center overflow-hidden select-none`}
-          >
-            {showPhoto ? (
-              <>
-                <img
-                  src={player.photoUrl!}
-                  alt={`${player.name} portrait`}
-                  referrerPolicy="no-referrer"
-                  onError={() => setPhotoFailed(true)}
-                  className="w-full h-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]"
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-slate-900/20 to-transparent"
-                />
-              </>
-            ) : (
-              <svg
-                viewBox="0 0 220 230"
-                className="w-full h-full object-contain drop-shadow-[0_14px_20px_rgba(15,23,42,0.22)]"
-                preserveAspectRatio="xMidYMax meet"
-                aria-hidden="true"
-              >
-                <defs>
-                  <linearGradient id={`jerseyBody-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#162d66" />
-                    <stop offset="55%" stopColor="#0f1f4a" />
-                    <stop offset="100%" stopColor="#08122d" />
-                  </linearGradient>
-                  <linearGradient id={`sleeveAccent-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor={kitAccent} />
-                    <stop offset="100%" stopColor="#1e40af" />
-                  </linearGradient>
-                  <linearGradient id={`silhouetteTone-${uid}`} x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stopColor="#94a3b8" />
-                    <stop offset="100%" stopColor="#64748b" />
-                  </linearGradient>
-                </defs>
-
-                {/* Subtle Floor Spotlight */}
-                <ellipse cx="110" cy="216" rx="76" ry="18" fill={kitAccent} fillOpacity="0.14" />
-
-                {/* Sculpted Athletic Head & Jawline Silhouette */}
-                <path
-                  d="M89 48 C89 29, 131 29, 131 48 C131 62, 124 74, 110 76 C96 74, 89 62, 89 48 Z"
-                  fill={`url(#silhouetteTone-${uid})`}
-                />
-                <path
-                  d="M90 42 C92 27, 128 26, 130 42 C123 36, 97 36, 90 42 Z"
-                  fill="#475569"
-                />
-                <path d="M98 71 H122 V94 C114 101 106 101 98 94 Z" fill={`url(#silhouetteTone-${uid})`} />
-
-                {/* Athletic Shoulders & Sleeves */}
-                <path
-                  d="M62 96 L18 134 L28 190 L58 184 L62 138 Z"
-                  fill={`url(#sleeveAccent-${uid})`}
-                />
-                <path
-                  d="M158 96 L202 134 L192 190 L162 184 L158 138 Z"
-                  fill={`url(#sleeveAccent-${uid})`}
-                />
-
-                {/* Tailored Torso & Diagonal Kit Weave */}
-                <path
-                  d="M62 96 L94 84 C104 99 116 99 126 84 L158 96 L166 230 H54 Z"
-                  fill={`url(#jerseyBody-${uid})`}
-                />
-                <path
-                  d="M62 142 L158 106 L160 124 L60 160 Z"
-                  fill={kitAccent}
-                  fillOpacity="0.22"
-                />
-
-                {/* Crisp V-Collar & Sleeve Cuffs */}
-                <path
-                  d="M92 85 L110 105 L128 85"
-                  fill="none"
-                  stroke="#ffffff"
-                  strokeOpacity="0.88"
-                  strokeWidth="4"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path d="M25 182 L58 176" stroke="#ffffff" strokeOpacity="0.55" strokeWidth="3.5" />
-                <path d="M195 182 L162 176" stroke="#ffffff" strokeOpacity="0.55" strokeWidth="3.5" />
-
-                {/* Club Crest Accent + Bold Chest OVR */}
-                <circle cx="137" cy="134" r="10.5" fill={kitAccent} />
-                <circle cx="137" cy="134" r="6" fill="#ffffff" fillOpacity="0.92" />
-                <text
-                  x="76"
-                  y="157"
-                  fill="#ffffff"
-                  fillOpacity="0.95"
-                  fontSize="30"
-                  fontWeight="900"
-                  fontFamily="ui-monospace, monospace"
-                  letterSpacing="-1.5"
-                >
-                  {player.ovr}
-                </text>
-              </svg>
-            )}
-          </div>
-
-          {/* Subtle Vertical Seam Shadow into Royal-Blue Panel */}
-          <div
-            aria-hidden="true"
-            className="hidden sm:block pointer-events-none absolute inset-y-0 right-0 w-4 bg-gradient-to-l from-slate-900/12 to-transparent z-20"
-          />
-        </div>
-
-        {/* RIGHT/BOTTOM DEEP ROYAL-BLUE ANALYTICS PANEL */}
-        <div className="relative flex-1 min-w-0 bg-gradient-to-br from-[#2155d6] via-[#133282] to-[#071336] text-white p-4 sm:p-5 flex flex-col justify-between overflow-hidden">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(56,189,248,0.18),transparent_58%)]"
-          />
-
-          <div className="relative z-10">
-            {/* Top Header: Split Name + OVR Badge + Pitch Mini-Map */}
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <span className="text-[11px] sm:text-xs font-light tracking-[0.22em] uppercase text-sky-100/80 truncate">
-                    {nameParts.upper}
-                  </span>
-                  <span
-                    className="text-[11px] font-mono font-semibold tracking-wider text-sky-100 border border-white/20 bg-white/[0.06] px-1.5 py-0.5 rounded-md tabular-nums shrink-0"
-                    title="Player Overall Rating"
-                  >
-                    {player.ovr}
-                  </span>
-                </div>
-                <h3 className="text-[23px] sm:text-[26px] font-black uppercase tracking-tight leading-[1.04] text-white truncate mt-1">
-                  {nameParts.primary}
-                </h3>
-              </div>
-
-              <span
-                className="text-[10px] font-mono font-bold uppercase tracking-widest text-sky-100/85 border border-white/20 bg-white/[0.06] px-2 py-1 rounded-md shrink-0"
-                title="Player Card Tier"
-              >
-                {player.tier}
-              </span>
-            </div>
-
-            {/* 3-Column Bio Strip */}
-            <div className="grid grid-cols-3 gap-2.5 pt-3 pb-3 border-b border-white/12">
-              <div className="min-w-0">
-                <div className="text-[9px] font-medium text-sky-200/60 lowercase tracking-wide">
-                  club / nation
-                </div>
-                <div className="text-[11px] sm:text-xs font-semibold text-white truncate mt-0.5">
-                  {club ? club.shortCode : 'Free'} · {player.nationality}
-                </div>
-              </div>
-
-              <div className="min-w-0">
-                <div className="text-[9px] font-medium text-sky-200/60 lowercase tracking-wide">
-                  squad role
-                </div>
-                <div className="text-[11px] sm:text-xs font-semibold text-white truncate mt-0.5">
-                  {isCaptain ? 'Captain' : !club ? 'Free Agent' : isBench ? 'Bench Sub' : 'Active Starter'}
-                </div>
-              </div>
-
-              <div className="min-w-0">
-                <div className="text-[9px] font-medium text-sky-200/60 lowercase tracking-wide">
-                  earned cup pts
-                </div>
-                <div className="text-[11px] sm:text-xs font-black text-amber-300 tabular-nums truncate mt-0.5">
-                  {earnedTournamentPts} PTS{' '}
-                  {tournamentStats && tournamentStats.played > 0
-                    ? `(${tournamentStats.won}W-${tournamentStats.drawn}D-${tournamentStats.lost}L)`
-                    : ''}
-                </div>
-              </div>
-            </div>
-
-            {/* Interactive Category Tabs + Dual Donut Gauges + Bottom 3-Stat Breakdown */}
-            <div className="grid grid-cols-12 border-b border-white/12">
-              <div
-                role="tablist"
-                aria-label={`${player.name} stat categories`}
-                className="col-span-4 py-3 pr-2 border-r border-white/12 flex flex-col justify-center gap-1.5"
-              >
-                {STAT_TABS.map((tab) => {
-                  const isActive = activeTab === tab;
-                  return (
-                    <button
-                      key={tab}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      onClick={() => setActiveTab(tab)}
-                      className={`group/tab flex items-center gap-1.5 text-left text-[9px] sm:text-[10px] tracking-[0.13em] uppercase transition-colors cursor-pointer min-h-[26px] rounded focus-visible:outline-2 focus-visible:outline-sky-300 ${
-                        isActive
-                          ? 'font-bold text-white'
-                          : 'font-medium text-sky-200/45 hover:text-sky-100/85'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`w-0.5 h-3 rounded-full transition-opacity shrink-0 ${
-                          isActive ? 'bg-sky-300 opacity-100' : 'opacity-0'
-                        }`}
-                      />
-                      <span className="truncate">{tab}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="col-span-8 flex flex-col">
-                <div className="grid grid-cols-2 gap-2 py-3 pl-3 border-b border-white/12">
-                  {tabMetrics.gauges.map((gauge, index) => (
-                    <RadialGauge
-                      key={`${activeTab}-gauge-${index}`}
-                      valueLabel={gauge.valueLabel}
-                      caption={gauge.caption}
-                      percent={gauge.percent}
-                      gradientId={`ring-${uid}-${index}`}
-                    />
-                  ))}
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 pt-2.5 pb-3 pl-3">
-                  {tabMetrics.bottomStats.map((stat, index) => (
-                    <div key={`${activeTab}-stat-${index}`} className="min-w-0">
-                      <div className="text-base sm:text-lg font-medium tabular-nums text-white leading-none truncate">
-                        {stat.value}
-                      </div>
-                      <div className="text-[8.5px] sm:text-[9px] font-medium text-sky-200/65 lowercase leading-tight mt-1 truncate">
-                        {stat.label}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Actions Footer */}
-          {actions && (
-            <div className="royal-card-actions relative z-10 pt-3 flex flex-wrap gap-2">
-              {actions}
-            </div>
-          )}
-        </div>
-      </motion.article>
-
-      {/* Admin Portrait Upload Modal */}
-      {canManageTournaments && (
+      {/* Portrait Upload Modal (Admin, Master Admin, or Linked Card Owner) */}
+      {canEditPhoto && (
         <ModalShell
           open={photoModalOpen}
           onClose={() => setPhotoModalOpen(false)}
@@ -659,9 +744,9 @@ export function PlayerCard({
           <div className="space-y-4">
             <div className="flex items-center gap-4">
               <div className="w-24 h-28 rounded-2xl overflow-hidden bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/15 shrink-0 flex items-center justify-center">
-                {showPhoto ? (
+                {player.photoUrl ? (
                   <img
-                    src={player.photoUrl!}
+                    src={player.photoUrl}
                     alt={player.name}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover object-top"
@@ -695,12 +780,15 @@ export function PlayerCard({
                   {uploading ? 'Optimizing Portrait...' : 'Choose Image File'}
                 </Button>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  PNG, JPG, or WebP. Automatically cropped & compressed for fast sync.
+                  PNG, JPG, or WebP. Automatically cropped &amp; compressed for fast sync.
                 </p>
               </div>
             </div>
 
-            <form onSubmit={handleSaveUrl} className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-white/10">
+            <form
+              onSubmit={handleSaveUrl}
+              className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-white/10"
+            >
               <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
                 Or Paste Image URL (HTTPS)
               </label>
@@ -744,7 +832,12 @@ export function PlayerCard({
               ) : (
                 <span />
               )}
-              <Button type="button" size="xs" variant="outline" onClick={() => setPhotoModalOpen(false)}>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setPhotoModalOpen(false)}
+              >
                 Close
               </Button>
             </div>

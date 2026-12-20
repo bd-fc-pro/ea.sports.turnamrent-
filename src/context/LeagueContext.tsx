@@ -209,6 +209,10 @@ interface LeagueContextValue {
     inGameName: string;
     inGameUID: string;
     ovr: number;
+    starRating?: number | null;
+    winRate?: number | null;
+    playerPrice?: number | null;
+    photoUrl?: string | null;
     clubId: string;
     fbUrl?: string;
     whatsappNumber?: string;
@@ -255,6 +259,8 @@ interface LeagueContextValue {
     name: string;
     shortName: string;
     ovr: number;
+    starRating?: number | null;
+    winRate?: number | null;
     position: Position;
     nationality: string;
     marketValue: number;
@@ -881,6 +887,10 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       inGameName: string;
       inGameUID: string;
       ovr: number;
+      starRating?: number | null;
+      winRate?: number | null;
+      playerPrice?: number | null;
+      photoUrl?: string | null;
       clubId: string;
       fbUrl?: string;
       whatsappNumber?: string;
@@ -895,8 +905,40 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         setCloudBusy(true);
         const updated = await updateUserCompetitiveProfile(authUser.uid, userProfile, input);
         setUserProfile(updated);
+
+        // Mirror updated card identity onto any player card linked to this user in Clubs / Market
+        const linkedPlayer = state.players.find((p) => p.linkedUid === authUser.uid);
+        if (linkedPlayer) {
+          const syncedPlayer: Player = {
+            ...linkedPlayer,
+            name: (updated.displayName || updated.inGameName || linkedPlayer.name).slice(0, 50),
+            shortName: (updated.inGameName || linkedPlayer.shortName).slice(0, 18),
+            ovr: updated.ovr ?? linkedPlayer.ovr,
+            starRating: updated.starRating ?? linkedPlayer.starRating ?? null,
+            winRate: updated.winRate ?? linkedPlayer.winRate ?? null,
+            marketValue: updated.playerPrice ?? linkedPlayer.marketValue,
+            photoUrl:
+              input.photoUrl !== undefined
+                ? updated.photoUrl ?? null
+                : linkedPlayer.photoUrl ?? null,
+          };
+          const nextRevs = bumpRevisions(revisionsRef.current, ['players']);
+          revisionsRef.current = nextRevs;
+          setState((prev) => ({
+            ...prev,
+            players: prev.players.map((p) => (p.id === linkedPlayer.id ? syncedPlayer : p)),
+          }));
+          if (activeShard.status !== 'READ_ONLY') {
+            syncTransferExecution(
+              authUser.uid,
+              { clubs: [], player: syncedPlayer, nextRevisions: nextRevs },
+              activeDb
+            ).catch(console.error);
+          }
+        }
+
         setProfileModalOpen(false);
-        pushToast('success', 'Competitive profile saved!');
+        pushToast('success', 'Competitive profile & player card saved!');
         return true;
       } catch (err) {
         console.error(err);
@@ -906,7 +948,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         setCloudBusy(false);
       }
     },
-    [authUser, pushToast, userProfile]
+    [activeDb, activeShard.status, authUser, pushToast, state.players, userProfile]
   );
 
   const needsProfileSetup = Boolean(
@@ -1252,6 +1294,8 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       name: string;
       shortName: string;
       ovr: number;
+      starRating?: number | null;
+      winRate?: number | null;
       position: Position;
       nationality: string;
       marketValue: number;
@@ -1284,6 +1328,14 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         name: input.name.trim(),
         shortName: (input.shortName.trim() || input.name.trim().split(' ').slice(-1)[0] || 'PRO').slice(0, 18),
         ovr: Math.max(50, Math.min(130, Math.round(input.ovr))),
+        starRating:
+          input.starRating !== undefined && input.starRating !== null
+            ? Math.max(0, Math.min(500, Math.round(input.starRating)))
+            : null,
+        winRate:
+          input.winRate !== undefined && input.winRate !== null
+            ? Math.max(0, Math.min(100, Math.round(input.winRate)))
+            : null,
         position: input.position,
         nationality: (input.nationality.trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) || 'BD'),
         clubId: targetClub ? targetClub.id : null,
@@ -1375,14 +1427,15 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
 
   const updatePlayerPhoto = useCallback(
     (playerId: string, photoUrl: string | null): ActionResult => {
-      if (!canManageTournaments) {
-        const msg = 'Only Admin or Master Admin can upload player images.';
-        pushToast('error', msg);
-        return { ok: false, message: msg };
-      }
       const targetPlayer = state.players.find((p) => p.id === playerId);
       if (!targetPlayer) {
         return { ok: false, message: 'Player not found.' };
+      }
+      const isOwnCard = Boolean(authUser && targetPlayer.linkedUid === authUser.uid);
+      if (!canManageTournaments && !isOwnCard) {
+        const msg = 'Only Admin, Master Admin, or the card owner can update player images.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
       }
       const cleanPhoto = photoUrl === null ? null : sanitizePlayerPhotoUrl(photoUrl);
       if (photoUrl !== null && !cleanPhoto) {
@@ -1406,7 +1459,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, canManageTournaments, pushToast, runCloudTask, state.players]
+    [activeDb, authUser, canManageTournaments, pushToast, runCloudTask, state.players]
   );
 
   const signIntoClubAsPlayer = useCallback(
@@ -1448,16 +1501,27 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       const clampedOvr = Math.max(50, Math.min(130, Math.round(Number(input.ovr) || 100)));
       const derivedTier: CardTier =
         clampedOvr >= 112 ? 'ICON' : clampedOvr >= 105 ? 'TOTY' : 'PRO';
-      const derivedValue = roundMoney(Math.max(100, Math.min(2500, Math.round((clampedOvr - 40) * 12))));
+      const derivedValue = roundMoney(
+        userProfile?.playerPrice && userProfile.playerPrice > 0
+          ? userProfile.playerPrice
+          : Math.max(100, Math.min(2500, Math.round((clampedOvr - 40) * 12)))
+      );
       const safeNat =
         (input.nationality || 'BD').trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) || 'BD';
-      const shortName = (cleanName.split(/\s+/).slice(-1)[0] || cleanName).slice(0, 18);
+      const fullName = (userProfile?.displayName?.trim() || cleanName).slice(0, 50);
+      const shortName = (
+        userProfile?.inGameName?.trim() ||
+        cleanName.split(/\s+/).slice(-1)[0] ||
+        cleanName
+      ).slice(0, 18);
 
       const newPlayer: Player = {
         id: `pl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
-        name: cleanName.slice(0, 50),
+        name: fullName,
         shortName,
         ovr: clampedOvr,
+        starRating: userProfile?.starRating ?? null,
+        winRate: userProfile?.winRate ?? null,
         position: input.position,
         nationality: safeNat.length >= 2 ? safeNat : 'BD',
         clubId: targetClub.id,
@@ -1468,6 +1532,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         matchesPlayed: 0,
         tier: derivedTier,
         linkedUid: authUser?.uid || null,
+        photoUrl: sanitizePlayerPhotoUrl(userProfile?.photoUrl) || null,
       };
 
       const existingBench = getClubBenchIds(targetClub);
@@ -1512,7 +1577,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, authUser, pushToast, runCloudTask, state.clubs, state.players]
+    [activeDb, authUser, pushToast, runCloudTask, state.clubs, state.players, userProfile]
   );
 
   const adminAssignPlayerToClub = useCallback(

@@ -380,6 +380,14 @@ function buildPlayerPayload(uid: string, player: Player) {
     matchesPlayed: Math.max(0, Math.min(500, Math.floor(player.matchesPlayed))),
     tier: player.tier,
     linkedUid: player.linkedUid ? truncateString(player.linkedUid, 128) : null,
+    starRating:
+      player.starRating != null
+        ? Math.max(0, Math.min(500, Math.floor(player.starRating)))
+        : null,
+    winRate:
+      player.winRate != null
+        ? Math.max(0, Math.min(100, Math.floor(player.winRate)))
+        : null,
     photoUrl: sanitizePlayerPhotoUrl(player.photoUrl),
   };
 }

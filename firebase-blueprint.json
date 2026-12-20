@@ -203,6 +203,19 @@
         "ovr": {
           "type": "integer"
         },
+        "starRating": {
+          "type": "integer"
+        },
+        "winRate": {
+          "type": "integer"
+        },
+        "playerPrice": {
+          "type": "number"
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 280000
+        },
         "clubId": {
           "type": "string",
           "maxLength": 64
@@ -505,10 +518,16 @@
           "type": "string",
           "maxLength": 128
         },
+        "starRating": {
+          "type": "integer"
+        },
+        "winRate": {
+          "type": "integer"
+        },
         "photoUrl": {
           "type": "string",
-          "maxLength": 65000,
-          "description": "Optional compressed portrait image data URI or HTTPS URL uploaded by Admin."
+          "maxLength": 280000,
+          "description": "Optional compressed HD portrait image data URI or HTTPS URL uploaded by Admin or player."
         },
         "createdAt": {
           "type": "string",
@@ -953,7 +972,7 @@
         "playerOvr": { "type": "integer" },
         "playerPosition": { "type": "string", "enum": ["ATT", "MID", "DEF", "GK"] },
         "playerTier": { "type": "string", "enum": ["ICON", "TOTY", "PRO"] },
-        "playerPhotoUrl": { "type": "string", "maxLength": 65000 },
+        "playerPhotoUrl": { "type": "string", "maxLength": 280000 },
         "startingPrice": { "type": "number" },
         "currentBid": { "type": "number" },
         "minIncrement": { "type": "number" },

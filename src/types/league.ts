@@ -34,6 +34,8 @@ export interface Player {
   matchesPlayed: number;
   tier: CardTier;
   linkedUid?: string | null;
+  starRating?: number | null;
+  winRate?: number | null;
   photoUrl?: string | null;
 }
 

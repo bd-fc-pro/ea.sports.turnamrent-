@@ -27,7 +27,9 @@ export function PlayerManagementPanel() {
 
   const [name, setName] = useState('');
   const [shortName, setShortName] = useState('');
-  const [ovr, setOvr] = useState(104);
+  const [ovr, setOvr] = useState(108);
+  const [starRating, setStarRating] = useState(30);
+  const [winRate, setWinRate] = useState(85);
   const [marketValue, setMarketValue] = useState(500);
   const [tier, setTier] = useState<CardTier>('TOTY');
   const [nationality, setNationality] = useState('Bangladesh');
@@ -67,6 +69,8 @@ export function PlayerManagementPanel() {
       name: name.trim(),
       shortName: derivedShort,
       ovr: Number(ovr) || 100,
+      starRating: Math.max(0, Math.min(500, Number(starRating) || 0)),
+      winRate: Math.max(0, Math.min(100, Number(winRate) || 0)),
       position: 'ATT',
       nationality: nationality.trim() || 'Bangladesh',
       marketValue: Number(marketValue) || 500,
@@ -203,9 +207,9 @@ export function PlayerManagementPanel() {
 
             <div className="space-y-1">
               <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                OVR & Value (৳ BDT)
+                OVR · Star · Win% · Price (৳)
               </label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-4 gap-1.5">
                 <input
                   type="number"
                   min={50}
@@ -213,7 +217,28 @@ export function PlayerManagementPanel() {
                   value={ovr}
                   onChange={(e) => setOvr(Number(e.target.value))}
                   aria-label="Player OVR"
-                  className="h-11 px-3 rounded-2xl nm-input text-xs font-mono font-bold"
+                  title="OVR"
+                  className="h-11 px-2 rounded-xl nm-input text-xs font-mono font-bold text-center"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  value={starRating}
+                  onChange={(e) => setStarRating(Number(e.target.value))}
+                  aria-label="Player Star Rating"
+                  title="Star"
+                  className="h-11 px-2 rounded-xl nm-input text-xs font-mono font-bold text-center"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={winRate}
+                  onChange={(e) => setWinRate(Number(e.target.value))}
+                  aria-label="Player Win Rate Percentage"
+                  title="Win Rate %"
+                  className="h-11 px-2 rounded-xl nm-input text-xs font-mono font-bold text-center"
                 />
                 <input
                   type="number"
@@ -223,7 +248,8 @@ export function PlayerManagementPanel() {
                   value={marketValue}
                   onChange={(e) => setMarketValue(Number(e.target.value))}
                   aria-label="Market value in BDT Taka"
-                  className="h-11 px-3 rounded-2xl nm-input text-xs font-mono font-bold"
+                  title="Price (৳)"
+                  className="h-11 px-2 rounded-xl nm-input text-xs font-mono font-bold text-center"
                 />
               </div>
             </div>

@@ -70,6 +70,10 @@ export interface UserProfileRecord {
   inGameName?: string;
   inGameUID?: string;
   ovr?: number;
+  starRating?: number | null;
+  winRate?: number | null;
+  playerPrice?: number | null;
+  photoUrl?: string | null;
   clubId?: string;
   fbUrl?: string;
   whatsappNumber?: string;

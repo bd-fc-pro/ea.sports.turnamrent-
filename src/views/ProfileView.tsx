@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   Cloud,
   CloudOff,
@@ -20,11 +20,12 @@ import {
 } from 'lucide-react';
 import { NavTab } from '../types/league';
 import { USER_ROLE_DESCRIPTIONS, USER_ROLE_LABELS } from '../types/infrastructure';
+import { CLUB_CREST_PRESETS } from '../types/tournament';
 import { useLeague } from '../context/LeagueContext';
 import { useTournaments } from '../context/TournamentContext';
 import { useTheme } from '../context/ThemeContext';
 import { formatMoney, getClubSquadCount } from '../utils/leagueEngine';
-import { ClubCrest } from '../components/ClubCrest';
+import { EsportsPlayerCard } from '../components/PlayerCard';
 import { Button, StatusBadge, SurfaceCard } from '../components/ui/Primitives';
 
 interface ProfileViewProps {
@@ -33,6 +34,7 @@ interface ProfileViewProps {
 
 export function ProfileView({ onNavigate }: ProfileViewProps) {
   const {
+    state,
     userClub,
     authUser,
     userProfile,
@@ -47,7 +49,7 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
     signOutAccount,
     saveLeagueToCloudNow,
   } = useLeague();
-  const { myMatches, allClubTies } = useTournaments();
+  const { myMatches, allClubTies, playerTournamentStatsMap } = useTournaments();
   const { theme, toggleTheme } = useTheme();
 
   const isControlRole = canManageSystem;
@@ -61,19 +63,79 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
       ? 'violet'
       : 'indigo';
 
+  // Resolve the user's official card data (merging UserProfile + any linked club player + live tournament stats)
+  const profileCardData = useMemo(() => {
+    const linkedPlayer = authUser
+      ? state.players.find((p) => p.linkedUid === authUser.uid) || null
+      : null;
+
+    const preferredClubId =
+      linkedPlayer?.clubId || userProfile?.clubId || userProfile?.selectedClubId || userClub.id;
+    const clubObj = state.clubs.find((c) => c.id === preferredClubId) || null;
+    const crestPreset =
+      CLUB_CREST_PRESETS.find((c) => c.id === preferredClubId) || CLUB_CREST_PRESETS[0];
+
+    const tStats = linkedPlayer ? playerTournamentStatsMap[linkedPlayer.id] : undefined;
+
+    const ovr = userProfile?.ovr ?? linkedPlayer?.ovr ?? 108;
+    const starRating =
+      typeof userProfile?.starRating === 'number'
+        ? userProfile.starRating
+        : typeof linkedPlayer?.starRating === 'number'
+        ? linkedPlayer.starRating
+        : Math.max(10, Math.min(99, (tStats?.points ?? 0) + Math.max(0, ovr - 90)));
+
+    const winRate =
+      typeof userProfile?.winRate === 'number'
+        ? userProfile.winRate
+        : typeof linkedPlayer?.winRate === 'number'
+        ? linkedPlayer.winRate
+        : tStats && tStats.played > 0
+        ? Math.round((tStats.won / tStats.played) * 100)
+        : 85;
+
+    const price =
+      typeof userProfile?.playerPrice === 'number'
+        ? userProfile.playerPrice
+        : linkedPlayer?.marketValue ?? 500;
+
+    return {
+      fullName:
+        userProfile?.displayName ||
+        linkedPlayer?.name ||
+        authUser?.displayName ||
+        'BD FC PRO PLAYER',
+      idName:
+        userProfile?.inGameName ||
+        linkedPlayer?.shortName ||
+        authUser?.displayName ||
+        'Arena_Guest',
+      ovr,
+      starRating,
+      price,
+      winRate,
+      photoUrl: userProfile?.photoUrl || linkedPlayer?.photoUrl || null,
+      clubId: clubObj?.id || crestPreset.id,
+      clubShortCode: clubObj?.shortCode || crestPreset.shortCode,
+      clubAccentColor: clubObj?.accentColor || crestPreset.accentColor,
+      clubName: clubObj?.name || crestPreset.name,
+      isCaptain: Boolean(clubObj && linkedPlayer && clubObj.captainId === linkedPlayer.id),
+    };
+  }, [authUser, playerTournamentStatsMap, state.clubs, state.players, userClub.id, userProfile]);
+
   return (
     <div className="space-y-7">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-[#ff7a45]">
-            Account & Competitive Identity
+            Official Player Card &amp; Identity
           </span>
           <h1 className="text-3xl sm:text-4xl font-black uppercase italic tracking-tighter text-slate-900 dark:text-slate-50 mt-0.5">
             Player Profile
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Manage your FC Mobile identity, club assignment, role permissions, and sync settings.
+            Customize your official BD FC PRO trading card, club assignment, role permissions, and sync settings.
           </p>
         </div>
 
@@ -88,151 +150,171 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
         </div>
       </div>
 
-      {/* Main Identity Card */}
-      <SurfaceCard className="p-6 space-y-5">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-200/80 dark:border-white/10">
-          <div className="flex items-center gap-4 min-w-0">
-            <ClubCrest
-              shortCode={userClub.shortCode}
-              accentColor={userClub.accentColor}
-              size="lg"
-            />
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-2xl font-black uppercase italic tracking-tight text-slate-900 dark:text-white truncate">
-                  {userProfile?.inGameName || authUser?.displayName || 'Arena Guest'}
-                </h2>
-                {userProfile?.ovr && (
-                  <StatusBadge tone="amber">{userProfile.ovr} OVR</StatusBadge>
-                )}
-                {userProfile?.bdfcLeague && (
-                  <StatusBadge tone="indigo">{userProfile.bdfcLeague}</StatusBadge>
-                )}
-              </div>
-              <div className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                {authUser ? authUser.email : 'Sign in to sync your profile across devices'}
-                {userProfile?.inGameUID ? ` · UID ${userProfile.inGameUID}` : ''}
-              </div>
-              <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5">
-                {authUser
-                  ? USER_ROLE_DESCRIPTIONS[userRole]
-                  : 'Sign in with Google or Email to unlock official tournaments, cloud saves, and role controls.'}
-              </p>
+      {/* Main Identity Showcase: Official Esports Player Card + Account Controls */}
+      <SurfaceCard className="p-5 sm:p-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+          {/* Left: Official Custom Esports Player Card */}
+          <div className="lg:col-span-5 flex justify-center">
+            <div className="w-full max-w-[350px]">
+              <EsportsPlayerCard
+                fullName={profileCardData.fullName}
+                idName={profileCardData.idName}
+                ovr={profileCardData.ovr}
+                starRating={profileCardData.starRating}
+                price={profileCardData.price}
+                winRate={profileCardData.winRate}
+                photoUrl={profileCardData.photoUrl}
+                clubId={profileCardData.clubId}
+                clubShortCode={profileCardData.clubShortCode}
+                clubAccentColor={profileCardData.clubAccentColor}
+                clubName={profileCardData.clubName}
+                isCaptain={profileCardData.isCaptain}
+                canEditPhoto={Boolean(authUser)}
+                onEditPhoto={() => setProfileModalOpen(true)}
+              />
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {authUser ? (
-              <>
-                <Button size="sm" variant="primary" onClick={() => setProfileModalOpen(true)}>
-                  <UserCog className="w-4 h-4" />
-                  {userProfile?.profileCompleted ? 'Edit Profile' : 'Complete Setup'}
+          {/* Right: Account Summary, Actions, Stats & Social Links */}
+          <div className="lg:col-span-7 space-y-5 min-w-0">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-5 border-b border-slate-200/80 dark:border-white/10">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-2xl font-black uppercase italic tracking-tight text-slate-900 dark:text-white truncate">
+                    {profileCardData.fullName}
+                  </h2>
+                  {userProfile?.bdfcLeague && (
+                    <StatusBadge tone="indigo">{userProfile.bdfcLeague}</StatusBadge>
+                  )}
+                </div>
+                <div className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-1 truncate">
+                  {authUser ? authUser.email : 'Sign in to customize & sync your player card across devices'}
+                  {userProfile?.inGameUID ? ` · UID ${userProfile.inGameUID}` : ''}
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-2 leading-relaxed">
+                  {authUser
+                    ? USER_ROLE_DESCRIPTIONS[userRole]
+                    : 'Sign in with Google or Email to build your official Player Card, join Clubs, and track verified tournament stats.'}
+                </p>
+              </div>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              {authUser ? (
+                <>
+                  <Button size="sm" variant="primary" onClick={() => setProfileModalOpen(true)}>
+                    <UserCog className="w-4 h-4" />
+                    {userProfile?.profileCompleted ? 'Edit Player Card' : 'Setup Player Card'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={cloudBusy}
+                    onClick={() => saveLeagueToCloudNow()}
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${cloudBusy ? 'animate-spin' : ''}`} />
+                    Sync Cloud
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => signOutAccount()}>
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sign Out
+                  </Button>
+                </>
+              ) : (
+                <Button size="md" variant="primary" onClick={() => setAuthModalOpen(true)}>
+                  <LogIn className="w-4 h-4" />
+                  Sign In / Build Your Card
                 </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={cloudBusy}
-                  onClick={() => saveLeagueToCloudNow()}
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${cloudBusy ? 'animate-spin' : ''}`} />
-                  Sync
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => signOutAccount()}>
-                  <LogOut className="w-3.5 h-3.5" />
-                  Sign Out
-                </Button>
-              </>
-            ) : (
-              <Button size="md" variant="primary" onClick={() => setAuthModalOpen(true)}>
-                <LogIn className="w-4 h-4" />
-                Sign In / Register
-              </Button>
-            )}
+              )}
+            </div>
+
+            {/* Profile Stats Grid */}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="nm-inset rounded-2xl p-3.5">
+                <div className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
+                  Active Club
+                </div>
+                <div className="text-sm font-black uppercase italic text-slate-900 dark:text-white mt-1 truncate">
+                  {userClub.name}
+                </div>
+                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                  {getClubSquadCount(userClub)}/7 squad · {formatMoney(userClub.budget)}
+                </div>
+              </div>
+
+              <div className="nm-inset rounded-2xl p-3.5">
+                <div className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
+                  FC Mobile UID &amp; League
+                </div>
+                <div className="text-sm font-mono font-black text-indigo-600 dark:text-[#ff7a45] mt-1 tabular-nums truncate">
+                  {userProfile?.inGameUID || 'Not Set'}
+                </div>
+                <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mt-0.5 truncate">
+                  {userProfile?.bdfcLeague ||
+                    (userProfile?.profileCompleted ? 'Verified Card' : 'Select BDFC League')}
+                </div>
+              </div>
+
+              <div className="nm-inset rounded-2xl p-3.5">
+                <div className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
+                  Tournament Feed
+                </div>
+                <div className="text-sm font-mono font-black text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
+                  {myMatches.length} Matches · {allClubTies.length} Ties
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Active competitive fixtures
+                </div>
+              </div>
+
+              <div className="nm-inset rounded-2xl p-3.5">
+                <div className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
+                  Database Shard
+                </div>
+                <div className="text-sm font-black uppercase text-slate-900 dark:text-white mt-1 truncate">
+                  {activeShard.name}
+                </div>
+                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                  {activeShard.projectId}
+                </div>
+              </div>
+            </div>
+
+            {/* Contact & Social Details */}
+            {authUser &&
+              (userProfile?.fbUrl || userProfile?.whatsappNumber || userProfile?.leagueName) && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {userProfile.fbUrl && (
+                    <a
+                      href={userProfile.fbUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="nm-inset rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-bold text-indigo-600 dark:text-[#ff7a45] hover:underline"
+                    >
+                      <span className="inline-flex items-center gap-2 truncate">
+                        <Globe className="w-4 h-4 shrink-0" />
+                        Facebook
+                      </span>
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    </a>
+                  )}
+                  {userProfile.whatsappNumber && (
+                    <div className="nm-inset rounded-2xl px-3.5 py-2.5 flex items-center gap-2 text-xs font-mono font-bold text-slate-700 dark:text-slate-200">
+                      <MessageCircle className="w-4 h-4 text-emerald-500 shrink-0" />
+                      <span className="truncate">{userProfile.whatsappNumber}</span>
+                    </div>
+                  )}
+                  {userProfile.leagueName && (
+                    <div className="nm-inset rounded-2xl px-3.5 py-2.5 flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                      <UserCheck className="w-4 h-4 text-amber-500 shrink-0" />
+                      <span className="truncate">{userProfile.leagueName}</span>
+                    </div>
+                  )}
+                </div>
+              )}
           </div>
         </div>
-
-        {/* Profile Stats Grid */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-          <div className="nm-inset rounded-2xl p-4">
-            <div className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
-              Active Club
-            </div>
-            <div className="text-sm font-black uppercase italic text-slate-900 dark:text-white mt-1 truncate">
-              {userClub.name}
-            </div>
-            <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-              {getClubSquadCount(userClub)}/7 squad · {formatMoney(userClub.budget)}
-            </div>
-          </div>
-
-          <div className="nm-inset rounded-2xl p-4">
-            <div className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
-              FC Mobile UID &amp; League
-            </div>
-            <div className="text-sm font-mono font-black text-indigo-600 dark:text-[#ff7a45] mt-1 tabular-nums">
-              {userProfile?.inGameUID || 'Not Set'}
-            </div>
-            <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mt-0.5 truncate">
-              {userProfile?.bdfcLeague || (userProfile?.profileCompleted ? 'Verified Card' : 'Select BDFC League')}
-            </div>
-          </div>
-
-          <div className="nm-inset rounded-2xl p-4">
-            <div className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
-              H2H & 5v5 Feed
-            </div>
-            <div className="text-sm font-mono font-black text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
-              {myMatches.length} Cup · {allClubTies.length} Ties
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              Active competitive fixtures
-            </div>
-          </div>
-
-          <div className="nm-inset rounded-2xl p-4">
-            <div className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
-              Database Shard
-            </div>
-            <div className="text-sm font-black uppercase text-slate-900 dark:text-white mt-1 truncate">
-              {activeShard.name}
-            </div>
-            <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-              {activeShard.projectId}
-            </div>
-          </div>
-        </div>
-
-        {/* Contact & Social Details */}
-        {authUser && (userProfile?.fbUrl || userProfile?.whatsappNumber || userProfile?.leagueName) && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-            {userProfile.fbUrl && (
-              <a
-                href={userProfile.fbUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="nm-inset rounded-2xl px-4 py-3 flex items-center justify-between gap-2 text-xs font-bold text-indigo-600 dark:text-[#ff7a45] hover:underline"
-              >
-                <span className="inline-flex items-center gap-2 truncate">
-                  <Globe className="w-4 h-4 shrink-0" />
-                  Facebook / Messenger
-                </span>
-                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-              </a>
-            )}
-            {userProfile.whatsappNumber && (
-              <div className="nm-inset rounded-2xl px-4 py-3 flex items-center gap-2 text-xs font-mono font-bold text-slate-700 dark:text-slate-200">
-                <MessageCircle className="w-4 h-4 text-emerald-500 shrink-0" />
-                <span className="truncate">{userProfile.whatsappNumber}</span>
-              </div>
-            )}
-            {userProfile.leagueName && (
-              <div className="nm-inset rounded-2xl px-4 py-3 flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
-                <UserCheck className="w-4 h-4 text-amber-500 shrink-0" />
-                <span className="truncate">{userProfile.leagueName}</span>
-              </div>
-            )}
-          </div>
-        )}
       </SurfaceCard>
 
       {/* Quick Workspace Shortcuts & Visual Theme */}
@@ -243,7 +325,7 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
               Quick Navigation
             </span>
             <h3 className="text-lg font-black uppercase italic text-slate-900 dark:text-white">
-              League & Match Shortcuts
+              League &amp; Match Shortcuts
             </h3>
           </div>
 

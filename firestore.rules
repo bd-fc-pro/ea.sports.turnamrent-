@@ -206,7 +206,7 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'selectedClubId', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
           'uid', 'displayName', 'email', 'role', 'assignedClubId', 'selectedClubId',
-          'accountType', 'bdfcLeague', 'inGameName', 'inGameUID', 'ovr', 'clubId', 'fbUrl',
+          'accountType', 'bdfcLeague', 'inGameName', 'inGameUID', 'ovr', 'starRating', 'winRate', 'playerPrice', 'photoUrl', 'clubId', 'fbUrl',
           'whatsappNumber', 'leagueName', 'leagueMessengerGroupLink', 'profileCompleted',
           'createdAt', 'updatedAt'
         ]) &&
@@ -221,6 +221,10 @@ service cloud.firestore {
         (!('inGameName' in data) || isOptionalString(data.inGameName, 50)) &&
         (!('inGameUID' in data) || isOptionalString(data.inGameUID, 24)) &&
         (!('ovr' in data) || data.ovr == null || (data.ovr is int && data.ovr >= 50 && data.ovr <= 130)) &&
+        (!('starRating' in data) || data.starRating == null || (data.starRating is int && data.starRating >= 0 && data.starRating <= 500)) &&
+        (!('winRate' in data) || data.winRate == null || (data.winRate is int && data.winRate >= 0 && data.winRate <= 100)) &&
+        (!('playerPrice' in data) || data.playerPrice == null || (data.playerPrice is number && data.playerPrice >= 1 && data.playerPrice <= 50000)) &&
+        (!('photoUrl' in data) || isOptionalString(data.photoUrl, 280000)) &&
         (!('clubId' in data) || isOptionalShortId(data.clubId)) &&
         (!('fbUrl' in data) || isOptionalString(data.fbUrl, 240)) &&
         (!('whatsappNumber' in data) || isOptionalString(data.whatsappNumber, 24)) &&
@@ -327,7 +331,7 @@ service cloud.firestore {
           'ownerId', 'name', 'shortName', 'ovr', 'position', 'nationality',
           'clubId', 'baseValue', 'marketValue', 'listedForSale', 'askingPrice',
           'signingMode', 'fixedPrice',
-          'goals', 'matchesPlayed', 'tier', 'linkedUid', 'photoUrl', 'createdAt', 'updatedAt'
+          'goals', 'matchesPlayed', 'tier', 'linkedUid', 'starRating', 'winRate', 'photoUrl', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
@@ -346,7 +350,9 @@ service cloud.firestore {
         data.matchesPlayed is int && data.matchesPlayed >= 0 && data.matchesPlayed <= 500 &&
         data.tier in ['ICON', 'TOTY', 'PRO'] &&
         (!('linkedUid' in data) || isOptionalString(data.linkedUid, 128)) &&
-        (!('photoUrl' in data) || isOptionalString(data.photoUrl, 65000)) &&
+        (!('starRating' in data) || data.starRating == null || (data.starRating is int && data.starRating >= 0 && data.starRating <= 500)) &&
+        (!('winRate' in data) || data.winRate == null || (data.winRate is int && data.winRate >= 0 && data.winRate <= 100)) &&
+        (!('photoUrl' in data) || isOptionalString(data.photoUrl, 280000)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -658,7 +664,7 @@ service cloud.firestore {
         data.playerOvr is int && data.playerOvr >= 50 && data.playerOvr <= 130 &&
         data.playerPosition in ['ATT', 'MID', 'DEF', 'GK'] &&
         data.playerTier in ['ICON', 'TOTY', 'PRO'] &&
-        (!('playerPhotoUrl' in data) || isOptionalString(data.playerPhotoUrl, 65000)) &&
+        (!('playerPhotoUrl' in data) || isOptionalString(data.playerPhotoUrl, 280000)) &&
         data.startingPrice is number && data.startingPrice >= 1 && data.startingPrice <= 50000 &&
         data.currentBid is number && data.currentBid >= data.startingPrice && data.currentBid <= 50000 &&
         data.minIncrement is number && data.minIncrement >= 1 && data.minIncrement <= 5000 &&
@@ -796,7 +802,7 @@ service cloud.firestore {
              incoming().role == existing().role &&
              incoming().diff(existing()).affectedKeys().hasOnly([
                'displayName', 'selectedClubId', 'accountType', 'bdfcLeague', 'inGameName', 'inGameUID',
-               'ovr', 'clubId', 'fbUrl', 'whatsappNumber', 'leagueName',
+               'ovr', 'starRating', 'winRate', 'playerPrice', 'photoUrl', 'clubId', 'fbUrl', 'whatsappNumber', 'leagueName',
                'leagueMessengerGroupLink', 'profileCompleted', 'updatedAt'
              ])) ||
             (!('role' in existing()) &&
@@ -901,7 +907,8 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly(['clubId', 'listedForSale', 'askingPrice', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['clubId', 'listedForSale', 'askingPrice', 'signingMode', 'fixedPrice', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['marketValue', 'goals', 'matchesPlayed', 'updatedAt']) ||
-              incoming().diff(existing()).affectedKeys().hasOnly(['photoUrl', 'updatedAt'])
+              incoming().diff(existing()).affectedKeys().hasOnly(['photoUrl', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'ovr', 'starRating', 'winRate', 'marketValue', 'photoUrl', 'updatedAt'])
             ))
           );
         allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(playerId) && (isLeagueOwner(leagueId) || isAdmin());

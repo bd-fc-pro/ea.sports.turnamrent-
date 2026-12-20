@@ -974,22 +974,23 @@ export function TournamentHubModal() {
 
             {/* Active Group Standings Table */}
             <div className="nm-flat rounded-[26px] overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-lg font-black tracking-tight text-slate-900 dark:text-white">
-                    Group {selectedGroup} Standings
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Top 2 clubs qualify for Knockout · Points & goals tracked across {matchesPerTie}-match club ties
-                  </p>
-                </div>
-                <span className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400 tabular-nums">
-                  {activeGroupRows.length} Clubs
+              <div className="px-4 sm:px-5 pt-4 pb-3 border-b border-slate-200/70 dark:border-white/10 flex flex-col items-center text-center gap-1">
+                <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400 dark:text-slate-500">
+                  Active Tournament Group
                 </span>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-lg sm:text-xl font-black italic tracking-tight uppercase text-slate-900 dark:text-white">
+                    Group {selectedGroup}
+                  </h2>
+                  <span className="text-[11px] font-mono font-bold text-slate-400 dark:text-slate-500 tabular-nums">
+                    ({activeGroupRows.length})
+                  </span>
+                </div>
+                <div className="h-1 w-10 rounded-full bg-indigo-500/70 dark:bg-[#ff7a45]/80 mt-0.5" />
               </div>
 
               {activeGroupRows.length === 0 ? (
-                <div className="p-10 text-center space-y-3">
+                <div className="p-8 sm:p-10 text-center space-y-3">
                   <div className="w-12 h-12 rounded-2xl nm-inset mx-auto flex items-center justify-center text-slate-400">
                     <LayoutGrid className="w-5 h-5" />
                   </div>
@@ -1010,99 +1011,106 @@ export function TournamentHubModal() {
                   )}
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse min-w-[540px]">
-                    <thead>
-                      <tr className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200/80 dark:border-white/10 bg-slate-100/60 dark:bg-white/[0.02]">
-                        <th className="py-3 px-5 w-14">Pos</th>
-                        <th className="py-3 px-3">Club</th>
-                        <th className="py-3 px-2.5 text-center">P</th>
-                        <th className="py-3 px-2.5 text-center">W</th>
-                        <th className="py-3 px-2.5 text-center">D</th>
-                        <th className="py-3 px-2.5 text-center">L</th>
-                        <th className="py-3 px-2.5 text-center">GF</th>
-                        <th className="py-3 px-2.5 text-center">GA</th>
-                        <th className="py-3 px-2.5 text-center">GD</th>
-                        <th className="py-3 px-5 text-right">PTS</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200/70 dark:divide-white/[0.06] tabular-nums">
-                      {activeGroupRows.map((row, idx) => {
-                        const preset = getClubPreset(row.clubId);
-                        const qualifies = idx < 2;
-                        return (
-                          <tr
-                            key={row.clubId}
-                            className={`text-xs transition-colors hover:bg-slate-200/40 dark:hover:bg-white/[0.03] ${
-                              qualifies ? 'bg-indigo-50/70 dark:bg-indigo-500/[0.08]' : ''
+                <div className="px-2.5 sm:px-4 pt-3 pb-3.5 space-y-2">
+                  {/* Column Header Row — Fits 100% on Mobile with Zero Horizontal Scroll */}
+                  <div className="grid grid-cols-[20px_minmax(0,1fr)_20px_20px_20px_20px_28px_26px] gap-x-1 sm:grid-cols-[28px_minmax(0,1fr)_32px_32px_32px_32px_40px_38px] sm:gap-x-2 md:grid-cols-[32px_minmax(0,1fr)_36px_36px_36px_36px_38px_38px_44px_44px] md:gap-x-2.5 items-center px-2 sm:px-3.5 py-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    <span>#</span>
+                    <span>Club</span>
+                    <span className="text-center">P</span>
+                    <span className="text-center">W</span>
+                    <span className="text-center">D</span>
+                    <span className="text-center">L</span>
+                    <span className="hidden md:block text-center">GF</span>
+                    <span className="hidden md:block text-center">GA</span>
+                    <span className="text-center">GD</span>
+                    <span className="text-right text-slate-700 dark:text-slate-200">PTS</span>
+                  </div>
+
+                  {/* Club Rows */}
+                  <div className="space-y-1.5 tabular-nums">
+                    {activeGroupRows.map((row, idx) => {
+                      const preset = getClubPreset(row.clubId);
+                      const qualifies = idx < 2;
+                      return (
+                        <div
+                          key={row.clubId}
+                          className={`grid grid-cols-[20px_minmax(0,1fr)_20px_20px_20px_20px_28px_26px] gap-x-1 sm:grid-cols-[28px_minmax(0,1fr)_32px_32px_32px_32px_40px_38px] sm:gap-x-2 md:grid-cols-[32px_minmax(0,1fr)_36px_36px_36px_36px_38px_38px_44px_44px] md:gap-x-2.5 items-center px-2 sm:px-3.5 py-2.5 sm:py-3 rounded-2xl border transition-colors ${
+                            qualifies
+                              ? 'bg-indigo-50/90 dark:bg-indigo-500/[0.11] border-indigo-200/70 dark:border-indigo-400/25'
+                              : 'bg-white/75 dark:bg-white/[0.03] border-slate-200/70 dark:border-white/[0.07]'
+                          }`}
+                        >
+                          <span
+                            className={`font-mono text-[11px] sm:text-xs font-black ${
+                              qualifies
+                                ? 'text-indigo-600 dark:text-[#ff7a45]'
+                                : 'text-slate-400 dark:text-slate-500'
                             }`}
                           >
-                            <td className="py-3.5 px-5 font-mono font-black">
-                              <span
-                                className={
-                                  qualifies
-                                    ? 'text-indigo-600 dark:text-[#ff7a45]'
-                                    : 'text-slate-400 dark:text-slate-500'
-                                }
-                              >
-                                {String(idx + 1).padStart(2, '0')}
-                              </span>
-                            </td>
-                            <td className="py-3.5 px-3">
-                              <div className="flex items-center gap-3">
-                                <ClubCrest
-                                  clubId={row.clubId}
-                                  shortCode={preset.shortCode}
-                                  accentColor={preset.accentColor}
-                                  size="sm"
-                                />
-                                <span className="font-bold text-slate-900 dark:text-white truncate">
-                                  {row.inGameName}
-                                </span>
-                                {qualifies && (
-                                  <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-300 hidden sm:inline">
-                                    Qualifies
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td className="py-3.5 px-2.5 text-center font-mono font-semibold text-slate-600 dark:text-slate-300">
-                              {row.played}
-                            </td>
-                            <td className="py-3.5 px-2.5 text-center font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                              {row.won}
-                            </td>
-                            <td className="py-3.5 px-2.5 text-center font-mono font-semibold text-slate-500 dark:text-slate-400">
-                              {row.drawn}
-                            </td>
-                            <td className="py-3.5 px-2.5 text-center font-mono font-bold text-rose-600 dark:text-rose-400">
-                              {row.lost}
-                            </td>
-                            <td className="py-3.5 px-2.5 text-center font-mono font-semibold text-slate-700 dark:text-slate-200">
-                              {row.gf}
-                            </td>
-                            <td className="py-3.5 px-2.5 text-center font-mono font-semibold text-slate-500 dark:text-slate-400">
-                              {row.ga}
-                            </td>
-                            <td
-                              className={`py-3.5 px-2.5 text-center font-mono font-bold ${
-                                row.gd > 0
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : row.gd < 0
-                                  ? 'text-rose-600 dark:text-rose-400'
-                                  : 'text-slate-500'
-                              }`}
-                            >
-                              {row.gd > 0 ? `+${row.gd}` : row.gd}
-                            </td>
-                            <td className="py-3.5 px-5 text-right font-mono text-sm font-black text-slate-900 dark:text-white">
-                              {row.points}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+
+                          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+                            <ClubCrest
+                              clubId={row.clubId}
+                              shortCode={preset.shortCode}
+                              accentColor={preset.accentColor}
+                              size="sm"
+                              className="!w-6 !h-6 !p-0.5 !rounded-lg sm:!w-8 sm:!h-8 sm:!p-1 sm:!rounded-xl"
+                            />
+                            <span className="text-[11px] sm:text-xs font-extrabold uppercase italic tracking-tight text-slate-900 dark:text-white truncate">
+                              {row.inGameName}
+                            </span>
+                          </div>
+
+                          <span className="text-center font-mono text-[11px] sm:text-xs font-semibold text-slate-600 dark:text-slate-300">
+                            {row.played}
+                          </span>
+                          <span className="text-center font-mono text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-200">
+                            {row.won}
+                          </span>
+                          <span className="text-center font-mono text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
+                            {row.drawn}
+                          </span>
+                          <span className="text-center font-mono text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
+                            {row.lost}
+                          </span>
+                          <span className="hidden md:block text-center font-mono text-xs font-semibold text-slate-700 dark:text-slate-200">
+                            {row.gf}
+                          </span>
+                          <span className="hidden md:block text-center font-mono text-xs font-medium text-slate-500 dark:text-slate-400">
+                            {row.ga}
+                          </span>
+                          <span
+                            className={`text-center font-mono text-[11px] sm:text-xs font-bold ${
+                              row.gd > 0
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : row.gd < 0
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {row.gd > 0 ? `+${row.gd}` : row.gd}
+                          </span>
+                          <span className="text-right font-mono text-xs sm:text-sm font-black text-slate-900 dark:text-white">
+                            {row.points}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Compact Legend Footer */}
+                  <div className="pt-2 px-1.5 sm:px-2 flex items-center justify-between gap-2 text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 dark:bg-[#ff7a45] shrink-0" />
+                      <span className="truncate">Top 2 qualify for knockout</span>
+                    </span>
+                    <span className="font-mono shrink-0 hidden sm:inline">
+                      <span className="md:hidden">P · W · D · L · GD · PTS</span>
+                      <span className="hidden md:inline">P · W · D · L · GF · GA · GD · PTS</span>
+                    </span>
+                  </div>
                 </div>
               )}
             </div>

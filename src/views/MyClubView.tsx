@@ -1067,7 +1067,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
           )}
           <div className="absolute inset-0 bg-gradient-to-b from-[#13162b]/70 via-[#13162b]/45 to-[#13162b]/82 pointer-events-none" />
 
-          <div className="relative z-10 grid grid-cols-1 xl:grid-cols-2 gap-5">
+          <div className="relative z-10 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
             {activePlayers.map((player) => {
               const isCaptain = displayedClub.captainId === player.id;
               return (
@@ -1112,11 +1112,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                           variant={player.listedForSale ? 'premium' : 'outline'}
                           disabled={!state.transferWindowOpen}
                           onClick={() => openListModal(player)}
-                          className={`w-full px-2 ${
-                            player.listedForSale
-                              ? ''
-                              : '!bg-white/10 !border-white/25 !text-white hover:!bg-white/20 hover:!border-sky-300/60'
-                          }`}
+                          className="w-full px-2"
                         >
                           <Tag className="w-3 h-3 shrink-0" />
                           {player.listedForSale ? 'Unlist' : 'List'}
@@ -1182,7 +1178,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
             Each club holds up to {MAX_BENCH_SIZE} bench reserves alongside 5 active starters ({MAX_SQUAD_SIZE} total). Club Managers can appoint any of the 7 players as Captain [C].
           </p>
 
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
             {benchPlayers.map((benchPlayer) => {
               const isCaptain = displayedClub.captainId === benchPlayer.id;
               return (
@@ -1244,11 +1240,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                           variant={benchPlayer.listedForSale ? 'premium' : 'outline'}
                           disabled={!state.transferWindowOpen}
                           onClick={() => openListModal(benchPlayer)}
-                          className={`w-full px-2 ${
-                            benchPlayer.listedForSale
-                              ? ''
-                              : '!bg-white/10 !border-white/25 !text-white hover:!bg-white/20 hover:!border-sky-300/60'
-                          }`}
+                          className="w-full px-2"
                         >
                           <Tag className="w-3 h-3 shrink-0" />
                           {benchPlayer.listedForSale ? 'Unlist' : 'List'}

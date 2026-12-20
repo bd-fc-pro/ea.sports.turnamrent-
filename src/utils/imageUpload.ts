@@ -1,8 +1,8 @@
 import { BLUEPRINT_LIMITS } from './validation';
 
 const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
-const MAX_RAW_FILE_BYTES = 12 * 1024 * 1024; // 12 MB input guard
-const TARGET_MAX_DATA_URI_CHARS = BLUEPRINT_LIMITS.PLAYER_PHOTO_URL_MAX - 5000;
+const MAX_RAW_FILE_BYTES = 15 * 1024 * 1024; // 15 MB input guard
+const TARGET_MAX_DATA_URI_CHARS = BLUEPRINT_LIMITS.PLAYER_PHOTO_URL_MAX - 8000;
 
 function loadImageElement(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -27,17 +27,25 @@ function renderPortraitCanvas(
   mime: 'image/webp' | 'image/jpeg',
   quality: number
 ): string {
+  const srcW = img.naturalWidth || img.width;
+  const srcH = img.naturalHeight || img.height;
+
+  // Never upscale small source images; keep exact native sharpness up to targetW x targetH
+  const scaleDown = Math.min(1, targetW / Math.max(1, srcW), targetH / Math.max(1, srcH));
+  const outW = Math.max(240, Math.round(targetW * Math.min(1, srcW / targetW < 1 ? srcW / targetW : 1)));
+  const outH = Math.max(360, Math.round(outW * (targetH / targetW)));
+  const finalW = scaleDown < 1 ? targetW : Math.min(targetW, outW);
+  const finalH = scaleDown < 1 ? targetH : Math.min(targetH, outH);
+
   const canvas = document.createElement('canvas');
-  canvas.width = targetW;
-  canvas.height = targetH;
+  canvas.width = finalW;
+  canvas.height = finalH;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Canvas 2D context unavailable.');
   }
 
-  const srcW = img.naturalWidth || img.width;
-  const srcH = img.naturalHeight || img.height;
-  const targetRatio = targetW / targetH;
+  const targetRatio = finalW / finalH;
   const srcRatio = srcW / srcH;
 
   let sx = 0;
@@ -50,43 +58,45 @@ function renderPortraitCanvas(
     sx = (srcW - sw) / 2;
   } else {
     sh = srcW / targetRatio;
-    // Keep upper portion (head & jersey shoulders) anchored near top
-    sy = Math.max(0, (srcH - sh) * 0.16);
+    // Anchor upper portrait tightly so head and shoulders stay cleanly framed
+    sy = Math.max(0, (srcH - sh) * 0.08);
   }
 
   if (mime === 'image/jpeg') {
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.fillStyle = '#11141c';
+    ctx.fillRect(0, 0, finalW, finalH);
   } else {
-    ctx.clearRect(0, 0, targetW, targetH);
+    ctx.clearRect(0, 0, finalW, finalH);
   }
 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, finalW, finalH);
 
   return canvas.toDataURL(mime, quality);
 }
 
 /**
- * Compresses and crops a player portrait image client-side into a lightweight
- * WebP/JPEG data URI (< 60 KB) safe for instant local & Firestore sync.
+ * Crops and encodes a high-definition player portrait (up to 720x1080 WebP)
+ * while staying within Firestore's verified document size limit.
  */
 export async function processPlayerPortraitFile(file: File): Promise<string> {
   if (!ALLOWED_IMAGE_TYPES.includes(file.type.toLowerCase())) {
     throw new Error('Please upload a PNG, JPG, or WebP image.');
   }
   if (file.size > MAX_RAW_FILE_BYTES) {
-    throw new Error('Image file is too large (max 12 MB).');
+    throw new Error('Image file is too large (max 15 MB).');
   }
 
   const img = await loadImageElement(file);
   const attempts: Array<{ w: number; h: number; mime: 'image/webp' | 'image/jpeg'; q: number }> = [
-    { w: 300, h: 360, mime: 'image/webp', q: 0.82 },
-    { w: 280, h: 336, mime: 'image/webp', q: 0.72 },
-    { w: 240, h: 288, mime: 'image/webp', q: 0.64 },
-    { w: 240, h: 288, mime: 'image/jpeg', q: 0.72 },
-    { w: 200, h: 240, mime: 'image/jpeg', q: 0.62 },
+    { w: 720, h: 1080, mime: 'image/webp', q: 0.92 },
+    { w: 720, h: 1080, mime: 'image/webp', q: 0.86 },
+    { w: 640, h: 960, mime: 'image/webp', q: 0.86 },
+    { w: 560, h: 840, mime: 'image/webp', q: 0.82 },
+    { w: 640, h: 960, mime: 'image/jpeg', q: 0.86 },
+    { w: 520, h: 780, mime: 'image/jpeg', q: 0.82 },
+    { w: 420, h: 630, mime: 'image/jpeg', q: 0.76 },
   ];
 
   for (const step of attempts) {

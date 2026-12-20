@@ -26,7 +26,7 @@ import {
   UserProfileRecord,
   UserRole,
 } from '../types/infrastructure';
-import { BLUEPRINT_LIMITS, sanitizeId, truncateString } from '../utils/validation';
+import { BLUEPRINT_LIMITS, clampMoney, sanitizeId, sanitizePlayerPhotoUrl, truncateString } from '../utils/validation';
 
 function sanitizeBdfcLeague(raw: unknown): BdfcInGameLeague | null {
   if (typeof raw !== 'string') return null;
@@ -195,6 +195,10 @@ export async function resolveAndSyncUserRole(
           inGameName: existingData.inGameName ? String(existingData.inGameName) : undefined,
           inGameUID: existingData.inGameUID ? String(existingData.inGameUID) : undefined,
           ovr: typeof existingData.ovr === 'number' ? existingData.ovr : undefined,
+          starRating: typeof existingData.starRating === 'number' ? existingData.starRating : null,
+          winRate: typeof existingData.winRate === 'number' ? existingData.winRate : null,
+          playerPrice: typeof existingData.playerPrice === 'number' ? existingData.playerPrice : null,
+          photoUrl: existingData.photoUrl ? String(existingData.photoUrl) : null,
           clubId: existingData.clubId ? String(existingData.clubId) : undefined,
           fbUrl: existingData.fbUrl ? String(existingData.fbUrl) : undefined,
           whatsappNumber: existingData.whatsappNumber ? String(existingData.whatsappNumber) : undefined,
@@ -255,6 +259,10 @@ export async function updateUserCompetitiveProfile(
     inGameName: string;
     inGameUID: string;
     ovr: number;
+    starRating?: number | null;
+    winRate?: number | null;
+    playerPrice?: number | null;
+    photoUrl?: string | null;
     clubId: string;
     fbUrl?: string;
     whatsappNumber?: string;
@@ -270,6 +278,24 @@ export async function updateUserCompetitiveProfile(
     BLUEPRINT_LIMITS.DISPLAY_NAME_MAX
   );
   const cleanOvr = Math.max(50, Math.min(130, Math.round(Number(input.ovr) || 100)));
+  const cleanStar =
+    input.starRating === null || input.starRating === undefined
+      ? currentProfile?.starRating ?? null
+      : Math.max(0, Math.min(500, Math.round(Number(input.starRating) || 0)));
+  const cleanWinRate =
+    input.winRate === null || input.winRate === undefined
+      ? currentProfile?.winRate ?? null
+      : Math.max(0, Math.min(100, Math.round(Number(input.winRate) || 0)));
+  const cleanPrice =
+    input.playerPrice === null || input.playerPrice === undefined
+      ? currentProfile?.playerPrice ?? null
+      : clampMoney(Number(input.playerPrice) || 500);
+  const cleanPhotoUrl =
+    input.photoUrl === undefined
+      ? currentProfile?.photoUrl ?? null
+      : input.photoUrl === null
+      ? null
+      : sanitizePlayerPhotoUrl(input.photoUrl);
   const cleanIgName = truncateString(input.inGameName, 50);
   const cleanIgUid = truncateString(input.inGameUID.replace(/[^\dA-Za-z_-]/g, ''), 24);
   const cleanBdfcLeague = sanitizeBdfcLeague(input.bdfcLeague);
@@ -288,6 +314,10 @@ export async function updateUserCompetitiveProfile(
       inGameName: cleanIgName,
       inGameUID: cleanIgUid,
       ovr: cleanOvr,
+      starRating: cleanStar,
+      winRate: cleanWinRate,
+      playerPrice: cleanPrice,
+      photoUrl: cleanPhotoUrl,
       clubId: cleanClubId,
       fbUrl: cleanFb,
       whatsappNumber: cleanWa,
@@ -312,6 +342,10 @@ export async function updateUserCompetitiveProfile(
     inGameName: cleanIgName,
     inGameUID: cleanIgUid,
     ovr: cleanOvr,
+    starRating: cleanStar,
+    winRate: cleanWinRate,
+    playerPrice: cleanPrice,
+    photoUrl: cleanPhotoUrl,
     clubId: cleanClubId,
     fbUrl: cleanFb || undefined,
     whatsappNumber: cleanWa || undefined,
