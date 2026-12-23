@@ -1,15 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Archive,
   CheckCircle2,
   Cloud,
   Crown,
   Database,
   Dices,
+  History,
   Lock,
   Megaphone,
   Minus,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
@@ -21,6 +24,7 @@ import {
 import { MatchImpactSummary, Player } from '../types/league';
 import { USER_ROLE_LABELS } from '../types/infrastructure';
 import { useLeague } from '../context/LeagueContext';
+import { useTournaments } from '../context/TournamentContext';
 import { formatMoney } from '../utils/leagueEngine';
 import { AnnouncementsPanel } from '../components/AnnouncementsPanel';
 import { ClubCrest } from '../components/ClubCrest';
@@ -34,7 +38,7 @@ interface AdminPanelViewProps {
   onClearPreselectedMatch?: () => void;
 }
 
-type AdminSubTab = 'engine' | 'players' | 'cluster' | 'rbac' | 'alerts';
+type AdminSubTab = 'engine' | 'players' | 'cluster' | 'rbac' | 'alerts' | 'audit';
 
 export function AdminPanelView({
   preselectedMatchId,
@@ -56,10 +60,17 @@ export function AdminPanelView({
     saveLeagueToCloudNow,
     toggleTransferWindow,
     recordMatchResult,
+    archiveCurrentSeason,
+    auditLogs,
+    undoAdminAuditLog,
     resetDemoData,
   } = useLeague();
+  const { syncSelectedTournamentStats } = useTournaments();
 
   const [subTab, setSubTab] = useState<AdminSubTab>('engine');
+  const [nextSeasonName, setNextSeasonName] = useState('Season 2 · 2026');
+  const [archiving, setArchiving] = useState(false);
+  const [confirmNewSeason, setConfirmNewSeason] = useState(false);
 
   const upcomingMatches = useMemo(
     () =>
@@ -270,7 +281,7 @@ export function AdminPanelView({
       </div>
 
       {/* Console Section Switcher */}
-      <div className="nm-inset rounded-2xl p-1.5 grid grid-cols-2 sm:grid-cols-5 gap-1.5 max-w-3xl">
+      <div className="nm-inset rounded-2xl p-1.5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 max-w-4xl">
         <button
           type="button"
           onClick={() => setSubTab('engine')}
@@ -331,12 +342,218 @@ export function AdminPanelView({
           <Megaphone className="w-3.5 h-3.5" />
           Alerts
         </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('audit')}
+          className={`py-2.5 px-3 rounded-xl text-[10px] font-black uppercase tracking-widest inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            subTab === 'audit'
+              ? 'bg-white dark:bg-gradient-to-r dark:from-[#ff7a45] dark:via-[#ec4899] dark:to-[#8b5cf6] text-indigo-600 dark:text-white shadow-sm'
+              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <History className="w-3.5 h-3.5" />
+          Audit &amp; Archive
+        </button>
       </div>
 
       {subTab === 'players' && <PlayerManagementPanel />}
       {subTab === 'cluster' && <DatabaseClusterPanel />}
       {subTab === 'rbac' && <RbacManagerPanel />}
       {subTab === 'alerts' && <AnnouncementsPanel />}
+
+      {subTab === 'audit' && (
+        <div className="space-y-6">
+          {/* Season Archive & Live Card Sync */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <SurfaceCard className="p-6 space-y-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl nm-chip-btn flex items-center justify-center text-amber-500">
+                  <Archive className="w-4 h-4" />
+                </div>
+                <div>
+                  <span className="text-[9.5px] font-black uppercase tracking-widest text-amber-600 dark:text-amber-300">
+                    Hall of Fame &amp; Rollover
+                  </span>
+                  <h2 className="text-lg font-black uppercase italic text-slate-900 dark:text-white leading-none">
+                    Season Archive
+                  </h2>
+                </div>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                Save a permanent Hall of Fame record of{' '}
+                <strong className="text-slate-900 dark:text-white">{state.seasonName}</strong>{' '}
+                (Champion, Runner-Up, Golden Boot, MVP &amp; Top Standings). You can save a snapshot without resetting or archive and roll over into a fresh season.
+              </p>
+
+              <div className="space-y-2">
+                <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                  Next Season Title (For Rollover)
+                </label>
+                <input
+                  type="text"
+                  value={nextSeasonName}
+                  onChange={(e) => setNextSeasonName(e.target.value)}
+                  placeholder="Season 2 · 2026"
+                  className="w-full h-11 px-3.5 rounded-2xl nm-input text-xs font-bold"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={archiving}
+                  onClick={async () => {
+                    setArchiving(true);
+                    try {
+                      await archiveCurrentSeason(undefined, false);
+                    } finally {
+                      setArchiving(false);
+                    }
+                  }}
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                  Save Hall of Fame Snapshot
+                </Button>
+
+                {!confirmNewSeason ? (
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={archiving}
+                    onClick={() => setConfirmNewSeason(true)}
+                  >
+                    Archive &amp; Launch New Season
+                  </Button>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="xs"
+                      variant="danger"
+                      disabled={archiving}
+                      onClick={async () => {
+                        setArchiving(true);
+                        try {
+                          await archiveCurrentSeason(nextSeasonName.trim() || 'New Season', true);
+                          setConfirmNewSeason(false);
+                        } finally {
+                          setArchiving(false);
+                        }
+                      }}
+                    >
+                      Confirm Rollover
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => setConfirmNewSeason(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </SurfaceCard>
+
+            <SurfaceCard className="p-6 space-y-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl nm-chip-btn flex items-center justify-center text-indigo-600 dark:text-[#ff7a45]">
+                  <RefreshCw className="w-4 h-4" />
+                </div>
+                <div>
+                  <span className="text-[9.5px] font-black uppercase tracking-widest text-indigo-600 dark:text-[#ff7a45]">
+                    Card Progression Engine
+                  </span>
+                  <h2 className="text-lg font-black uppercase italic text-slate-900 dark:text-white leading-none">
+                    Live Tournament Stat Sync
+                  </h2>
+                </div>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                Synchronize all confirmed tournament player legs straight to Player Cards — recalculating live Win Rate %, Star Rating, Form pills, and Card Tier automatically.
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => syncSelectedTournamentStats()}
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Sync All Tournament Stats to Cards
+                </Button>
+                <StatusBadge tone="slate">
+                  {(state.archives || []).length} Archived Seasons
+                </StatusBadge>
+              </div>
+            </SurfaceCard>
+          </div>
+
+          {/* Admin Audit Log & Safe Undo */}
+          <SurfaceCard className="p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl nm-chip-btn flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+                  <History className="w-4 h-4" />
+                </div>
+                <div>
+                  <span className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
+                    Accountability Trail
+                  </span>
+                  <h2 className="text-xl font-black uppercase italic text-slate-900 dark:text-white leading-none">
+                    Admin Audit Log &amp; Safe Undo
+                  </h2>
+                </div>
+              </div>
+              <StatusBadge tone="indigo">{auditLogs.length} Events</StatusBadge>
+            </div>
+
+            {auditLogs.length === 0 ? (
+              <div className="nm-inset rounded-2xl py-10 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                No admin actions recorded yet. Match updates, transfer window toggles, player edits, prize awards, and archives appear here with Safe Undo.
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
+                {auditLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="nm-inset rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <StatusBadge tone={log.undone ? 'slate' : 'indigo'}>
+                          {log.action.replace(/_/g, ' ')}
+                        </StatusBadge>
+                        {log.undone && <StatusBadge tone="amber">UNDONE</StatusBadge>}
+                        <span className="text-[10.5px] font-mono text-slate-400">
+                          {new Date(log.createdAtMs).toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="font-bold text-slate-900 dark:text-white">
+                        {log.summary}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        By {log.actorName}
+                      </div>
+                    </div>
+
+                    {log.canUndo && !log.undone && (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="shrink-0"
+                        onClick={() => undoAdminAuditLog(log.id)}
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Safe Undo
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </SurfaceCard>
+        </div>
+      )}
 
       {subTab === 'engine' && (
         <>

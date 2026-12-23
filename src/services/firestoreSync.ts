@@ -31,7 +31,17 @@ import {
   LeagueRevisions,
   LeagueSubcollectionKey,
 } from '../types/infrastructure';
-import { Club, LeagueState, Match, NewsItem, Player, TransferOffer } from '../types/league';
+import {
+  Club,
+  ClubTransactionRecord,
+  ClubTrophyRecord,
+  LeagueState,
+  Match,
+  NewsItem,
+  Player,
+  SeasonArchiveRecord,
+  TransferOffer,
+} from '../types/league';
 import { createOfficial16Clubs } from '../data/seedData';
 import { getClubBenchIds, STARTING_BUDGET } from '../utils/leagueEngine';
 import {
@@ -330,6 +340,17 @@ function buildClubPayload(uid: string, club: Club) {
     .filter((f): f is 'W' | 'D' | 'L' => f === 'W' || f === 'D' || f === 'L')
     .slice(-BLUEPRINT_LIMITS.MAX_FORM_ENTRIES);
 
+  const safeTrophies: ClubTrophyRecord[] = Array.isArray(club.trophies)
+    ? club.trophies.slice(-20).map((t) => ({
+        id: sanitizeId(t.id),
+        title: truncateString(t.title, 80) || 'Championship',
+        seasonLabel: truncateString(t.seasonLabel, 40) || 'Season 1',
+        competitionType: t.competitionType ? truncateString(t.competitionType, 32) : 'BDFC_LEAGUE',
+        rank: t.rank === 2 ? 2 : t.rank === 3 ? 3 : 1,
+        awardedAtMs: Number(t.awardedAtMs || Date.now()),
+      }))
+    : [];
+
   return {
     ownerId: uid,
     name: truncateString(club.name, BLUEPRINT_LIMITS.CLUB_NAME_MAX) || 'Club',
@@ -356,12 +377,17 @@ function buildClubPayload(uid: string, club: Club) {
     ga: Math.max(0, Math.min(1000, Math.floor(club.ga))),
     points: Math.max(0, Math.min(600, Math.floor(club.points))),
     form: safeForm,
+    trophies: safeTrophies,
   };
 }
 
 function buildPlayerPayload(uid: string, player: Player) {
   const safeNat = player.nationality.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
   const normalizedNat = safeNat.length >= 2 ? safeNat : 'INT';
+  const safePlayerForm = Array.isArray(player.form)
+    ? player.form.filter((f): f is 'W' | 'D' | 'L' => f === 'W' || f === 'D' || f === 'L').slice(-5)
+    : [];
+
   return {
     ownerId: uid,
     name: truncateString(player.name, BLUEPRINT_LIMITS.PLAYER_NAME_MAX) || 'Player',
@@ -378,6 +404,19 @@ function buildPlayerPayload(uid: string, player: Player) {
     fixedPrice: player.fixedPrice != null ? clampMoney(player.fixedPrice) : null,
     goals: Math.max(0, Math.min(500, Math.floor(player.goals))),
     matchesPlayed: Math.max(0, Math.min(500, Math.floor(player.matchesPlayed))),
+    wins: Math.max(0, Math.min(500, Math.floor(player.wins ?? 0))),
+    draws: Math.max(0, Math.min(500, Math.floor(player.draws ?? 0))),
+    losses: Math.max(0, Math.min(500, Math.floor(player.losses ?? 0))),
+    form: safePlayerForm,
+    recentPriceDelta:
+      player.recentPriceDelta != null
+        ? Math.max(-5000, Math.min(5000, roundMoney(player.recentPriceDelta)))
+        : 0,
+    loanFromClubId: player.loanFromClubId ? sanitizeId(player.loanFromClubId) : null,
+    loanReturnMatchday:
+      player.loanReturnMatchday != null
+        ? Math.max(1, Math.min(100, Math.floor(player.loanReturnMatchday)))
+        : null,
     tier: player.tier,
     linkedUid: player.linkedUid ? truncateString(player.linkedUid, 128) : null,
     starRating:
@@ -414,7 +453,13 @@ function buildOfferPayload(uid: string, offer: TransferOffer) {
     playerId: sanitizeId(offer.playerId),
     fromClubId: sanitizeId(offer.fromClubId),
     toClubId: sanitizeId(offer.toClubId),
-    offerAmount: clampMoney(offer.offerAmount),
+    offerAmount: clampMoney(offer.offerAmount, 0, 50000),
+    offerType: offer.offerType || 'CASH',
+    swapPlayerId: offer.swapPlayerId ? sanitizeId(offer.swapPlayerId) : null,
+    loanDurationMatchdays:
+      offer.loanDurationMatchdays != null
+        ? Math.max(1, Math.min(30, Math.floor(offer.loanDurationMatchdays)))
+        : null,
     status: offer.status,
   };
 }
@@ -880,8 +925,10 @@ export async function syncTransferExecution(
   params: {
     clubs: Club[];
     player: Player;
+    extraPlayers?: Player[];
     updatedOffers?: TransferOffer[];
     newsItem?: NewsItem;
+    ledgerEntries?: ClubTransactionRecord[];
     soldAuctionId?: string;
     nextRevisions: LeagueRevisions;
   },
@@ -917,13 +964,19 @@ export async function syncTransferExecution(
     const batch = writeBatch(targetDb);
     clubOps.forEach((op) => op(batch));
 
-    batch.update(doc(targetDb, 'leagues', leagueId, 'players', sanitizeId(params.player.id)), {
-      clubId: params.player.clubId ? sanitizeId(params.player.clubId) : null,
-      listedForSale: Boolean(params.player.listedForSale),
-      askingPrice: params.player.askingPrice != null ? clampMoney(params.player.askingPrice) : null,
-      signingMode: params.player.signingMode || 'OPEN',
-      fixedPrice: params.player.fixedPrice != null ? clampMoney(params.player.fixedPrice) : null,
-      updatedAt: serverTimestamp(),
+    const playersToUpdate = [params.player, ...(params.extraPlayers || [])];
+    playersToUpdate.forEach((p) => {
+      batch.update(doc(targetDb, 'leagues', leagueId, 'players', sanitizeId(p.id)), {
+        clubId: p.clubId ? sanitizeId(p.clubId) : null,
+        marketValue: clampMoney(p.marketValue),
+        listedForSale: Boolean(p.listedForSale),
+        askingPrice: p.askingPrice != null ? clampMoney(p.askingPrice) : null,
+        signingMode: p.signingMode || 'OPEN',
+        fixedPrice: p.fixedPrice != null ? clampMoney(p.fixedPrice) : null,
+        loanFromClubId: p.loanFromClubId ? sanitizeId(p.loanFromClubId) : null,
+        loanReturnMatchday: p.loanReturnMatchday != null ? Math.floor(p.loanReturnMatchday) : null,
+        updatedAt: serverTimestamp(),
+      });
     });
 
     params.updatedOffers?.forEach((offer) => {
@@ -939,6 +992,20 @@ export async function syncTransferExecution(
         createdAt: serverTimestamp(),
       });
     }
+
+    params.ledgerEntries?.forEach((tx) => {
+      batch.set(doc(targetDb, 'leagues', leagueId, 'ledger', sanitizeId(tx.id)), {
+        ownerId: uid,
+        clubId: sanitizeId(tx.clubId),
+        type: tx.type,
+        amount: roundMoney(tx.amount),
+        description: truncateString(tx.description, 160),
+        counterparty: tx.counterparty ? truncateString(tx.counterparty, 60) : null,
+        balanceAfter: Math.max(0, Math.min(100000, roundMoney(tx.balanceAfter))),
+        createdAtMs: Number(tx.createdAtMs || Date.now()),
+        createdAt: serverTimestamp(),
+      });
+    });
 
     if (params.soldAuctionId && targetDb === primaryDb) {
       batch.update(doc(primaryDb, 'auctions', sanitizeId(params.soldAuctionId)), {
@@ -1070,6 +1137,14 @@ export async function syncMatchResult(
           marketValue: clampMoney(player.marketValue),
           goals: player.goals,
           matchesPlayed: player.matchesPlayed,
+          wins: Math.max(0, Math.min(500, Math.floor(player.wins ?? 0))),
+          draws: Math.max(0, Math.min(500, Math.floor(player.draws ?? 0))),
+          losses: Math.max(0, Math.min(500, Math.floor(player.losses ?? 0))),
+          form: Array.isArray(player.form) ? player.form.slice(-5) : [],
+          recentPriceDelta: Math.max(-5000, Math.min(5000, roundMoney(player.recentPriceDelta ?? 0))),
+          winRate: player.winRate != null ? Math.max(0, Math.min(100, Math.floor(player.winRate))) : null,
+          starRating: player.starRating != null ? Math.max(0, Math.min(500, Math.floor(player.starRating))) : null,
+          tier: player.tier,
           updatedAt: serverTimestamp(),
         })
       );
@@ -1109,6 +1184,133 @@ export async function syncMatchResult(
     await commitChunked(targetDb, ops, 200);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `leagues/${leagueId}/matches/${params.match.id}`);
+  }
+}
+
+export async function syncPlayersStatsBatch(
+  uid: string,
+  players: Player[],
+  nextRevisions: LeagueRevisions,
+  targetDb: Firestore = primaryDb
+): Promise<void> {
+  if (players.length === 0) return;
+  const leagueId = getLeagueDocId(uid);
+  try {
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = players.map((player) => (batch) =>
+      batch.update(doc(targetDb, 'leagues', leagueId, 'players', sanitizeId(player.id)), {
+        marketValue: clampMoney(player.marketValue),
+        goals: Math.max(0, Math.min(500, Math.floor(player.goals))),
+        matchesPlayed: Math.max(0, Math.min(500, Math.floor(player.matchesPlayed))),
+        wins: Math.max(0, Math.min(500, Math.floor(player.wins ?? 0))),
+        draws: Math.max(0, Math.min(500, Math.floor(player.draws ?? 0))),
+        losses: Math.max(0, Math.min(500, Math.floor(player.losses ?? 0))),
+        form: Array.isArray(player.form) ? player.form.slice(-5) : [],
+        recentPriceDelta: Math.max(-5000, Math.min(5000, roundMoney(player.recentPriceDelta ?? 0))),
+        winRate: player.winRate != null ? Math.max(0, Math.min(100, Math.floor(player.winRate))) : null,
+        starRating: player.starRating != null ? Math.max(0, Math.min(500, Math.floor(player.starRating))) : null,
+        tier: player.tier,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    ops.push((batch) =>
+      batch.update(doc(targetDb, 'leagues', leagueId), {
+        revisions: nextRevisions,
+        lastClientId: getClientInstanceId(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await commitChunked(targetDb, ops, 200);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `leagues/${leagueId}/players`);
+  }
+}
+
+export async function syncClubRewardsAndTrophies(
+  uid: string,
+  clubs: Club[],
+  ledgerEntries: ClubTransactionRecord[],
+  newsItem: NewsItem | undefined,
+  nextRevisions: LeagueRevisions,
+  targetDb: Firestore = primaryDb
+): Promise<void> {
+  const leagueId = getLeagueDocId(uid);
+  try {
+    const clubOps = await Promise.all(
+      clubs.map((club) =>
+        queueClubUpsert(targetDb, leagueId, uid, club, {
+          budget: Math.max(0, Math.min(100000, roundMoney(club.budget))),
+          trophies: (club.trophies || []).slice(-20),
+          updatedAt: serverTimestamp(),
+        })
+      )
+    );
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [...clubOps];
+    ledgerEntries.forEach((tx) => {
+      ops.push((batch) =>
+        batch.set(doc(targetDb, 'leagues', leagueId, 'ledger', sanitizeId(tx.id)), {
+          ownerId: uid,
+          clubId: sanitizeId(tx.clubId),
+          type: tx.type,
+          amount: roundMoney(tx.amount),
+          description: truncateString(tx.description, 160),
+          counterparty: tx.counterparty ? truncateString(tx.counterparty, 60) : null,
+          balanceAfter: Math.max(0, Math.min(100000, roundMoney(tx.balanceAfter))),
+          createdAtMs: Number(tx.createdAtMs || Date.now()),
+          createdAt: serverTimestamp(),
+        })
+      );
+    });
+    if (newsItem) {
+      ops.push((batch) =>
+        batch.set(doc(targetDb, 'leagues', leagueId, 'news', sanitizeId(newsItem.id)), {
+          ...buildNewsPayload(uid, newsItem),
+          createdAt: serverTimestamp(),
+        })
+      );
+    }
+    ops.push((batch) =>
+      batch.update(doc(targetDb, 'leagues', leagueId), {
+        revisions: nextRevisions,
+        lastClientId: getClientInstanceId(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await commitChunked(targetDb, ops, 200);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `leagues/${leagueId}/clubs`);
+  }
+}
+
+export async function syncSeasonArchive(
+  uid: string,
+  archive: SeasonArchiveRecord,
+  targetDb: Firestore = primaryDb
+): Promise<void> {
+  const leagueId = getLeagueDocId(uid);
+  const archiveId = sanitizeId(archive.id);
+  try {
+    await setDoc(doc(targetDb, 'leagues', leagueId, 'archives', archiveId), {
+      ownerId: uid,
+      id: archiveId,
+      seasonName: truncateString(archive.seasonName, 64),
+      archivedAtMs: archive.archivedAtMs,
+      championClubId: sanitizeId(archive.championClubId),
+      championClubName: truncateString(archive.championClubName, 60),
+      championShortCode: archive.championShortCode.slice(0, 6),
+      championPoints: archive.championPoints,
+      runnerUpClubName: truncateString(archive.runnerUpClubName, 60),
+      thirdPlaceClubName: truncateString(archive.thirdPlaceClubName, 60),
+      goldenBootPlayerName: truncateString(archive.goldenBootPlayerName, 60),
+      goldenBootGoals: archive.goldenBootGoals,
+      mvpPlayerName: truncateString(archive.mvpPlayerName, 60),
+      mvpMarketValue: archive.mvpMarketValue,
+      totalGoals: archive.totalGoals,
+      matchesPlayed: archive.matchesPlayed,
+      topStandings: archive.topStandings.slice(0, 6),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    console.warn('Season archive cloud write notice:', error);
   }
 }
 

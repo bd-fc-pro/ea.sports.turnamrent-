@@ -16,6 +16,8 @@ export type NavTab =
 
 export type SigningMode = 'OPEN' | 'FIXED' | 'AUCTION';
 
+export type TransferOfferType = 'CASH' | 'SWAP' | 'LOAN';
+
 export interface Player {
   id: string;
   name: string;
@@ -32,6 +34,13 @@ export interface Player {
   fixedPrice?: number | null;
   goals: number;
   matchesPlayed: number;
+  wins?: number;
+  draws?: number;
+  losses?: number;
+  form?: FormResult[]; // Most recent up to 5 match results
+  recentPriceDelta?: number; // Last market valuation delta (+/- BDT)
+  loanFromClubId?: string | null; // Origin club if currently on 1-season loan
+  loanReturnMatchday?: number | null; // Auto-return matchday for active loan
   tier: CardTier;
   linkedUid?: string | null;
   starRating?: number | null;
@@ -40,6 +49,16 @@ export interface Player {
 }
 
 export type AuctionStatus = 'ACTIVE' | 'SOLD' | 'CANCELLED';
+
+export interface AuctionBidEntry {
+  clubId: string;
+  clubName: string;
+  clubShort: string;
+  bidderUid: string;
+  amount: number;
+  atMs: number;
+  wasAntiSnipe?: boolean;
+}
 
 export interface PlayerAuctionRecord {
   id: string;
@@ -52,17 +71,30 @@ export interface PlayerAuctionRecord {
   startingPrice: number;
   currentBid: number;
   minIncrement: number;
+  buyNowPrice?: number | null;
   highestBidderClubId?: string | null;
   highestBidderClubName?: string | null;
   highestBidderClubShort?: string | null;
   highestBidderUid?: string | null;
   bidCount: number;
+  bidHistory?: AuctionBidEntry[];
+  antiSnipeCount?: number;
   status: AuctionStatus;
   postedByUid: string;
   postedByName: string;
   endsAtLabel?: string | null;
+  endsAtMs?: number | null;
   isSandbox?: boolean;
   createdAtMs: number;
+}
+
+export interface ClubTrophyRecord {
+  id: string;
+  title: string;
+  seasonLabel: string;
+  competitionType?: string;
+  rank: 1 | 2 | 3;
+  awardedAtMs: number;
 }
 
 export interface Club {
@@ -91,6 +123,7 @@ export interface Club {
   ga: number;
   points: number;
   form: FormResult[]; // Most recent up to 5 results (oldest -> newest)
+  trophies?: ClubTrophyRecord[];
 }
 
 export interface GoalEvent {
@@ -120,9 +153,88 @@ export interface TransferOffer {
   playerId: string;
   fromClubId: string;
   toClubId: string;
-  offerAmount: number; // In $ millions
+  offerAmount: number; // In BDT Taka
+  offerType?: TransferOfferType; // Default 'CASH'; supports 'SWAP' (Player + Cash) & 'LOAN'
+  swapPlayerId?: string | null; // Offered player in SWAP deal
+  loanDurationMatchdays?: number | null; // Loan duration in matchdays (e.g. 5)
   status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
   createdAt: string;
+}
+
+export type ClubTransactionType =
+  | 'TRANSFER_IN'
+  | 'TRANSFER_OUT'
+  | 'AUCTION_WIN'
+  | 'AUCTION_SALE'
+  | 'FREE_AGENT_SIGN'
+  | 'QUICK_RELEASE'
+  | 'LOAN_FEE'
+  | 'MATCH_PRIZE'
+  | 'TOURNAMENT_PRIZE';
+
+export interface ClubTransactionRecord {
+  id: string;
+  clubId: string;
+  type: ClubTransactionType;
+  amount: number; // Positive = credit (+৳), Negative = debit (-৳)
+  description: string;
+  counterparty?: string | null;
+  balanceAfter: number;
+  createdAtMs: number;
+}
+
+export interface SeasonArchiveRecord {
+  id: string;
+  seasonName: string;
+  archivedAtMs: number;
+  championClubId: string;
+  championClubName: string;
+  championShortCode: string;
+  championPoints: number;
+  runnerUpClubName: string;
+  thirdPlaceClubName: string;
+  goldenBootPlayerName: string;
+  goldenBootGoals: number;
+  mvpPlayerName: string;
+  mvpMarketValue: number;
+  totalGoals: number;
+  matchesPlayed: number;
+  topStandings: Array<{
+    clubId: string;
+    clubName: string;
+    shortCode: string;
+    played: number;
+    won: number;
+    drawn: number;
+    lost: number;
+    gd: number;
+    points: number;
+  }>;
+}
+
+export type AdminAuditAction =
+  | 'TRANSFER_WINDOW'
+  | 'MATCH_RECORDED'
+  | 'PLAYER_ADDED'
+  | 'AUCTION_POSTED'
+  | 'AUCTION_CLOSED'
+  | 'TOURNAMENT_PRIZES'
+  | 'SEASON_ARCHIVED'
+  | 'STATS_SYNCED'
+  | 'LEAGUE_RESET'
+  | 'LOANS_RETURNED'
+  | 'UNDO_APPLIED';
+
+export interface AdminAuditLogRecord {
+  id: string;
+  action: AdminAuditAction;
+  actorUid: string;
+  actorName: string;
+  summary: string;
+  createdAtMs: number;
+  canUndo?: boolean;
+  undone?: boolean;
+  snapshotJson?: string | null;
 }
 
 export interface NewsItem {
@@ -144,6 +256,8 @@ export interface LeagueState {
   matches: Match[];
   offers: TransferOffer[];
   news: NewsItem[];
+  ledger?: ClubTransactionRecord[];
+  archives?: SeasonArchiveRecord[];
 }
 
 export interface MatchImpactSummary {

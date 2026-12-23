@@ -1,22 +1,26 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowUpDown,
   Award,
   CheckCircle2,
+  Clock,
   Gavel,
+  History,
   Lock,
   Plus,
+  Repeat,
   Search,
   Send,
   Tag,
   UserPlus,
   XCircle,
+  Zap,
 } from 'lucide-react';
-import { NavTab, Player } from '../types/league';
+import { NavTab, Player, TransferOfferType } from '../types/league';
 import { DEMO_PLAYER_IDS } from '../data/seedData';
 import { useLeague } from '../context/LeagueContext';
-import { formatMoney, getClubSquadCount, MAX_SQUAD_SIZE } from '../utils/leagueEngine';
+import { formatMoney, getClubRosterIds, getClubSquadCount, MAX_SQUAD_SIZE } from '../utils/leagueEngine';
 import { PlayerCard } from '../components/PlayerCard';
 import { ClubCrest } from '../components/ClubCrest';
 import { Button, ModalShell, StatusBadge, SurfaceCard } from '../components/ui/Primitives';
@@ -27,6 +31,23 @@ interface TransferMarketViewProps {
 
 type StatusFilter = 'ALL' | 'FIXED' | 'AUCTIONS' | 'FREE_AGENTS' | 'LISTED';
 type SortMode = 'VALUE_DESC' | 'OVR_DESC';
+
+function formatCountdown(endsAtMs: number | null | undefined, nowMs: number): {
+  label: string;
+  ended: boolean;
+  urgent: boolean;
+} {
+  if (!endsAtMs) return { label: 'Open Round', ended: false, urgent: false };
+  const diff = endsAtMs - nowMs;
+  if (diff <= 0) return { label: 'ENDED · READY TO SETTLE', ended: true, urgent: false };
+  const totalSec = Math.ceil(diff / 1000);
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const label = hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+  return { label, ended: false, urgent: totalSec <= 45 };
+}
 
 export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
   const {
@@ -43,7 +64,10 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
     loadPastAuctions,
     postPlayerAuction,
     placeAuctionBid,
+    buyNowAuction,
     closePlayerAuction,
+    getLockedAuctionBudget,
+    getAvailableBudget,
     sendTransferOffer,
     loadDemoPlayers,
   } = useLeague();
@@ -57,6 +81,9 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
 
   const [selectedPlayer, setSelectedPlayer] = useState<Player | null>(null);
   const [offerAmount, setOfferAmount] = useState<string>('');
+  const [offerType, setOfferType] = useState<TransferOfferType>('CASH');
+  const [swapPlayerId, setSwapPlayerId] = useState<string>('');
+  const [loanDurationMatchdays, setLoanDurationMatchdays] = useState<number>(5);
   const [modalError, setModalError] = useState<string | null>(null);
 
   // Admin Live Auction creation state
@@ -72,11 +99,21 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
   const [auctionPlayerId, setAuctionPlayerId] = useState<string>('');
   const [auctionStartPrice, setAuctionStartPrice] = useState<string>('400');
   const [auctionMinInc, setAuctionMinInc] = useState<string>('50');
+  const [auctionDurationMin, setAuctionDurationMin] = useState<number>(30);
+  const [auctionBuyNow, setAuctionBuyNow] = useState<string>('');
   const [auctionTimerLabel, setAuctionTimerLabel] = useState<string>('Live Round #1');
   const [bidDraftByAuction, setBidDraftByAuction] = useState<Record<string, string>>({});
+  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const squadCount = getClubSquadCount(userClub);
   const squadFull = squadCount >= MAX_SQUAD_SIZE;
+  const lockedEscrow = getLockedAuctionBudget(userClub.id);
+  const availableBudget = getAvailableBudget(userClub.id);
+  const userClubRosterPlayers = useMemo(() => {
+    const ids = new Set(getClubRosterIds(userClub));
+    return state.players.filter((p) => ids.has(p.id) && !p.loanFromClubId);
+  }, [state.players, userClub]);
   const fixedSignedPlayer = userClub.fixedPricePlayerId
     ? state.players.find((p) => p.id === userClub.fixedPricePlayerId) || null
     : null;
@@ -86,6 +123,12 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
     () => auctions.filter((a) => a.status === 'ACTIVE'),
     [auctions]
   );
+
+  useEffect(() => {
+    if (statusFilter !== 'AUCTIONS' || activeAuctions.length === 0) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [activeAuctions.length, statusFilter]);
   const completedAuctions = useMemo(() => {
     const localPast = auctions.filter((a) => a.status !== 'ACTIVE');
     const mergedMap = new Map<string, (typeof auctions)[number]>();
@@ -129,6 +172,9 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
       return;
     }
     setSelectedPlayer(player);
+    setOfferType('CASH');
+    setSwapPlayerId(userClubRosterPlayers[0]?.id || '');
+    setLoanDurationMatchdays(5);
     setModalError(null);
     const suggested =
       player.clubId === null && player.signingMode === 'FIXED' && player.fixedPrice
@@ -159,12 +205,25 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
     }
 
     const parsed = parseFloat(offerAmount);
-    if (Number.isNaN(parsed) || parsed < 1) {
-      setModalError('Enter a valid transfer offer of at least ৳1.');
+    const safeCash = Number.isNaN(parsed) ? 0 : parsed;
+    if (offerType === 'CASH' && safeCash < 1) {
+      setModalError('Enter a valid cash transfer offer of at least ৳1.');
+      return;
+    }
+    if (offerType === 'SWAP' && !swapPlayerId) {
+      setModalError('Select a player from your squad to include in the swap deal.');
+      return;
+    }
+    if (safeCash < 0) {
+      setModalError('Cash amount cannot be negative.');
       return;
     }
 
-    const res = sendTransferOffer(selectedPlayer.id, parsed);
+    const res = sendTransferOffer(selectedPlayer.id, safeCash, {
+      offerType,
+      swapPlayerId: offerType === 'SWAP' ? swapPlayerId : null,
+      loanDurationMatchdays: offerType === 'LOAN' ? loanDurationMatchdays : null,
+    });
     if (res.ok) {
       closeModal();
     } else {
@@ -176,14 +235,18 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
     e.preventDefault();
     const targetId = auctionPlayerId || freeAgentsForAuction[0]?.id;
     if (!targetId) return;
+    const parsedBuyNow = auctionBuyNow.trim() ? Number(auctionBuyNow) : null;
     const res = await postPlayerAuction({
       playerId: targetId,
       startingPrice: Math.max(50, Number(auctionStartPrice) || 400),
       minIncrement: Math.max(10, Number(auctionMinInc) || 50),
-      endsAtLabel: auctionTimerLabel.trim() || 'Live Round',
+      durationMinutes: auctionDurationMin,
+      buyNowPrice: parsedBuyNow && parsedBuyNow > 0 ? parsedBuyNow : null,
+      endsAtLabel: auctionTimerLabel.trim() || `${auctionDurationMin}m Live Round`,
     });
     if (res.ok) {
       setAuctionPlayerId('');
+      setAuctionBuyNow('');
     }
   };
 
@@ -217,15 +280,28 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
           </p>
         </div>
 
-        <SurfaceCard className="px-5 py-3.5 rounded-[1.75rem] flex flex-wrap items-center gap-5 self-start lg:self-auto">
+        <SurfaceCard className="px-5 py-3.5 rounded-[1.75rem] flex flex-wrap items-center gap-4 sm:gap-5 self-start lg:self-auto">
           <div>
             <span className="text-[9.5px] font-black uppercase tracking-widest text-slate-400 block">
-              {userClub.shortCode} Budget
+              {userClub.shortCode} Available
             </span>
             <span className="font-mono text-base font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
-              {formatMoney(userClub.budget)}
+              {formatMoney(availableBudget)}
             </span>
           </div>
+          {lockedEscrow > 0 && (
+            <>
+              <div className="h-8 w-px bg-slate-300/70 dark:bg-white/12" />
+              <div>
+                <span className="text-[9.5px] font-black uppercase tracking-widest text-amber-500 block">
+                  Locked Escrow
+                </span>
+                <span className="font-mono text-sm font-black text-amber-600 dark:text-amber-300 tabular-nums">
+                  {formatMoney(lockedEscrow)}
+                </span>
+              </div>
+            </>
+          )}
           <div className="h-8 w-px bg-slate-300/70 dark:bg-white/12" />
           <div>
             <span className="text-[9.5px] font-black uppercase tracking-widest text-slate-400 block">
@@ -394,7 +470,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                   No unassigned Free Agents available to auction. Add players in Control Panel or Free Agent Pool first.
                 </p>
               ) : (
-                <form onSubmit={handlePostAuction} className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
+                <form onSubmit={handlePostAuction} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
                   <div className="sm:col-span-2 space-y-1">
                     <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
                       Select Player
@@ -439,20 +515,43 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                       className="w-full h-11 px-3 rounded-2xl nm-input font-mono text-xs font-bold"
                     />
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                      Buy Now (Opt ৳)
+                    </label>
                     <input
-                      type="text"
-                      maxLength={35}
-                      value={auctionTimerLabel}
-                      onChange={(e) => setAuctionTimerLabel(e.target.value)}
-                      aria-label="Auction round label"
-                      placeholder="Round #1"
-                      className="w-24 h-11 px-2.5 rounded-2xl nm-input text-[11px] font-bold"
+                      type="number"
+                      min={100}
+                      max={50000}
+                      step={50}
+                      value={auctionBuyNow}
+                      onChange={(e) => setAuctionBuyNow(e.target.value)}
+                      placeholder="Optional"
+                      className="w-full h-11 px-3 rounded-2xl nm-input font-mono text-xs font-bold"
                     />
-                    <Button type="submit" size="sm" variant="primary" className="flex-1">
-                      <Plus className="w-3.5 h-3.5" />
-                      Post
-                    </Button>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                      Timer & Post
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={auctionDurationMin}
+                        onChange={(e) => setAuctionDurationMin(Number(e.target.value))}
+                        aria-label="Auction duration"
+                        className="w-20 h-11 px-2 rounded-2xl nm-input text-[11px] font-bold cursor-pointer"
+                      >
+                        <option value={5}>5m</option>
+                        <option value={15}>15m</option>
+                        <option value={30}>30m</option>
+                        <option value={60}>1h</option>
+                        <option value={120}>2h</option>
+                      </select>
+                      <Button type="submit" size="sm" variant="primary" className="flex-1 h-11">
+                        <Plus className="w-3.5 h-3.5" />
+                        Post
+                      </Button>
+                    </div>
                   </div>
                 </form>
               )}
@@ -467,7 +566,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                 No Active Player Auctions Right Now
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                Admins can post any Free Agent to Live Auction above so the 16 Club Managers can bid competitively using their club budgets.
+                Admins can post any Free Agent to Live Auction above with countdown timers, 30s anti-sniping, and Buy Now options.
               </p>
             </SurfaceCard>
           ) : (
@@ -477,7 +576,18 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                   auc.bidCount === 0 ? auc.startingPrice : auc.currentBid + auc.minIncrement;
                 const bidVal = Number(bidDraftByAuction[auc.id] ?? nextMinBid);
                 const isUserLeading = auc.highestBidderClubId === userClub.id;
-                const canAffordNext = userClub.budget >= nextMinBid && !squadFull;
+                const effectiveAvail = getAvailableBudget(userClub.id, auc.id);
+                const countdown = formatCountdown(auc.endsAtMs, nowMs);
+                const canAffordNext = effectiveAvail >= nextMinBid && !squadFull && !countdown.ended;
+                const canBuyNow = Boolean(
+                  auc.buyNowPrice &&
+                    auc.buyNowPrice > 0 &&
+                    effectiveAvail >= auc.buyNowPrice &&
+                    !squadFull &&
+                    !countdown.ended
+                );
+                const historyEntries = auc.bidHistory || [];
+                const historyOpen = expandedHistoryId === auc.id;
 
                 return (
                   <SurfaceCard key={auc.id} className="p-5 sm:p-6 space-y-4">
@@ -489,9 +599,14 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <StatusBadge tone="amber">LIVE AUCTION</StatusBadge>
-                            {auc.endsAtLabel && (
-                              <StatusBadge tone="slate">{auc.endsAtLabel}</StatusBadge>
+                            <StatusBadge tone={countdown.ended ? 'rose' : countdown.urgent ? 'amber' : 'emerald'}>
+                              <Clock className="w-3 h-3" />
+                              {countdown.label}
+                            </StatusBadge>
+                            {(auc.antiSnipeCount || 0) > 0 && (
+                              <StatusBadge tone="violet">
+                                +30s Anti-Snipe ×{auc.antiSnipeCount}
+                              </StatusBadge>
                             )}
                           </div>
                           <h3 className="text-lg font-black uppercase italic text-slate-900 dark:text-white truncate mt-1">
@@ -510,6 +625,11 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                         <div className="font-mono text-xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
                           {formatMoney(auc.currentBid)}
                         </div>
+                        {auc.buyNowPrice && (
+                          <div className="font-mono text-[10px] font-black text-amber-600 dark:text-amber-300 tabular-nums">
+                            Buy Now: {formatMoney(auc.buyNowPrice)}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -534,7 +654,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                       )}
                     </div>
 
-                    {canManageClubOps && state.transferWindowOpen && (
+                    {canManageClubOps && state.transferWindowOpen && !countdown.ended && (
                       <div className="flex flex-wrap items-center gap-2">
                         <input
                           type="number"
@@ -567,6 +687,53 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                         >
                           Quick +{formatMoney(auc.bidCount === 0 ? 0 : auc.minIncrement)}
                         </Button>
+                        {auc.buyNowPrice && (
+                          <Button
+                            size="xs"
+                            variant="premium"
+                            disabled={!canBuyNow}
+                            onClick={() => buyNowAuction(auc.id)}
+                          >
+                            <Zap className="w-3 h-3" />
+                            Buy Now {formatMoney(auc.buyNowPrice)}
+                          </Button>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Expandable Bid History */}
+                    {historyEntries.length > 0 && (
+                      <div className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedHistoryId(historyOpen ? null : auc.id)}
+                          className="inline-flex items-center gap-1.5 text-[10.5px] font-black uppercase tracking-wider text-indigo-600 dark:text-[#ff7a45] cursor-pointer"
+                        >
+                          <History className="w-3.5 h-3.5" />
+                          {historyOpen ? 'Hide' : 'View'} Bid History ({historyEntries.length})
+                        </button>
+                        {historyOpen && (
+                          <div className="nm-inset rounded-xl p-2.5 max-h-36 overflow-y-auto space-y-1.5">
+                            {historyEntries.slice(0, 12).map((entry, idx) => (
+                              <div
+                                key={`${entry.clubId}-${entry.atMs}-${idx}`}
+                                className="flex items-center justify-between gap-2 text-[11px]"
+                              >
+                                <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                                  {entry.clubShort} · {entry.clubName}
+                                  {entry.wasAntiSnipe && (
+                                    <span className="ml-1 text-[9px] font-black uppercase text-violet-500">
+                                      +30s
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="font-mono font-black text-emerald-600 dark:text-emerald-400 tabular-nums shrink-0">
+                                  {formatMoney(entry.amount)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -848,50 +1015,137 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-slate-500 dark:text-slate-400 font-semibold">
-                  Available Budget
+                  Available Budget {lockedEscrow > 0 ? `(Locked: ${formatMoney(lockedEscrow)})` : ''}
                 </span>
                 <span className="font-mono font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                  {formatMoney(userClub.budget)}
+                  {formatMoney(availableBudget)}
                 </span>
               </div>
             </div>
 
             {/* Transfer Bid Input or Post-Signing Budget */}
             {selectedPlayer.clubId !== null ? (
-              <div className="space-y-2">
-                <label
-                  htmlFor="offer-amount-input"
-                  className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400"
-                >
-                  Your Transfer Bid (৳ BDT)
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    id="offer-amount-input"
-                    type="number"
-                    step="50"
-                    min="50"
-                    max={userClub.budget}
-                    value={offerAmount}
-                    onChange={(e) => setOfferAmount(e.target.value)}
-                    className="flex-1 h-14 px-4 rounded-2xl nm-input font-mono text-base font-black tabular-nums"
-                  />
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => setOfferAmount(String(Math.round(selectedPlayer.marketValue)))}
+              <div className="space-y-3.5">
+                {/* Offer Type Selector: Cash / Swap / Loan */}
+                <div className="nm-inset rounded-2xl p-1 grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'CASH', label: 'Cash Bid' },
+                      { id: 'SWAP', label: 'Swap Deal' },
+                      { id: 'LOAN', label: 'Loan Deal' },
+                    ] as const
+                  ).map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => {
+                        setOfferType(mode.id);
+                        if (mode.id === 'SWAP') setOfferAmount('0');
+                        if (mode.id === 'LOAN')
+                          setOfferAmount(String(Math.round(selectedPlayer.marketValue * 0.25)));
+                        if (mode.id === 'CASH')
+                          setOfferAmount(
+                            String(
+                              Math.round(
+                                selectedPlayer.listedForSale && selectedPlayer.askingPrice
+                                  ? selectedPlayer.askingPrice
+                                  : selectedPlayer.marketValue
+                              )
+                            )
+                          );
+                      }}
+                      className={`py-2 rounded-xl text-[10px] font-black uppercase tracking-wider cursor-pointer transition-all ${
+                        offerType === mode.id
+                          ? 'bg-gradient-to-r from-indigo-600 to-violet-600 dark:from-[#ff7a45] dark:to-[#ec4899] text-white shadow-sm'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
+                </div>
+
+                {offerType === 'SWAP' && (
+                  <div className="space-y-1.5">
+                    <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                      <Repeat className="w-3 h-3 inline mr-1" />
+                      Player Offered in Exchange
+                    </label>
+                    <select
+                      value={swapPlayerId}
+                      onChange={(e) => setSwapPlayerId(e.target.value)}
+                      className="w-full h-11 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
+                    >
+                      {userClubRosterPlayers.length === 0 ? (
+                        <option value="">No eligible squad players</option>
+                      ) : (
+                        userClubRosterPlayers.map((sp) => (
+                          <option key={sp.id} value={sp.id}>
+                            {sp.name} ({sp.ovr} OVR · {formatMoney(sp.marketValue)})
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+                )}
+
+                {offerType === 'LOAN' && (
+                  <div className="space-y-1.5">
+                    <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                      Loan Duration
+                    </label>
+                    <select
+                      value={loanDurationMatchdays}
+                      onChange={(e) => setLoanDurationMatchdays(Number(e.target.value))}
+                      className="w-full h-11 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
+                    >
+                      <option value={3}>Short Loan · 3 Matchdays</option>
+                      <option value={5}>Standard Loan · 5 Matchdays</option>
+                      <option value={8}>Half-Season Loan · 8 Matchdays</option>
+                      <option value={15}>Full-Season Loan · 15 Matchdays</option>
+                    </select>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <label
+                    htmlFor="offer-amount-input"
+                    className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400"
                   >
-                    Val
-                  </Button>
-                  {selectedPlayer.askingPrice && (
+                    {offerType === 'SWAP'
+                      ? 'Additional Cash Adjustment (৳ BDT, 0 for Straight Swap)'
+                      : offerType === 'LOAN'
+                      ? 'Loan Fee (৳ BDT)'
+                      : 'Your Transfer Bid (৳ BDT)'}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="offer-amount-input"
+                      type="number"
+                      step="50"
+                      min={offerType === 'CASH' ? '50' : '0'}
+                      max={availableBudget}
+                      value={offerAmount}
+                      onChange={(e) => setOfferAmount(e.target.value)}
+                      className="flex-1 h-14 px-4 rounded-2xl nm-input font-mono text-base font-black tabular-nums"
+                    />
                     <Button
                       size="sm"
-                      variant="premium"
-                      onClick={() => setOfferAmount(String(Math.round(selectedPlayer.askingPrice!)))}
+                      variant="secondary"
+                      onClick={() => setOfferAmount(String(Math.round(selectedPlayer.marketValue)))}
                     >
-                      Ask
+                      Val
                     </Button>
-                  )}
+                    {selectedPlayer.askingPrice && (
+                      <Button
+                        size="sm"
+                        variant="premium"
+                        onClick={() => setOfferAmount(String(Math.round(selectedPlayer.askingPrice!)))}
+                      >
+                        Ask
+                      </Button>
+                    )}
+                  </div>
                 </div>
               </div>
             ) : (
@@ -900,13 +1154,13 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                   Budget After Signing
                 </span>
                 <span className="font-mono font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
-                  {formatMoney(userClub.budget - selectedSigningFee)}
+                  {formatMoney(availableBudget - selectedSigningFee)}
                 </span>
               </div>
             )}
 
             {/* Validation Error / Cap Warning */}
-            {(modalError || squadFull || blockedByFixedLimit) && (
+            {(modalError || (squadFull && offerType !== 'SWAP') || blockedByFixedLimit) && (
               <div className="rounded-2xl border border-rose-400/40 bg-rose-500/10 p-3.5 text-xs text-rose-700 dark:text-rose-200 space-y-2">
                 <div className="flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
@@ -914,10 +1168,10 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                     {modalError ||
                       (blockedByFixedLimit
                         ? `${userClub.name} already used its 1 Fixed-Price signing slot (${fixedSignedPlayer?.name || '1/1'}). Use Live Auctions or Transfer Bids.`
-                        : `Your club already has ${MAX_SQUAD_SIZE}/${MAX_SQUAD_SIZE} players. Sell or Quick Release a player in Club before signing another.`)}
+                        : `Your club already has ${MAX_SQUAD_SIZE}/${MAX_SQUAD_SIZE} players. Use a Swap Deal, accept an incoming bid, or Quick Release a player.`)}
                   </span>
                 </div>
-                {squadFull && (
+                {squadFull && offerType !== 'SWAP' && (
                   <button
                     type="button"
                     onClick={() => {
@@ -939,13 +1193,21 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
               <Button
                 size="sm"
                 variant="primary"
-                disabled={squadFull || blockedByFixedLimit || !state.transferWindowOpen}
+                disabled={
+                  (squadFull && offerType !== 'SWAP') ||
+                  blockedByFixedLimit ||
+                  !state.transferWindowOpen
+                }
                 onClick={handleConfirmAction}
               >
                 <CheckCircle2 className="w-4 h-4" />
                 {selectedPlayer.clubId === null
                   ? `Sign · ${formatMoney(selectedSigningFee)}`
-                  : 'Send Offer'}
+                  : offerType === 'SWAP'
+                  ? 'Send Swap Offer'
+                  : offerType === 'LOAN'
+                  ? 'Send Loan Offer'
+                  : 'Send Cash Offer'}
               </Button>
             </div>
           </div>

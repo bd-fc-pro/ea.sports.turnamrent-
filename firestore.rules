@@ -277,7 +277,7 @@ service cloud.firestore {
           'ownerId', 'name', 'shortCode', 'city', 'managerName', 'accentColor',
           'budget', 'activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'fixedPricePlayerId',
           'ownerUid', 'captainUid', 'captainMode', 'shardId', 'databaseProjectId',
-          'played', 'won', 'drawn', 'lost', 'gf', 'ga', 'points', 'form',
+          'played', 'won', 'drawn', 'lost', 'gf', 'ga', 'points', 'form', 'trophies',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
@@ -317,6 +317,11 @@ service cloud.firestore {
         data.ga is int && data.ga >= 0 && data.ga <= 1000 &&
         data.points is int && data.points >= 0 && data.points <= 600 &&
         data.form is list && data.form.size() <= 5 && data.form.hasOnly(['W', 'D', 'L']) &&
+        (!('trophies' in data) || (
+          data.trophies is list &&
+          data.trophies.size() <= 20 &&
+          (data.trophies.size() == 0 || data.trophies[0] is map)
+        )) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -331,7 +336,9 @@ service cloud.firestore {
           'ownerId', 'name', 'shortName', 'ovr', 'position', 'nationality',
           'clubId', 'baseValue', 'marketValue', 'listedForSale', 'askingPrice',
           'signingMode', 'fixedPrice',
-          'goals', 'matchesPlayed', 'tier', 'linkedUid', 'starRating', 'winRate', 'photoUrl', 'createdAt', 'updatedAt'
+          'goals', 'matchesPlayed', 'wins', 'draws', 'losses', 'form', 'recentPriceDelta',
+          'loanFromClubId', 'loanReturnMatchday',
+          'tier', 'linkedUid', 'starRating', 'winRate', 'photoUrl', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
@@ -348,6 +355,13 @@ service cloud.firestore {
         (!('fixedPrice' in data) || data.fixedPrice == null || (data.fixedPrice is number && data.fixedPrice >= 0.5 && data.fixedPrice <= 50000)) &&
         data.goals is int && data.goals >= 0 && data.goals <= 500 &&
         data.matchesPlayed is int && data.matchesPlayed >= 0 && data.matchesPlayed <= 500 &&
+        (!('wins' in data) || data.wins == null || (data.wins is int && data.wins >= 0 && data.wins <= 500)) &&
+        (!('draws' in data) || data.draws == null || (data.draws is int && data.draws >= 0 && data.draws <= 500)) &&
+        (!('losses' in data) || data.losses == null || (data.losses is int && data.losses >= 0 && data.losses <= 500)) &&
+        (!('form' in data) || (data.form is list && data.form.size() <= 5 && data.form.hasOnly(['W', 'D', 'L']))) &&
+        (!('recentPriceDelta' in data) || data.recentPriceDelta == null || (data.recentPriceDelta is number && data.recentPriceDelta >= -5000 && data.recentPriceDelta <= 5000)) &&
+        (!('loanFromClubId' in data) || isOptionalShortId(data.loanFromClubId)) &&
+        (!('loanReturnMatchday' in data) || data.loanReturnMatchday == null || (data.loanReturnMatchday is int && data.loanReturnMatchday >= 1 && data.loanReturnMatchday <= 100)) &&
         data.tier in ['ICON', 'TOTY', 'PRO'] &&
         (!('linkedUid' in data) || isOptionalString(data.linkedUid, 128)) &&
         (!('starRating' in data) || data.starRating == null || (data.starRating is int && data.starRating >= 0 && data.starRating <= 500)) &&
@@ -388,14 +402,19 @@ service cloud.firestore {
           'ownerId', 'playerId', 'fromClubId', 'toClubId', 'offerAmount', 'status', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'ownerId', 'playerId', 'fromClubId', 'toClubId', 'offerAmount', 'status', 'createdAt', 'updatedAt'
+          'ownerId', 'playerId', 'fromClubId', 'toClubId', 'offerAmount',
+          'offerType', 'swapPlayerId', 'loanDurationMatchdays',
+          'status', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
         isValidShortId(data.playerId) &&
         isValidShortId(data.fromClubId) &&
         isValidShortId(data.toClubId) &&
         data.fromClubId != data.toClubId &&
-        data.offerAmount is number && data.offerAmount >= 0.5 && data.offerAmount <= 50000 &&
+        data.offerAmount is number && data.offerAmount >= 0 && data.offerAmount <= 50000 &&
+        (!('offerType' in data) || data.offerType == null || data.offerType in ['CASH', 'SWAP', 'LOAN']) &&
+        (!('swapPlayerId' in data) || isOptionalShortId(data.swapPlayerId)) &&
+        (!('loanDurationMatchdays' in data) || data.loanDurationMatchdays == null || (data.loanDurationMatchdays is int && data.loanDurationMatchdays >= 1 && data.loanDurationMatchdays <= 30)) &&
         data.status in ['PENDING', 'ACCEPTED', 'REJECTED'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -426,7 +445,7 @@ service cloud.firestore {
           'resultUploadAuthority', 'rules',
           'messengerLink', 'whatsappLink', 'discordLink', 'telegramLink', 'otherSocialLink', 'supportNotice',
           'registeredCount', 'groupsInitialized', 'knockoutInitialized',
-          'championUid', 'championName', 'createdAt', 'updatedAt'
+          'championUid', 'championName', 'prizesDistributed', 'prizeAmountNumeric', 'createdAt', 'updatedAt'
         ]) &&
         data.id == tournamentId && isValidId(data.id) &&
         data.shortCode is string && data.shortCode.size() >= 4 && data.shortCode.size() <= 16 && data.shortCode.matches('^[A-Z0-9\\-]+$') &&
@@ -462,6 +481,8 @@ service cloud.firestore {
         data.knockoutInitialized is bool &&
         (!('championUid' in data) || isOptionalString(data.championUid, 128)) &&
         (!('championName' in data) || isOptionalString(data.championName, 60)) &&
+        (!('prizesDistributed' in data) || data.prizesDistributed is bool) &&
+        (!('prizeAmountNumeric' in data) || data.prizeAmountNumeric == null || (data.prizeAmountNumeric is number && data.prizeAmountNumeric >= 0 && data.prizeAmountNumeric <= 1000000)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -653,10 +674,10 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'playerId', 'playerName', 'playerOvr', 'playerPosition', 'playerTier',
-          'playerPhotoUrl', 'startingPrice', 'currentBid', 'minIncrement',
+          'playerPhotoUrl', 'startingPrice', 'currentBid', 'minIncrement', 'buyNowPrice',
           'highestBidderClubId', 'highestBidderClubName', 'highestBidderClubShort', 'highestBidderUid',
-          'bidCount', 'status', 'postedByUid', 'postedByName', 'endsAtLabel',
-          'createdAt', 'updatedAt'
+          'bidCount', 'bidHistory', 'antiSnipeCount', 'status', 'postedByUid', 'postedByName',
+          'endsAtLabel', 'endsAtMs', 'createdAt', 'updatedAt'
         ]) &&
         data.id == auctionId && isValidId(data.id) &&
         isValidShortId(data.playerId) &&
@@ -668,15 +689,23 @@ service cloud.firestore {
         data.startingPrice is number && data.startingPrice >= 1 && data.startingPrice <= 50000 &&
         data.currentBid is number && data.currentBid >= data.startingPrice && data.currentBid <= 50000 &&
         data.minIncrement is number && data.minIncrement >= 1 && data.minIncrement <= 5000 &&
+        (!('buyNowPrice' in data) || data.buyNowPrice == null || (data.buyNowPrice is number && data.buyNowPrice >= data.startingPrice && data.buyNowPrice <= 50000)) &&
         (!('highestBidderClubId' in data) || isOptionalShortId(data.highestBidderClubId)) &&
         (!('highestBidderClubName' in data) || isOptionalString(data.highestBidderClubName, 60)) &&
         (!('highestBidderClubShort' in data) || isOptionalString(data.highestBidderClubShort, 4)) &&
         (!('highestBidderUid' in data) || isOptionalString(data.highestBidderUid, 128)) &&
         data.bidCount is int && data.bidCount >= 0 && data.bidCount <= 10000 &&
+        (!('bidHistory' in data) || (
+          data.bidHistory is list &&
+          data.bidHistory.size() <= 20 &&
+          (data.bidHistory.size() == 0 || data.bidHistory[0] is map)
+        )) &&
+        (!('antiSnipeCount' in data) || (data.antiSnipeCount is int && data.antiSnipeCount >= 0 && data.antiSnipeCount <= 500)) &&
         data.status in ['ACTIVE', 'SOLD', 'CANCELLED'] &&
         isValidId(data.postedByUid) &&
         data.postedByName is string && data.postedByName.size() >= 1 && data.postedByName.size() <= 60 &&
         (!('endsAtLabel' in data) || isOptionalString(data.endsAtLabel, 40)) &&
+        (!('endsAtMs' in data) || data.endsAtMs == null || (data.endsAtMs is int && data.endsAtMs >= 0)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -687,7 +716,7 @@ service cloud.firestore {
         data.id == notifId && isValidId(data.id) &&
         isValidId(data.recipientUid) &&
         isValidId(data.senderUid) &&
-        data.type in ['MATCH_ASSIGNED', 'SCORE_REPORTED', 'DISPUTE', 'TOURNAMENT_JOIN', 'RESULT_CONFIRMED', 'SYSTEM'] &&
+        data.type in ['MATCH_ASSIGNED', 'SCORE_REPORTED', 'DISPUTE', 'TOURNAMENT_JOIN', 'RESULT_CONFIRMED', 'SYSTEM', 'AUCTION_OUTBID', 'TRANSFER_OFFER', 'PRIZE_AWARDED'] &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
         data.message is string && data.message.size() >= 1 && data.message.size() <= 260 &&
         (!('tournamentId' in data) || isOptionalString(data.tournamentId, 128)) &&
@@ -707,6 +736,80 @@ service cloud.firestore {
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
         data.active is bool &&
         data.createdAt is timestamp;
+    }
+
+    function isValidLedgerTx(data) {
+      return data.keys().hasAll([
+          'ownerId', 'clubId', 'type', 'amount', 'description', 'balanceAfter', 'createdAtMs', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'clubId', 'type', 'amount', 'description', 'counterparty', 'balanceAfter', 'createdAtMs', 'createdAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        isValidShortId(data.clubId) &&
+        data.type in ['TRANSFER_IN', 'TRANSFER_OUT', 'AUCTION_WIN', 'AUCTION_SALE', 'FREE_AGENT_SIGN', 'QUICK_RELEASE', 'LOAN_FEE', 'MATCH_PRIZE', 'TOURNAMENT_PRIZE'] &&
+        data.amount is number && data.amount >= -100000 && data.amount <= 100000 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 160 &&
+        (!('counterparty' in data) || isOptionalString(data.counterparty, 60)) &&
+        data.balanceAfter is number && data.balanceAfter >= 0 && data.balanceAfter <= 100000 &&
+        data.createdAtMs is int && data.createdAtMs >= 0 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSeasonArchive(data, archiveId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'seasonName', 'archivedAtMs', 'championClubId', 'championClubName',
+          'championShortCode', 'championPoints', 'runnerUpClubName', 'thirdPlaceClubName',
+          'goldenBootPlayerName', 'goldenBootGoals', 'mvpPlayerName', 'mvpMarketValue',
+          'totalGoals', 'matchesPlayed', 'topStandings', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'id', 'seasonName', 'archivedAtMs', 'championClubId', 'championClubName',
+          'championShortCode', 'championPoints', 'runnerUpClubName', 'thirdPlaceClubName',
+          'goldenBootPlayerName', 'goldenBootGoals', 'mvpPlayerName', 'mvpMarketValue',
+          'totalGoals', 'matchesPlayed', 'topStandings', 'createdAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.id == archiveId && isValidId(data.id) &&
+        data.seasonName is string && data.seasonName.size() >= 1 && data.seasonName.size() <= 64 &&
+        data.archivedAtMs is int && data.archivedAtMs >= 0 &&
+        isValidShortId(data.championClubId) &&
+        data.championClubName is string && data.championClubName.size() >= 1 && data.championClubName.size() <= 60 &&
+        data.championShortCode is string && data.championShortCode.size() >= 1 && data.championShortCode.size() <= 6 &&
+        data.championPoints is int && data.championPoints >= 0 && data.championPoints <= 600 &&
+        data.runnerUpClubName is string && data.runnerUpClubName.size() >= 1 && data.runnerUpClubName.size() <= 60 &&
+        data.thirdPlaceClubName is string && data.thirdPlaceClubName.size() >= 1 && data.thirdPlaceClubName.size() <= 60 &&
+        data.goldenBootPlayerName is string && data.goldenBootPlayerName.size() >= 1 && data.goldenBootPlayerName.size() <= 60 &&
+        data.goldenBootGoals is int && data.goldenBootGoals >= 0 && data.goldenBootGoals <= 500 &&
+        data.mvpPlayerName is string && data.mvpPlayerName.size() >= 1 && data.mvpPlayerName.size() <= 60 &&
+        data.mvpMarketValue is number && data.mvpMarketValue >= 0 && data.mvpMarketValue <= 50000 &&
+        data.totalGoals is int && data.totalGoals >= 0 && data.totalGoals <= 10000 &&
+        data.matchesPlayed is int && data.matchesPlayed >= 0 && data.matchesPlayed <= 5000 &&
+        data.topStandings is list && data.topStandings.size() <= 6 &&
+        (data.topStandings.size() == 0 || data.topStandings[0] is map) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'action', 'actorUid', 'actorName', 'summary', 'createdAtMs', 'canUndo', 'undone', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'action', 'actorUid', 'actorName', 'summary', 'createdAtMs', 'canUndo', 'undone', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == logId && isValidId(data.id) &&
+        data.action in [
+          'TRANSFER_WINDOW', 'MATCH_RECORDED', 'PLAYER_ADDED', 'AUCTION_POSTED', 'AUCTION_CLOSED',
+          'TOURNAMENT_PRIZES', 'SEASON_ARCHIVED', 'STATS_SYNCED', 'LEAGUE_RESET', 'LOANS_RETURNED', 'UNDO_APPLIED'
+        ] &&
+        isValidId(data.actorUid) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 280 &&
+        data.createdAtMs is int && data.createdAtMs >= 0 &&
+        data.canUndo is bool &&
+        data.undone is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     // =========================================================================
@@ -876,6 +979,7 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'managerName', 'ownerUid', 'captainUid', 'captainMode', 'captainId', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'fixedPricePlayerId', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'trophies', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'played', 'won', 'drawn', 'lost', 'gf', 'ga', 'points', 'form', 'updatedAt'])
             ))
           );
@@ -905,8 +1009,8 @@ service cloud.firestore {
             (isLeagueOwner(leagueId) && (
               incoming().diff(existing()).affectedKeys().hasOnly(['listedForSale', 'askingPrice', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['clubId', 'listedForSale', 'askingPrice', 'updatedAt']) ||
-              incoming().diff(existing()).affectedKeys().hasOnly(['clubId', 'listedForSale', 'askingPrice', 'signingMode', 'fixedPrice', 'updatedAt']) ||
-              incoming().diff(existing()).affectedKeys().hasOnly(['marketValue', 'goals', 'matchesPlayed', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['clubId', 'marketValue', 'listedForSale', 'askingPrice', 'signingMode', 'fixedPrice', 'loanFromClubId', 'loanReturnMatchday', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['marketValue', 'goals', 'matchesPlayed', 'wins', 'draws', 'losses', 'form', 'recentPriceDelta', 'winRate', 'starRating', 'tier', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['photoUrl', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'ovr', 'starRating', 'winRate', 'marketValue', 'photoUrl', 'updatedAt'])
             ))
@@ -984,6 +1088,34 @@ service cloud.firestore {
           (isLeagueOwner(leagueId) || isAdmin());
         allow update: if isVerified() && isValidId(leagueId) && isValidId(newsId) && isValidNews(incoming()) && isAdmin();
         allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(newsId) && (isLeagueOwner(leagueId) || isAdmin());
+      }
+
+      match /ledger/{txId} {
+        allow get: if isValidId(leagueId) && isValidId(txId) && (isLeagueOwner(leagueId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isSignedIn() &&
+          isValidId(leagueId) &&
+          isValidId(txId) &&
+          isValidLedgerTx(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          (isLeagueOwner(leagueId) || isAdmin());
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(txId) && isAdmin();
+      }
+
+      match /archives/{archiveId} {
+        allow get: if isValidId(leagueId) && isValidId(archiveId) && (isLeagueOwner(leagueId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isSignedIn() &&
+          isValidId(leagueId) &&
+          isValidId(archiveId) &&
+          isValidSeasonArchive(incoming(), archiveId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          (isLeagueOwner(leagueId) || isAdmin());
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(archiveId) && isAdmin();
       }
     }
 
@@ -1339,7 +1471,23 @@ service cloud.firestore {
             incoming().currentBid >= (existing().bidCount == 0 ? existing().startingPrice : existing().currentBid + existing().minIncrement) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'currentBid', 'highestBidderClubId', 'highestBidderClubName',
-              'highestBidderClubShort', 'highestBidderUid', 'bidCount', 'updatedAt'
+              'highestBidderClubShort', 'highestBidderUid', 'bidCount',
+              'bidHistory', 'endsAtMs', 'antiSnipeCount', 'updatedAt'
+            ])
+          ) ||
+          (
+            isClubManagerOrAdmin() &&
+            existing().status == 'ACTIVE' &&
+            ('buyNowPrice' in existing()) &&
+            existing().buyNowPrice != null &&
+            incoming().status == 'SOLD' &&
+            incoming().highestBidderUid == request.auth.uid &&
+            incoming().bidCount == existing().bidCount + 1 &&
+            incoming().currentBid == existing().buyNowPrice &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'currentBid', 'highestBidderClubId', 'highestBidderClubName',
+              'highestBidderClubShort', 'highestBidderUid', 'bidCount',
+              'bidHistory', 'status', 'updatedAt'
             ])
           )
         );
@@ -1393,6 +1541,34 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         isAdmin();
       allow delete: if isVerified() && isValidId(annId) && isAdmin();
+    }
+
+    // Tamper-Evident Admin Action Audit Log (League Admin & Master Admin only)
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isLeagueAdmin();
+      allow list: if isLeagueAdmin();
+      allow create: if isSignedIn() &&
+        isValidId(logId) &&
+        isValidAuditLog(incoming(), logId) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().undone == false &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isLeagueAdmin();
+      allow update: if isSignedIn() &&
+        isValidId(logId) &&
+        isValidAuditLog(incoming(), logId) &&
+        incoming().id == existing().id &&
+        incoming().actorUid == existing().actorUid &&
+        incoming().action == existing().action &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().undone == false &&
+        incoming().undone == true &&
+        incoming().canUndo == false &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['undone', 'canUndo', 'updatedAt']) &&
+        isLeagueAdmin();
+      allow delete: if false;
     }
   }
 }

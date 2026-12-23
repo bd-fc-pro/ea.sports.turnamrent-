@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowLeftRight,
   Award,
   Bell,
+  BellOff,
+  BellRing,
   Cloud,
   CloudOff,
   LogIn,
@@ -10,6 +13,7 @@ import {
   Menu,
   Moon,
   RefreshCw,
+  Search,
   Shield,
   ShoppingBag,
   SlidersHorizontal,
@@ -25,6 +29,12 @@ import { useLeague } from '../context/LeagueContext';
 import { useTournaments } from '../context/TournamentContext';
 import { useTheme } from '../context/ThemeContext';
 import { formatMoney, getClubSquadCount } from '../utils/leagueEngine';
+import {
+  getBrowserPushPermission,
+  isBrowserPushEnabled,
+  requestBrowserPushPermission,
+  setBrowserPushPreference,
+} from '../utils/browserPush';
 import { BrandLogo } from './BrandLogo';
 import { ClubCrest } from './ClubCrest';
 import { NotificationsDrawer } from './NotificationsDrawer';
@@ -34,6 +44,8 @@ import { Button, StatusBadge } from './ui/Primitives';
 interface TopNavProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
+  onOpenSearch?: () => void;
+  onOpenH2H?: () => void;
 }
 
 const TAB_TITLES: Record<NavTab, string> = {
@@ -47,7 +59,7 @@ const TAB_TITLES: Record<NavTab, string> = {
   profile: 'PLAYER PROFILE',
 };
 
-export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
+export function TopNav({ activeTab, onSelectTab, onOpenSearch, onOpenH2H }: TopNavProps) {
   const {
     state,
     userClub,
@@ -65,6 +77,7 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
     saveLeagueToCloudNow,
     forceRefreshFromCloud,
     setUserClubId,
+    pushToast,
   } = useLeague();
   const { unreadNotifCount } = useTournaments();
   const { theme, toggleTheme } = useTheme();
@@ -72,8 +85,33 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [headerVisible, setHeaderVisible] = useState(true);
+  const [pushPermission, setPushPermission] = useState(() => getBrowserPushPermission());
+  const [pushEnabled, setPushEnabled] = useState(() => isBrowserPushEnabled());
   const notifRef = useRef<HTMLDivElement>(null);
   const lastScrollYRef = useRef(0);
+
+  const handleToggleBrowserPush = async () => {
+    if (pushPermission === 'unsupported') {
+      pushToast('info', 'Browser push alerts are not supported on this device/browser.');
+      return;
+    }
+    if (pushEnabled) {
+      setBrowserPushPreference(false);
+      setPushEnabled(false);
+      pushToast('info', 'Browser push alerts paused.');
+      return;
+    }
+    const perm = await requestBrowserPushPermission();
+    setPushPermission(perm);
+    if (perm === 'granted') {
+      setBrowserPushPreference(true);
+      setPushEnabled(true);
+      pushToast('success', 'Browser push alerts enabled for matches, outbids & offers.');
+    } else if (perm === 'denied') {
+      setPushEnabled(false);
+      pushToast('error', 'Browser notifications are blocked in site settings.');
+    }
+  };
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -168,7 +206,20 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
           </div>
 
           {/* Right: Rounded-2xl Action Icon Buttons */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Global Quick Search Button */}
+            {onOpenSearch && (
+              <button
+                type="button"
+                onClick={onOpenSearch}
+                aria-label="Global quick search"
+                title="Quick Search (Ctrl+K)"
+                className="w-10 h-10 rounded-2xl nm-chip-btn flex items-center justify-center text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-[#ff7a45] cursor-pointer active:scale-95"
+              >
+                <Search className="w-4 h-4" />
+              </button>
+            )}
+
             {/* Notifications Popover Trigger */}
             <div className="relative" ref={notifRef}>
               <button
@@ -311,6 +362,31 @@ export function TopNav({ activeTab, onSelectTab }: TopNavProps) {
                 >
                   <Swords className="w-3.5 h-3.5" />
                   My Matches
+                </Button>
+              </div>
+
+              {/* H2H Comparator & Browser Push Alerts */}
+              <div className="grid grid-cols-2 gap-2">
+                {onOpenH2H && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setDrawerOpen(false);
+                      onOpenH2H();
+                    }}
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                    H2H Compare
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant={pushEnabled ? 'primary' : 'outline'}
+                  onClick={handleToggleBrowserPush}
+                >
+                  {pushEnabled ? <BellRing className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+                  {pushEnabled ? 'Push On' : 'Push Alerts'}
                 </Button>
               </div>
 

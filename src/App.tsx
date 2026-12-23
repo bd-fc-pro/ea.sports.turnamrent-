@@ -17,6 +17,8 @@ import { FloatingAlertBanner } from './components/FloatingAlertBanner';
 import { AuthModal } from './components/AuthModal';
 import { ProfileSetupModal } from './components/ProfileSetupModal';
 import { CreateTournamentModal } from './components/CreateTournamentModal';
+import { GlobalSearchModal } from './components/GlobalSearchModal';
+import { H2HCompareModal } from './components/H2HCompareModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { ArenaHomeView } from './views/ArenaHomeView';
 import { TournamentsView } from './views/TournamentsView';
@@ -26,24 +28,105 @@ import { TransferMarketView } from './views/TransferMarketView';
 import { MyClubView } from './views/MyClubView';
 import { AdminPanelView } from './views/AdminPanelView';
 import { ProfileView } from './views/ProfileView';
+import { clearDeepLinkParams, parseCurrentDeepLink } from './utils/deepLinks';
 
 function LeagueShell() {
-  const { state, userClub, canManageSystem, pushToast } = useLeague();
+  const { state, userClub, canManageSystem, pushToast, setUserClubId } = useLeague();
   const {
     myMatches,
     allClubTies,
     tieBoardsById,
+    allTournaments,
     selectedTournamentId,
+    openTournamentHub,
     closeTournamentHub,
   } = useTournaments();
   const [activeTab, setActiveTab] = useState<NavTab>('arena');
   const [preselectedMatchId, setPreselectedMatchId] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [h2hOpen, setH2hOpen] = useState(false);
+  const [deepLinkHandled, setDeepLinkHandled] = useState(false);
 
   useEffect(() => {
     if (activeTab === 'admin' && !canManageSystem) {
       setActiveTab('arena');
     }
   }, [activeTab, canManageSystem]);
+
+  // Global Ctrl+K / Cmd+K Quick Search shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Resolve incoming shareable deep links (?tournament=, ?club=, ?player=, ?tab=)
+  useEffect(() => {
+    if (deepLinkHandled) return;
+    const parsed = parseCurrentDeepLink();
+    const hasAny = Boolean(
+      parsed.tab || parsed.clubId || parsed.playerId || parsed.tournamentId || parsed.matchCode
+    );
+    if (!hasAny) {
+      setDeepLinkHandled(true);
+      return;
+    }
+
+    if (parsed.tournamentId) {
+      const targetCup = allTournaments.find(
+        (t) => t.id === parsed.tournamentId || t.shortCode.toLowerCase() === parsed.tournamentId?.toLowerCase()
+      );
+      if (targetCup) {
+        openTournamentHub(targetCup.id);
+        setActiveTab('tournaments');
+        clearDeepLinkParams();
+        setDeepLinkHandled(true);
+        return;
+      }
+      // Wait for tournaments stream if still loading
+      if (allTournaments.length === 0) return;
+    }
+
+    if (parsed.clubId) {
+      const foundClub = state.clubs.find(
+        (c) => c.id === parsed.clubId || c.shortCode.toLowerCase() === parsed.clubId?.toLowerCase()
+      );
+      if (foundClub) {
+        setUserClubId(foundClub.id);
+        setActiveTab('my-club');
+      }
+    } else if (parsed.playerId) {
+      const foundPlayer = state.players.find((p) => p.id === parsed.playerId);
+      if (foundPlayer?.clubId) {
+        setUserClubId(foundPlayer.clubId);
+        setActiveTab('my-club');
+      } else {
+        setActiveTab('market');
+      }
+    } else if (parsed.tab) {
+      if (parsed.tab === 'admin' && !canManageSystem) {
+        setActiveTab('arena');
+      } else {
+        setActiveTab(parsed.tab);
+      }
+    }
+
+    clearDeepLinkParams();
+    setDeepLinkHandled(true);
+  }, [
+    allTournaments,
+    canManageSystem,
+    deepLinkHandled,
+    openTournamentHub,
+    setUserClubId,
+    state.clubs,
+    state.players,
+  ]);
 
   // Whenever any view opens a tournament, seamlessly transition into the full-screen Tournaments section
   useEffect(() => {
@@ -93,7 +176,12 @@ function LeagueShell() {
       <div className="app-ambient-bg" aria-hidden="true" />
 
       {/* Floating Top Pill Header */}
-      <TopNav activeTab={activeTab} onSelectTab={(tab) => handleNavigate(tab)} />
+      <TopNav
+        activeTab={activeTab}
+        onSelectTab={(tab) => handleNavigate(tab)}
+        onOpenSearch={() => setSearchOpen(true)}
+        onOpenH2H={() => setH2hOpen(true)}
+      />
 
       {/* Main Content Container padded cleanly below floating header and above bottom dock */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-24 pb-28">
@@ -110,7 +198,9 @@ function LeagueShell() {
             {activeTab === 'arena' && <ArenaHomeView onNavigate={handleNavigate} />}
             {activeTab === 'tournaments' && <TournamentsView />}
             {activeTab === 'my-matches' && <MyMatchesView />}
-            {activeTab === 'standings' && <StandingsView onNavigate={handleNavigate} />}
+            {activeTab === 'standings' && (
+              <StandingsView onNavigate={handleNavigate} onOpenH2H={() => setH2hOpen(true)} />
+            )}
             {activeTab === 'market' && <TransferMarketView onNavigate={handleNavigate} />}
             {activeTab === 'my-club' && <MyClubView onNavigate={handleNavigate} />}
             {activeTab === 'admin' && (
@@ -136,6 +226,28 @@ function LeagueShell() {
       <AuthModal />
       <ProfileSetupModal />
       <CreateTournamentModal />
+      <GlobalSearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onSelectClub={(clubId) => {
+          setUserClubId(clubId);
+          handleNavigate('my-club');
+        }}
+        onSelectPlayer={(_playerId, clubId) => {
+          if (clubId) {
+            setUserClubId(clubId);
+            handleNavigate('my-club');
+          } else {
+            handleNavigate('market');
+          }
+        }}
+        onSelectTournament={(tournamentId) => {
+          openTournamentHub(tournamentId);
+          setActiveTab('tournaments');
+        }}
+        onNavigateTab={(tab) => handleNavigate(tab)}
+      />
+      <H2HCompareModal open={h2hOpen} onClose={() => setH2hOpen(false)} />
 
       {/* Opaque Dual-Mode Toast Notifications & Offline Indicator */}
       <OfflineIndicator />

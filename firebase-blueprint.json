@@ -415,6 +415,10 @@
           "type": "array",
           "description": "Last up to 5 match results (W, D, L)."
         },
+        "trophies": {
+          "type": "array",
+          "description": "Up to 20 club championship/runner-up/3rd-place trophy records."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -508,6 +512,29 @@
           "type": "integer"
         },
         "matchesPlayed": {
+          "type": "integer"
+        },
+        "wins": {
+          "type": "integer"
+        },
+        "draws": {
+          "type": "integer"
+        },
+        "losses": {
+          "type": "integer"
+        },
+        "form": {
+          "type": "array",
+          "description": "Last up to 5 individual player match outcomes (W, D, L)."
+        },
+        "recentPriceDelta": {
+          "type": "number"
+        },
+        "loanFromClubId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "loanReturnMatchday": {
           "type": "integer"
         },
         "tier": {
@@ -660,6 +687,17 @@
         "offerAmount": {
           "type": "number"
         },
+        "offerType": {
+          "type": "string",
+          "enum": ["CASH", "SWAP", "LOAN"]
+        },
+        "swapPlayerId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "loanDurationMatchdays": {
+          "type": "integer"
+        },
         "status": {
           "type": "string",
           "enum": ["PENDING", "ACCEPTED", "REJECTED"]
@@ -767,6 +805,8 @@
         "knockoutInitialized": { "type": "boolean" },
         "championUid": { "type": "string", "maxLength": 128 },
         "championName": { "type": "string", "maxLength": 60 },
+        "prizesDistributed": { "type": "boolean" },
+        "prizeAmountNumeric": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -853,7 +893,7 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "type": { "type": "string", "enum": ["MATCH_ASSIGNED", "SCORE_REPORTED", "DISPUTE", "TOURNAMENT_JOIN", "RESULT_CONFIRMED", "SYSTEM"] },
+        "type": { "type": "string", "enum": ["MATCH_ASSIGNED", "SCORE_REPORTED", "DISPUTE", "TOURNAMENT_JOIN", "RESULT_CONFIRMED", "SYSTEM", "AUCTION_OUTBID", "TRANSFER_OFFER", "PRIZE_AWARDED"] },
         "title": { "type": "string", "minLength": 1, "maxLength": 100 },
         "message": { "type": "string", "minLength": 1, "maxLength": 260 },
         "tournamentId": { "type": "string", "maxLength": 128 },
@@ -976,15 +1016,19 @@
         "startingPrice": { "type": "number" },
         "currentBid": { "type": "number" },
         "minIncrement": { "type": "number" },
+        "buyNowPrice": { "type": "number" },
         "highestBidderClubId": { "type": "string", "maxLength": 64 },
         "highestBidderClubName": { "type": "string", "maxLength": 60 },
         "highestBidderClubShort": { "type": "string", "maxLength": 4 },
         "highestBidderUid": { "type": "string", "maxLength": 128 },
         "bidCount": { "type": "integer" },
+        "bidHistory": { "type": "array", "description": "Up to 20 most recent chronological bid entries." },
+        "antiSnipeCount": { "type": "integer" },
         "status": { "type": "string", "enum": ["ACTIVE", "SOLD", "CANCELLED"] },
         "postedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "postedByName": { "type": "string", "minLength": 1, "maxLength": 60 },
         "endsAtLabel": { "type": "string", "maxLength": 40 },
+        "endsAtMs": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -993,6 +1037,78 @@
         "startingPrice", "currentBid", "minIncrement", "bidCount", "status",
         "postedByUid", "postedByName", "createdAt", "updatedAt"
       ]
+    },
+    "ClubTransaction": {
+      "title": "ClubTransaction",
+      "description": "Immutable club financial ledger entry tracking transfer fees, auction wins, loan fees, and prize payouts.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clubId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": {
+          "type": "string",
+          "enum": ["TRANSFER_IN", "TRANSFER_OUT", "AUCTION_WIN", "AUCTION_SALE", "FREE_AGENT_SIGN", "QUICK_RELEASE", "LOAN_FEE", "MATCH_PRIZE", "TOURNAMENT_PRIZE"]
+        },
+        "amount": { "type": "number" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "counterparty": { "type": "string", "maxLength": 60 },
+        "balanceAfter": { "type": "number" },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "clubId", "type", "amount", "description", "balanceAfter", "createdAtMs", "createdAt"]
+    },
+    "SeasonArchive": {
+      "title": "SeasonArchive",
+      "description": "Immutable Hall of Fame snapshot of a completed league season.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seasonName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "archivedAtMs": { "type": "integer" },
+        "championClubId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "championClubName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "championShortCode": { "type": "string", "minLength": 1, "maxLength": 6 },
+        "championPoints": { "type": "integer" },
+        "runnerUpClubName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "thirdPlaceClubName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "goldenBootPlayerName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "goldenBootGoals": { "type": "integer" },
+        "mvpPlayerName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "mvpMarketValue": { "type": "number" },
+        "totalGoals": { "type": "integer" },
+        "matchesPlayed": { "type": "integer" },
+        "topStandings": { "type": "array", "description": "Top 6 clubs summary at season close." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "id", "seasonName", "archivedAtMs", "championClubId", "championClubName",
+        "championShortCode", "championPoints", "runnerUpClubName", "thirdPlaceClubName",
+        "goldenBootPlayerName", "goldenBootGoals", "mvpPlayerName", "mvpMarketValue",
+        "totalGoals", "matchesPlayed", "topStandings", "createdAt"
+      ]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Tamper-evident admin action audit log supporting safe undo tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": {
+          "type": "string",
+          "enum": ["TRANSFER_WINDOW", "MATCH_RECORDED", "PLAYER_ADDED", "AUCTION_POSTED", "AUCTION_CLOSED", "TOURNAMENT_PRIZES", "SEASON_ARCHIVED", "STATS_SYNCED", "LEAGUE_RESET", "LOANS_RETURNED", "UNDO_APPLIED"]
+        },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 280 },
+        "createdAtMs": { "type": "integer" },
+        "canUndo": { "type": "boolean" },
+        "undone": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "action", "actorUid", "actorName", "summary", "createdAtMs", "canUndo", "undone", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1036,6 +1152,14 @@
       "schema": { "$ref": "#/entities/NewsItem" },
       "description": "Arena Home breaking transfer and match news feed."
     },
+    "/leagues/{leagueId}/ledger/{txId}": {
+      "schema": { "$ref": "#/entities/ClubTransaction" },
+      "description": "Immutable per-club financial transaction ledger inside a league."
+    },
+    "/leagues/{leagueId}/archives/{archiveId}": {
+      "schema": { "$ref": "#/entities/SeasonArchive" },
+      "description": "Completed season Hall of Fame snapshots."
+    },
     "/tournaments/{tournamentId}": {
       "schema": { "$ref": "#/entities/Tournament" },
       "description": "Official H2H competitive tournaments."
@@ -1067,6 +1191,10 @@
     "/auctions/{auctionId}": {
       "schema": { "$ref": "#/entities/PlayerAuction" },
       "description": "Live Player Auctions posted by Admin/Master Admin for Club Managers to bid on."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Tamper-evident admin action audit log for transparency and safe undo."
     }
   }
 }

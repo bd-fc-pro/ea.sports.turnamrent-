@@ -1,13 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { Calendar, Crown, Play } from 'lucide-react';
+import { ArrowLeftRight, Award, Calendar, Crown, Download, Play, Trophy } from 'lucide-react';
 import { FormResult, NavTab } from '../types/league';
 import { useLeague } from '../context/LeagueContext';
 import { formatMoney, sortStandings } from '../utils/leagueEngine';
+import {
+  downloadMatchdayPosterPng,
+  downloadMatchResultPosterPng,
+} from '../utils/broadcastGraphicsExport';
 import { ClubCrest } from '../components/ClubCrest';
 import { Button, StatusBadge, SurfaceCard } from '../components/ui/Primitives';
 
 interface StandingsViewProps {
   onNavigate: (tab: NavTab, matchId?: string) => void;
+  onOpenH2H?: () => void;
 }
 
 function FormPill({ result }: { result: FormResult }) {
@@ -27,8 +32,8 @@ function FormPill({ result }: { result: FormResult }) {
   );
 }
 
-export function StandingsView({ onNavigate }: StandingsViewProps) {
-  const { state, userClub, canManageSystem } = useLeague();
+export function StandingsView({ onNavigate, onOpenH2H }: StandingsViewProps) {
+  const { state, userClub, canManageSystem, pushToast } = useLeague();
   const [selectedMatchday, setSelectedMatchday] = useState<'ALL' | number>('ALL');
 
   const standings = useMemo(() => sortStandings(state.clubs), [state.clubs]);
@@ -62,7 +67,15 @@ export function StandingsView({ onNavigate }: StandingsViewProps) {
             Points: Win 3 · Draw 1 · Loss 0 · Tiebreakers: Goal Difference, Goals For
           </p>
         </div>
-        <StatusBadge tone="indigo">Current Matchday · MD {state.currentMatchday}</StatusBadge>
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenH2H && (
+            <Button size="xs" variant="secondary" onClick={onOpenH2H}>
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              H2H Compare
+            </Button>
+          )}
+          <StatusBadge tone="indigo">Current Matchday · MD {state.currentMatchday}</StatusBadge>
+        </div>
       </div>
 
       {/* League Table */}
@@ -254,9 +267,48 @@ export function StandingsView({ onNavigate }: StandingsViewProps) {
                     <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                       Matchday {match.matchday}
                     </span>
-                    <StatusBadge tone={match.status === 'COMPLETED' ? 'emerald' : 'amber'}>
-                      {match.status === 'COMPLETED' ? 'Full Time' : 'Upcoming'}
-                    </StatusBadge>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        title={match.status === 'COMPLETED' ? 'Download Result Poster PNG' : 'Download Matchday Poster PNG'}
+                        onClick={() => {
+                          if (match.status === 'COMPLETED') {
+                            downloadMatchResultPosterPng({
+                              competition: state.seasonName,
+                              stageLabel: `MATCHDAY ${match.matchday}`,
+                              matchCode: match.id.toUpperCase(),
+                              homeName: home.name,
+                              homeShort: home.shortCode,
+                              homeColor: home.accentColor,
+                              homeScore: match.homeScore || 0,
+                              awayName: away.name,
+                              awayShort: away.shortCode,
+                              awayColor: away.accentColor,
+                              awayScore: match.awayScore || 0,
+                            });
+                          } else {
+                            downloadMatchdayPosterPng({
+                              competition: state.seasonName,
+                              stageLabel: `MATCHDAY ${match.matchday}`,
+                              matchCode: match.id.toUpperCase(),
+                              homeName: home.name,
+                              homeShort: home.shortCode,
+                              homeColor: home.accentColor,
+                              awayName: away.name,
+                              awayShort: away.shortCode,
+                              awayColor: away.accentColor,
+                            });
+                          }
+                          pushToast('success', 'HD Broadcast Poster PNG downloaded.');
+                        }}
+                        className="w-7 h-7 rounded-xl nm-chip-btn flex items-center justify-center text-slate-500 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-[#ff7a45] cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
+                      <StatusBadge tone={match.status === 'COMPLETED' ? 'emerald' : 'amber'}>
+                        {match.status === 'COMPLETED' ? 'Full Time' : 'Upcoming'}
+                      </StatusBadge>
+                    </div>
                   </div>
 
                   {/* Teams & Scoreboard */}
@@ -367,6 +419,103 @@ export function StandingsView({ onNavigate }: StandingsViewProps) {
           })}
         </div>
       </section>
+
+      {/* Season Archive & Hall of Fame */}
+      {(state.archives || []).length > 0 && (
+        <section aria-label="Season Archive and Hall of Fame" className="space-y-4">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-2xl nm-chip-btn flex items-center justify-center text-amber-500">
+              <Trophy className="w-4 h-4" />
+            </div>
+            <div>
+              <span className="text-[9.5px] font-black uppercase tracking-widest text-amber-600 dark:text-amber-300">
+                Historical Records
+              </span>
+              <h2 className="text-xl font-black uppercase italic tracking-tight text-slate-900 dark:text-slate-50 leading-none">
+                Season Archive & Hall of Fame
+              </h2>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {(state.archives || []).map((arc) => (
+              <SurfaceCard key={arc.id} className="p-5 sm:p-6 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-[10px] font-black uppercase tracking-widest text-amber-600 dark:text-amber-300">
+                      Archived Season · {arc.matchesPlayed} Matches · {arc.totalGoals} Goals
+                    </div>
+                    <h3 className="text-lg font-black uppercase italic text-slate-900 dark:text-white mt-0.5">
+                      {arc.seasonName}
+                    </h3>
+                  </div>
+                  <StatusBadge tone="amber">
+                    <Crown className="w-3 h-3" />
+                    {arc.championShortCode}
+                  </StatusBadge>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="nm-inset rounded-2xl p-2.5">
+                    <div className="text-[9px] font-black uppercase tracking-widest text-amber-500">
+                      Champion
+                    </div>
+                    <div className="text-xs font-black text-slate-900 dark:text-white truncate mt-0.5">
+                      {arc.championClubName}
+                    </div>
+                  </div>
+                  <div className="nm-inset rounded-2xl p-2.5">
+                    <div className="text-[9px] font-black uppercase tracking-widest text-slate-400">
+                      Runner-Up
+                    </div>
+                    <div className="text-xs font-black text-slate-900 dark:text-white truncate mt-0.5">
+                      {arc.runnerUpClubName || '—'}
+                    </div>
+                  </div>
+                  <div className="nm-inset rounded-2xl p-2.5">
+                    <div className="text-[9px] font-black uppercase tracking-widest text-orange-500">
+                      3rd Place
+                    </div>
+                    <div className="text-xs font-black text-slate-900 dark:text-white truncate mt-0.5">
+                      {arc.thirdPlaceClubName || '—'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-2 border-t border-slate-200/70 dark:border-white/10">
+                  {arc.goldenBootPlayerName && (
+                    <span className="inline-flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
+                      <Award className="w-3.5 h-3.5 text-amber-500" />
+                      Golden Boot: {arc.goldenBootPlayerName} ({arc.goldenBootGoals}G)
+                    </span>
+                  )}
+                  {arc.mvpPlayerName && (
+                    <span className="font-bold text-indigo-600 dark:text-[#ff7a45]">
+                      MVP: {arc.mvpPlayerName}
+                    </span>
+                  )}
+                </div>
+
+                {arc.topStandings.length > 0 && (
+                  <div className="nm-inset rounded-2xl p-3 space-y-1.5 text-[11px] font-mono">
+                    {arc.topStandings.slice(0, 4).map((row, idx) => (
+                      <div key={row.clubId} className="flex items-center justify-between gap-2">
+                        <span className="font-sans font-bold text-slate-800 dark:text-slate-200 truncate">
+                          #{idx + 1} {row.clubName}
+                        </span>
+                        <span className="tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                          {row.played}P · GD {row.gd >= 0 ? `+${row.gd}` : row.gd} ·{' '}
+                          <strong className="text-slate-900 dark:text-white">{row.points} Pts</strong>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </SurfaceCard>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

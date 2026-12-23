@@ -164,6 +164,8 @@ export interface TournamentRecord {
   knockoutInitialized: boolean;
   championUid?: string | null;
   championName?: string | null;
+  prizesDistributed?: boolean;
+  prizeAmountNumeric?: number | null;
   isSandbox?: boolean;
   createdAtMs?: number;
 }
@@ -242,7 +244,20 @@ export type NotificationType =
   | 'DISPUTE'
   | 'TOURNAMENT_JOIN'
   | 'RESULT_CONFIRMED'
+  | 'AUCTION_OUTBID'
+  | 'TRANSFER_OFFER'
+  | 'PRIZE_AWARDED'
   | 'SYSTEM';
+
+export interface TournamentAwardsSummary {
+  goldenBoot: PlayerTournamentStanding | null;
+  mvp: PlayerTournamentStanding | null;
+  bestWinRate: (PlayerTournamentStanding & { winRate: number }) | null;
+  bestCaptain: (PlayerTournamentStanding & { isCaptain: boolean }) | null;
+  teamOfTournament: PlayerTournamentStanding[];
+  totalGoals: number;
+  totalCompletedLegs: number;
+}
 
 export interface NotificationItemRecord {
   id: string;

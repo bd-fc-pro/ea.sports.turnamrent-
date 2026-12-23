@@ -6,8 +6,10 @@ import {
   CheckCircle2,
   Clock,
   Crown,
+  Download,
   Flag,
   Plus,
+  Share2,
   Shield,
   Swords,
   Trophy,
@@ -28,6 +30,11 @@ import { UserProfileRecord } from '../types/infrastructure';
 import { listOfficialUserProfiles } from '../services/rbacService';
 import { useLeague } from '../context/LeagueContext';
 import { useTournaments } from '../context/TournamentContext';
+import {
+  downloadMatchdayPosterPng,
+  downloadMatchResultPosterPng,
+} from '../utils/broadcastGraphicsExport';
+import { buildDeepLinkUrl, copyShareUrl } from '../utils/deepLinks';
 import { ClubCrest } from '../components/ClubCrest';
 import { ClubTieDeployModal } from '../components/ClubTieDeployModal';
 import { ClubTieMatchCard } from '../components/ClubTieMatchCard';
@@ -117,7 +124,8 @@ export function MyMatchesView() {
   } = useTournaments();
 
   const [section, setSection] = useState<'ties' | 'matches' | 'command'>('ties');
-  const [statusFilter, setStatusFilter] = useState<'all' | TournamentMatchStatus>('all');
+  const [tieScheduleFilter, setTieScheduleFilter] = useState<'all' | 'action' | 'completed'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'action' | TournamentMatchStatus>('all');
   const [modalTarget, setModalTarget] = useState<ModalTarget | null>(null);
   const [deployTargetTie, setDeployTargetTie] = useState<ClubTieRecord | null>(null);
 
@@ -153,8 +161,21 @@ export function MyMatchesView() {
     }
   }, [allClubTies, loadClubTieBoards]);
 
+  const visibleTies = useMemo(() => {
+    if (tieScheduleFilter === 'all') return allClubTies;
+    if (tieScheduleFilter === 'completed') {
+      return allClubTies.filter((t) => t.status === 'COMPLETED');
+    }
+    return allClubTies.filter((t) => t.status !== 'COMPLETED');
+  }, [allClubTies, tieScheduleFilter]);
+
   const visibleMatches = useMemo(() => {
     if (statusFilter === 'all') return myMatches;
+    if (statusFilter === 'action') {
+      return myMatches.filter(
+        (m) => m.status === 'scheduled' || m.status === 'reported' || m.status === 'disputed'
+      );
+    }
     return myMatches.filter((m) => m.status === statusFilter);
   }, [myMatches, statusFilter]);
 
@@ -481,11 +502,43 @@ export function MyMatchesView() {
             </SurfaceCard>
           )}
 
-          {allClubTies.length === 0 ? (
+          {/* Smart Schedule Filter Strip */}
+          {allClubTies.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: 'all', label: `All Ties (${allClubTies.length})` },
+                  {
+                    id: 'action',
+                    label: `Action Needed (${allClubTies.filter((t) => t.status !== 'COMPLETED').length})`,
+                  },
+                  {
+                    id: 'completed',
+                    label: `Completed (${allClubTies.filter((t) => t.status === 'COMPLETED').length})`,
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTieScheduleFilter(opt.id)}
+                  className={`px-3.5 py-2 rounded-2xl text-[10px] font-black uppercase tracking-widest cursor-pointer transition-all ${
+                    tieScheduleFilter === opt.id
+                      ? 'bg-indigo-600 dark:bg-[#ff7a45] text-white shadow-md'
+                      : 'nm-chip-btn text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {visibleTies.length === 0 ? (
             <SurfaceCard className="p-10 text-center space-y-3">
               <Users className="w-9 h-9 text-indigo-500 mx-auto" />
               <div className="text-lg font-black uppercase italic text-slate-900 dark:text-white">
-                No Club Ties Scheduled Yet
+                No Club Ties Match This Filter
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
                 Admins can schedule a single 4v4–7v7 Club Tie or auto-generate an entire 16-club Matchday round above.
@@ -493,7 +546,7 @@ export function MyMatchesView() {
             </SurfaceCard>
           ) : (
             <div className="space-y-5">
-              {allClubTies.map((tie) => {
+              {visibleTies.map((tie) => {
                 const boards = tieBoardsById[tie.id] || [];
                 const homePreset = getClubPreset(tie.homeClubId);
                 const awayPreset = getClubPreset(tie.awayClubId);
@@ -535,6 +588,54 @@ export function MyMatchesView() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          onClick={() => {
+                            const hWins =
+                              boards.length > 0
+                                ? boards.filter((b) => b.status === 'completed' && b.winnerSide === 'home')
+                                    .length
+                                : tie.homeWins;
+                            const aWins =
+                              boards.length > 0
+                                ? boards.filter((b) => b.status === 'completed' && b.winnerSide === 'away')
+                                    .length
+                                : tie.awayWins;
+                            if (tie.status === 'COMPLETED') {
+                              downloadMatchResultPosterPng({
+                                competition: getCompetitionLabel(tie.competitionType),
+                                stageLabel: `MD ${tie.matchday} · ${tieSize}v${tieSize} CLUB TIE`,
+                                matchCode: tie.tieCode,
+                                homeName: tie.homeClubName,
+                                homeShort: tie.homeShortCode,
+                                homeColor: homePreset.accentColor,
+                                homeScore: hWins,
+                                awayName: tie.awayClubName,
+                                awayShort: tie.awayShortCode,
+                                awayColor: awayPreset.accentColor,
+                                awayScore: aWins,
+                                subtitle: tie.title,
+                              });
+                            } else {
+                              downloadMatchdayPosterPng({
+                                competition: getCompetitionLabel(tie.competitionType),
+                                stageLabel: `MD ${tie.matchday} · ${tieSize}v${tieSize} CLUB TIE`,
+                                matchCode: tie.tieCode,
+                                homeName: tie.homeClubName,
+                                homeShort: tie.homeShortCode,
+                                homeColor: homePreset.accentColor,
+                                awayName: tie.awayClubName,
+                                awayShort: tie.awayShortCode,
+                                awayColor: awayPreset.accentColor,
+                              });
+                            }
+                            pushToast('success', `${tie.tieCode} HD Broadcast Poster PNG downloaded.`);
+                          }}
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Poster PNG
+                        </Button>
                         {canScheduleTie && officialDirectory.length > 0 && (
                           <select
                             value={tie.refereeUid || ''}
@@ -785,7 +886,7 @@ export function MyMatchesView() {
       {section === 'matches' && (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            {(['all', 'scheduled', 'reported', 'disputed', 'completed'] as const).map((st) => (
+            {(['all', 'action', 'scheduled', 'reported', 'disputed', 'completed'] as const).map((st) => (
               <button
                 key={st}
                 type="button"
@@ -796,7 +897,7 @@ export function MyMatchesView() {
                     : 'nm-chip-btn text-slate-600 dark:text-slate-300'
                 }`}
               >
-                {st}
+                {st === 'action' ? 'Action Needed' : st}
               </button>
             ))}
           </div>
@@ -815,9 +916,11 @@ export function MyMatchesView() {
             <div className="space-y-5">
               {visibleMatches.map((m) => {
                 const parentCup = allTournaments.find((t) => t.id === m.tournamentId);
+                const homePreset = m.homeClubId ? getClubPreset(m.homeClubId) : null;
+                const awayPreset = m.awayClubId ? getClubPreset(m.awayClubId) : null;
                 return (
                   <div key={m.id} className="space-y-2">
-                    <div className="flex items-center justify-between px-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                       <button
                         type="button"
                         onClick={() => openTournamentHub(m.tournamentId, m.matchCode)}
@@ -825,9 +928,63 @@ export function MyMatchesView() {
                       >
                         {m.tournamentTitle || parentCup?.title || 'Club Tournament'} → Open Hub
                       </button>
-                      <span className="text-[10px] font-mono text-slate-400">
-                        {m.scheduledAt || '2-Leg Home & Away Tie'}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const url = buildDeepLinkUrl({
+                              tournamentId: m.tournamentId,
+                              matchCode: m.matchCode,
+                            });
+                            const ok = await copyShareUrl(url);
+                            pushToast(
+                              ok ? 'success' : 'error',
+                              ok ? `Share link copied for ${m.matchCode}.` : 'Could not copy link.'
+                            );
+                          }}
+                          className="h-7 px-2.5 rounded-xl nm-chip-btn text-[10px] font-black uppercase inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 cursor-pointer"
+                        >
+                          <Share2 className="w-3 h-3" />
+                          Share
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (m.status === 'completed') {
+                              downloadMatchResultPosterPng({
+                                competition: m.tournamentTitle || parentCup?.title || 'BD FC PRO CUP',
+                                stageLabel: m.groupName ? `GROUP ${m.groupName}` : m.stage,
+                                matchCode: m.matchCode,
+                                homeName: m.homeName,
+                                homeShort: homePreset?.shortCode || m.homeName.slice(0, 3).toUpperCase(),
+                                homeColor: homePreset?.accentColor || '#6366f1',
+                                homeScore: m.homeScore || 0,
+                                awayName: m.awayName,
+                                awayShort: awayPreset?.shortCode || m.awayName.slice(0, 3).toUpperCase(),
+                                awayColor: awayPreset?.accentColor || '#f97316',
+                                awayScore: m.awayScore || 0,
+                              });
+                            } else {
+                              downloadMatchdayPosterPng({
+                                competition: m.tournamentTitle || parentCup?.title || 'BD FC PRO CUP',
+                                stageLabel: m.groupName ? `GROUP ${m.groupName}` : m.stage,
+                                matchCode: m.matchCode,
+                                homeName: m.homeName,
+                                homeShort: homePreset?.shortCode || m.homeName.slice(0, 3).toUpperCase(),
+                                homeColor: homePreset?.accentColor || '#6366f1',
+                                awayName: m.awayName,
+                                awayShort: awayPreset?.shortCode || m.awayName.slice(0, 3).toUpperCase(),
+                                awayColor: awayPreset?.accentColor || '#f97316',
+                              });
+                            }
+                            pushToast('success', `${m.matchCode} HD Poster PNG downloaded.`);
+                          }}
+                          className="h-7 px-2.5 rounded-xl nm-chip-btn text-[10px] font-black uppercase inline-flex items-center gap-1 text-indigo-600 dark:text-[#ff7a45] cursor-pointer"
+                        >
+                          <Download className="w-3 h-3" />
+                          Poster
+                        </button>
+                      </div>
                     </div>
                     <ClubTieMatchCard
                       match={m}

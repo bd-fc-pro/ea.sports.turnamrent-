@@ -7,13 +7,18 @@ import {
   Building2,
   Check,
   Crown,
+  Download,
   Inbox,
   LogIn,
+  Receipt,
+  RotateCcw,
   Search,
+  Share2,
   ShoppingBag,
   Swords,
   Tag,
   Trash2,
+  Trophy,
   UserCheck,
   UserCog,
   UserPlus,
@@ -34,6 +39,8 @@ import {
   STARTING_BUDGET,
 } from '../utils/leagueEngine';
 import { roundMoney } from '../utils/validation';
+import { buildDeepLinkUrl, copyShareUrl } from '../utils/deepLinks';
+import { downloadClubSquadSheetPng } from '../utils/broadcastGraphicsExport';
 import { PlayerCard } from '../components/PlayerCard';
 import { ClubCrest } from '../components/ClubCrest';
 import { Button, ModalShell, StatusBadge, SurfaceCard } from '../components/ui/Primitives';
@@ -170,6 +177,8 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
     toggleListForSale,
     quickReleasePlayer,
     respondToOffer,
+    returnLoanedPlayer,
+    pushToast,
   } = useLeague();
   const { playerTournamentStatsMap } = useTournaments();
 
@@ -716,12 +725,42 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  onClick={async () => {
+                    const url = buildDeepLinkUrl({ tab: 'my-club', clubId: displayedClub.id });
+                    const ok = await copyShareUrl(url);
+                    pushToast(
+                      ok ? 'success' : 'error',
+                      ok ? `Shareable link copied for ${displayedClub.name}.` : 'Could not copy link.'
+                    );
+                  }}
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  Share
+                </Button>
+                <Button
+                  size="xs"
+                  variant="premium"
+                  onClick={() => {
+                    downloadClubSquadSheetPng({
+                      club: displayedClub,
+                      players: squadPlayers,
+                      seasonName: state.seasonName,
+                    });
+                    pushToast('success', `${displayedClub.shortCode} HD Squad Sheet PNG downloaded.`);
+                  }}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Squad PNG
+                </Button>
                 <select
                   value={displayedClub.id}
                   onChange={(e) => enterClubSection(e.target.value)}
                   aria-label="Switch club section"
-                  className="h-11 px-3.5 rounded-2xl nm-input text-xs font-bold cursor-pointer max-w-[230px]"
+                  className="h-10 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer max-w-[200px]"
                 >
                   {state.clubs.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -1020,6 +1059,51 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                   </form>
                 )}
               </div>
+
+              {/* Club Trophy Cabinet */}
+              {(displayedClub.trophies || []).length > 0 && (
+                <div className="pt-4 border-t border-slate-200/80 dark:border-white/10 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-amber-600 dark:text-amber-300">
+                      <Trophy className="w-3.5 h-3.5" />
+                      Club Trophy Cabinet ({(displayedClub.trophies || []).length})
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {(displayedClub.trophies || []).map((trophy) => (
+                      <div
+                        key={trophy.id}
+                        className="nm-inset rounded-2xl p-3 flex items-center justify-between gap-2.5"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                              trophy.rank === 1
+                                ? 'bg-amber-500/20 text-amber-500'
+                                : trophy.rank === 2
+                                ? 'bg-slate-400/20 text-slate-500 dark:text-slate-300'
+                                : 'bg-orange-500/20 text-orange-500'
+                            }`}
+                          >
+                            <Trophy className="w-4 h-4" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-xs font-black text-slate-900 dark:text-white truncate">
+                              {trophy.title}
+                            </div>
+                            <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+                              {trophy.rank === 1 ? 'CHAMPION' : trophy.rank === 2 ? 'RUNNER-UP' : '3RD PLACE'} · {trophy.seasonLabel}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="font-mono text-[10px] font-black text-amber-600 dark:text-amber-300 shrink-0 tabular-nums">
+                          #{trophy.rank}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </SurfaceCard>
         );
@@ -1117,16 +1201,28 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                           <Tag className="w-3 h-3 shrink-0" />
                           {player.listedForSale ? 'Unlist' : 'List'}
                         </Button>
-                        <Button
-                          size="xs"
-                          variant="danger"
-                          disabled={!state.transferWindowOpen}
-                          onClick={() => setReleaseCandidate(player)}
-                          className="w-full px-2"
-                        >
-                          <Trash2 className="w-3 h-3 shrink-0" />
-                          Release
-                        </Button>
+                        {player.loanFromClubId ? (
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            onClick={() => returnLoanedPlayer(player.id)}
+                            className="w-full px-2"
+                          >
+                            <RotateCcw className="w-3 h-3 shrink-0" />
+                            Return Loan
+                          </Button>
+                        ) : (
+                          <Button
+                            size="xs"
+                            variant="danger"
+                            disabled={!state.transferWindowOpen}
+                            onClick={() => setReleaseCandidate(player)}
+                            className="w-full px-2"
+                          >
+                            <Trash2 className="w-3 h-3 shrink-0" />
+                            Release
+                          </Button>
+                        )}
                       </div>
                     </div>
                     ) : undefined
@@ -1245,16 +1341,28 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                           <Tag className="w-3 h-3 shrink-0" />
                           {benchPlayer.listedForSale ? 'Unlist' : 'List'}
                         </Button>
-                        <Button
-                          size="xs"
-                          variant="danger"
-                          disabled={!state.transferWindowOpen}
-                          onClick={() => setReleaseCandidate(benchPlayer)}
-                          className="w-full px-2"
-                        >
-                          <Trash2 className="w-3 h-3 shrink-0" />
-                          Release
-                        </Button>
+                        {benchPlayer.loanFromClubId ? (
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            onClick={() => returnLoanedPlayer(benchPlayer.id)}
+                            className="w-full px-2"
+                          >
+                            <RotateCcw className="w-3 h-3 shrink-0" />
+                            Return Loan
+                          </Button>
+                        ) : (
+                          <Button
+                            size="xs"
+                            variant="danger"
+                            disabled={!state.transferWindowOpen}
+                            onClick={() => setReleaseCandidate(benchPlayer)}
+                            className="w-full px-2"
+                          >
+                            <Trash2 className="w-3 h-3 shrink-0" />
+                            Release
+                          </Button>
+                        )}
                       </div>
                     </div>
                     ) : undefined
@@ -1336,6 +1444,10 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                 {incomingOffers.map((offer) => {
                   const player = state.players.find((p) => p.id === offer.playerId);
                   const fromClub = state.clubs.find((c) => c.id === offer.fromClubId);
+                  const swapPlayer = offer.swapPlayerId
+                    ? state.players.find((p) => p.id === offer.swapPlayerId)
+                    : null;
+                  const dealType = offer.offerType || 'CASH';
                   if (!player || !fromClub) return null;
 
                   return (
@@ -1351,15 +1463,32 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                           size="md"
                         />
                         <div className="min-w-0">
-                          <div className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                            {fromClub.name} wants{' '}
-                            <span className="text-indigo-600 dark:text-[#ff7a45]">
-                              {player.name}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <StatusBadge
+                              tone={
+                                dealType === 'SWAP'
+                                  ? 'violet'
+                                  : dealType === 'LOAN'
+                                  ? 'amber'
+                                  : 'emerald'
+                              }
+                            >
+                              {dealType}
+                            </StatusBadge>
+                            <span className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                              {fromClub.name} wants{' '}
+                              <span className="text-indigo-600 dark:text-[#ff7a45]">
+                                {player.name}
+                              </span>
                             </span>
                           </div>
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-1 font-mono">
                             <span className="text-emerald-600 dark:text-emerald-400 font-black tabular-nums">
-                              Offer: {formatMoney(offer.offerAmount)}
+                              {dealType === 'SWAP' && swapPlayer
+                                ? `${swapPlayer.shortName} (${swapPlayer.ovr}) + ${formatMoney(offer.offerAmount)}`
+                                : dealType === 'LOAN'
+                                ? `${formatMoney(offer.offerAmount)} (${offer.loanDurationMatchdays || 5} MDs)`
+                                : `Offer: ${formatMoney(offer.offerAmount)}`}
                             </span>
                             <span aria-hidden="true">·</span>
                             <span>Val: {formatMoney(player.marketValue)}</span>
@@ -1408,6 +1537,10 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
               {outgoingOffers.map((offer) => {
                 const player = state.players.find((p) => p.id === offer.playerId);
                 const toClub = state.clubs.find((c) => c.id === offer.toClubId);
+                const swapPlayer = offer.swapPlayerId
+                  ? state.players.find((p) => p.id === offer.swapPlayerId)
+                  : null;
+                const dealType = offer.offerType || 'CASH';
                 if (!player || !toClub) return null;
 
                 return (
@@ -1423,16 +1556,29 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                         size="md"
                       />
                       <div className="min-w-0">
-                        <div className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                          Bid for{' '}
-                          <span className="text-indigo-600 dark:text-[#ff7a45]">
-                            {player.name}
-                          </span>{' '}
-                          ({toClub.shortCode})
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <StatusBadge
+                            tone={
+                              dealType === 'SWAP'
+                                ? 'violet'
+                                : dealType === 'LOAN'
+                                ? 'amber'
+                                : 'indigo'
+                            }
+                          >
+                            {dealType}
+                          </StatusBadge>
+                          <span className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                            {player.name} ({toClub.shortCode})
+                          </span>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-1 font-mono">
                           <span className="text-amber-600 dark:text-amber-300 font-black tabular-nums">
-                            {formatMoney(offer.offerAmount)}
+                            {dealType === 'SWAP' && swapPlayer
+                              ? `${swapPlayer.shortName} + ${formatMoney(offer.offerAmount)}`
+                              : dealType === 'LOAN'
+                              ? `${formatMoney(offer.offerAmount)} (${offer.loanDurationMatchdays || 5} MDs)`
+                              : formatMoney(offer.offerAmount)}
                           </span>
                           <span aria-hidden="true">·</span>
                           <span>Val: {formatMoney(player.marketValue)}</span>
@@ -1455,6 +1601,74 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
             </div>
           )}
         </SurfaceCard>
+
+        {/* Club Financial Ledger */}
+        {(() => {
+          const clubLedger = (state.ledger || []).filter((tx) => tx.clubId === displayedClub.id);
+          return (
+            <SurfaceCard className="lg:col-span-12 p-5 sm:p-6 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-2xl nm-chip-btn flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+                    <Receipt className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <span className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
+                      Club Treasury Audit
+                    </span>
+                    <h2 className="text-xl font-black uppercase italic tracking-tight text-slate-900 dark:text-slate-50 leading-none">
+                      Financial Ledger
+                    </h2>
+                  </div>
+                </div>
+                <StatusBadge tone="slate">{clubLedger.length} Entries</StatusBadge>
+              </div>
+
+              {clubLedger.length === 0 ? (
+                <div className="nm-inset rounded-2xl py-8 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                  No treasury transactions recorded for {displayedClub.name} yet. Signings, auctions, match prizes, and releases appear here automatically.
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                  {clubLedger.slice(0, 30).map((tx) => {
+                    const isCredit = tx.amount >= 0;
+                    return (
+                      <div
+                        key={tx.id}
+                        className="nm-inset rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <StatusBadge tone={isCredit ? 'emerald' : 'rose'}>
+                              {tx.type.replace(/_/g, ' ')}
+                            </StatusBadge>
+                            <span className="font-bold text-slate-900 dark:text-white truncate">
+                              {tx.description}
+                            </span>
+                          </div>
+                          <div className="text-[10.5px] text-slate-500 dark:text-slate-400 font-mono mt-0.5">
+                            Balance After: {formatMoney(tx.balanceAfter)} ·{' '}
+                            {new Date(tx.createdAtMs).toLocaleDateString()}
+                          </div>
+                        </div>
+                        <span
+                          className={`font-mono text-sm font-black tabular-nums shrink-0 ${
+                            isCredit
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          {isCredit ? '+' : ''}
+                          {formatMoney(tx.amount)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </SurfaceCard>
+          );
+        })()}
       </section>
           </motion.section>
         )}

@@ -172,6 +172,7 @@ function mapTournamentDoc(id: string, data: Record<string, unknown>): Tournament
     knockoutInitialized: Boolean(data.knockoutInitialized),
     championUid: data.championUid ? String(data.championUid) : null,
     championName: data.championName ? String(data.championName) : null,
+    prizesDistributed: Boolean(data.prizesDistributed),
     isSandbox: false,
     createdAtMs: created?.toMillis ? created.toMillis() : Date.now(),
   };
@@ -2257,6 +2258,7 @@ export interface TournamentSettingsPatch {
   telegramLink?: string | null;
   otherSocialLink?: string | null;
   supportNotice?: string | null;
+  prizesDistributed?: boolean;
 }
 
 export async function updateTournamentSettings(
@@ -2332,6 +2334,9 @@ export async function updateTournamentSettings(
   }
   if (patch.supportNotice !== undefined) {
     sanitized.supportNotice = patch.supportNotice ? truncateString(patch.supportNotice, 300) : null;
+  }
+  if (patch.prizesDistributed !== undefined) {
+    sanitized.prizesDistributed = Boolean(patch.prizesDistributed);
   }
 
   if (tournament.isSandbox) {

@@ -89,6 +89,7 @@ import {
 } from '../services/tournamentService';
 import { getDemoRosterForClub } from '../data/demoTournamentSeed';
 import { db as primaryDb } from '../lib/firebase';
+import { dispatchBrowserNotification } from '../utils/browserPush';
 import { useLeague } from './LeagueContext';
 
 interface TournamentContextValue {
@@ -209,6 +210,8 @@ interface TournamentContextValue {
   restoreDemoTournament: (tournament: TournamentRecord) => Promise<boolean>;
   simulateDemoStage: (tournament: TournamentRecord) => Promise<boolean>;
   resetTournamentEmergency: (tournament: TournamentRecord) => Promise<boolean>;
+  distributeTournamentPrizes: (tournament: TournamentRecord, matchesOverride?: TournamentMatchRecord[]) => Promise<boolean>;
+  syncSelectedTournamentStats: () => number;
   playerTournamentStatsMap: Record<string, PlayerTournamentStanding>;
   submitMatchReport: (
     match: TournamentMatchRecord,
@@ -316,6 +319,8 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
     canDeployLineups,
     pushToast,
     setAuthModalOpen,
+    syncStatsFromTournamentMatches,
+    awardTournamentPrizesAndTrophies,
   } = useLeague();
 
   const isPrivilegedAdmin = canManageSystem || canManageTournaments;
@@ -465,6 +470,19 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         if (olderNotifications.length === 0) {
           setHasMoreNotifications(hasMore);
         }
+        // Dispatch native browser push for fresh unread notifications (last 2 minutes)
+        const freshnessCutoff = Date.now() - 120_000;
+        items
+          .filter((n) => !n.read && n.createdAtMs >= freshnessCutoff)
+          .slice(0, 3)
+          .forEach((n) => {
+            dispatchBrowserNotification({
+              id: n.id,
+              title: `BD FC PRO · ${n.title}`,
+              body: n.message,
+              tag: n.tournamentId || n.matchId || n.id,
+            });
+          });
       }
     );
 
@@ -1042,6 +1060,72 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
     [leagueState.players, openTournamentHub, pushToast, refreshAllDetails, selectedMatches.length]
   );
 
+  const distributeTournamentPrizes = useCallback(
+    async (
+      tournament: TournamentRecord,
+      matchesOverride?: TournamentMatchRecord[]
+    ): Promise<boolean> => {
+      const sourceMatches = matchesOverride || selectedMatches;
+      const finalMatch = sourceMatches.find((m) => m.stage === 'FINAL' && m.status === 'completed');
+      const bronzeMatch = sourceMatches.find((m) => m.stage === '3RD_PLACE' && m.status === 'completed');
+
+      const rankedClubIds: string[] = [];
+      if (finalMatch) {
+        const winnerIsHome =
+          finalMatch.winnerUid && finalMatch.winnerUid === finalMatch.homeUid
+            ? true
+            : (finalMatch.homeScore || 0) >= (finalMatch.awayScore || 0);
+        const champClubId = winnerIsHome ? finalMatch.homeClubId : finalMatch.awayClubId;
+        const runnerClubId = winnerIsHome ? finalMatch.awayClubId : finalMatch.homeClubId;
+        if (champClubId) rankedClubIds.push(champClubId);
+        if (runnerClubId) rankedClubIds.push(runnerClubId);
+      } else if (tournament.championName) {
+        const matched = leagueState.clubs.find((c) => c.name === tournament.championName);
+        if (matched) rankedClubIds.push(matched.id);
+      }
+
+      if (bronzeMatch) {
+        const thirdIsHome =
+          bronzeMatch.winnerUid && bronzeMatch.winnerUid === bronzeMatch.homeUid
+            ? true
+            : (bronzeMatch.homeScore || 0) >= (bronzeMatch.awayScore || 0);
+        const thirdClubId = thirdIsHome ? bronzeMatch.homeClubId : bronzeMatch.awayClubId;
+        if (thirdClubId) rankedClubIds.push(thirdClubId);
+      }
+
+      if (rankedClubIds.length === 0) {
+        pushToast('info', 'Complete the Grand Final to identify the Champion before awarding prizes.');
+        return false;
+      }
+
+      const res = awardTournamentPrizesAndTrophies({
+        tournamentId: tournament.id,
+        tournamentTitle: tournament.title,
+        seasonLabel: tournament.seasonLabel || 'Official Cup',
+        competitionType: tournament.competitionType,
+        prizePool: tournament.prizePool,
+        rewardSplit: tournament.rewardSplit,
+        rankedClubIds,
+      });
+
+      if (res.ok) {
+        await updateTournamentSettings(primaryDb, tournament, {
+          status: 'COMPLETED',
+          prizesDistributed: true,
+        }).catch(() => {});
+        if (tournament.isSandbox) setSandboxStoreTick((n) => n + 1);
+      }
+      return res.ok;
+    },
+    [awardTournamentPrizesAndTrophies, leagueState.clubs, pushToast, selectedMatches]
+  );
+
+  const syncSelectedTournamentStats = useCallback((): number => {
+    const merged = new Map<string, TournamentMatchRecord>();
+    [...allMatchesIndex, ...selectedMatches].forEach((m) => merged.set(`${m.tournamentId}:${m.id}`, m));
+    return syncStatsFromTournamentMatches(Array.from(merged.values()), false);
+  }, [allMatchesIndex, selectedMatches, syncStatsFromTournamentMatches]);
+
   const autoProgressStage = useCallback(
     async (tournament: TournamentRecord) => {
       try {
@@ -1060,6 +1144,11 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         if (tournament.isSandbox) setSandboxStoreTick((n) => n + 1);
         await openTournamentHub(tournament.id);
         await refreshAllDetails();
+        // Auto-sync stats & auto-distribute prizes if tournament just crowned a Champion!
+        syncStatsFromTournamentMatches(det.matches, true);
+        if (res.summary.toLowerCase().includes('champion')) {
+          await distributeTournamentPrizes(tournament, det.matches);
+        }
         pushToast('success', res.summary);
       } catch (err) {
         console.error(err);
@@ -1069,7 +1158,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         );
       }
     },
-    [authUser?.uid, leagueState.players, openTournamentHub, pushToast, refreshAllDetails]
+    [authUser?.uid, distributeTournamentPrizes, leagueState.players, openTournamentHub, pushToast, refreshAllDetails, syncStatsFromTournamentMatches]
   );
 
   const startKnockoutStage = useCallback(
@@ -1178,10 +1267,13 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         if (match.isSandbox) setSandboxStoreTick((n) => n + 1);
         setSelectedMatches((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
         setAllMatchesIndex((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+        if (action === 'confirm') {
+          syncStatsFromTournamentMatches([updated], true);
+        }
         pushToast(
           action === 'confirm' ? 'success' : 'info',
           action === 'confirm'
-            ? 'Leg result confirmed & club/player points updated!'
+            ? 'Leg result confirmed & club/player card stats updated!'
             : 'Leg flagged for Referee / Admin review.'
         );
         return true;
@@ -1191,7 +1283,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         return false;
       }
     },
-    [authUser?.uid, pushToast]
+    [authUser?.uid, pushToast, syncStatsFromTournamentMatches]
   );
 
   const resolvePlayerLegAsAdmin = useCallback(
@@ -1213,7 +1305,8 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         if (match.isSandbox) setSandboxStoreTick((n) => n + 1);
         setSelectedMatches((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
         setAllMatchesIndex((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
-        pushToast('success', `Official leg score locked (${homeScore}-${awayScore})!`);
+        syncStatsFromTournamentMatches([updated], true);
+        pushToast('success', `Official leg score locked (${homeScore}-${awayScore}) & player stats synced!`);
         return true;
       } catch (err) {
         console.error(err);
@@ -1221,7 +1314,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         return false;
       }
     },
-    [authUser?.uid, pushToast]
+    [authUser?.uid, pushToast, syncStatsFromTournamentMatches]
   );
 
   const updateTournamentConfig = useCallback(
@@ -2110,6 +2203,8 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       restoreDemoTournament,
       simulateDemoStage,
       resetTournamentEmergency,
+      distributeTournamentPrizes,
+      syncSelectedTournamentStats,
       playerTournamentStatsMap,
       submitMatchReport,
       confirmOrDisputeMatch,
@@ -2186,6 +2281,8 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       restoreDemoTournament,
       simulateDemoStage,
       resetTournamentEmergency,
+      distributeTournamentPrizes,
+      syncSelectedTournamentStats,
       playerTournamentStatsMap,
       submitMatchReport,
       confirmOrDisputeMatch,

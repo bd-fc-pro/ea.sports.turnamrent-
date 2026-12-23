@@ -1,8 +1,11 @@
-import { BLUEPRINT_LIMITS } from './validation';
+import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
+import { auth, storage } from '../lib/firebase';
+import { BLUEPRINT_LIMITS, sanitizeId } from './validation';
 
 const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
 const MAX_RAW_FILE_BYTES = 15 * 1024 * 1024; // 15 MB input guard
 const TARGET_MAX_DATA_URI_CHARS = BLUEPRINT_LIMITS.PLAYER_PHOTO_URL_MAX - 8000;
+const STORAGE_UPLOAD_TIMEOUT_MS = 4500;
 
 function loadImageElement(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -20,13 +23,12 @@ function loadImageElement(file: File): Promise<HTMLImageElement> {
   });
 }
 
-function renderPortraitCanvas(
+function drawPortraitToCanvas(
   img: HTMLImageElement,
   targetW: number,
   targetH: number,
-  mime: 'image/webp' | 'image/jpeg',
-  quality: number
-): string {
+  mime: 'image/webp' | 'image/jpeg'
+): HTMLCanvasElement {
   const srcW = img.naturalWidth || img.width;
   const srcH = img.naturalHeight || img.height;
 
@@ -72,15 +74,59 @@ function renderPortraitCanvas(
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, sx, sy, sw, sh, 0, 0, finalW, finalH);
+  return canvas;
+}
 
-  return canvas.toDataURL(mime, quality);
+function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality: number): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), mime, quality);
+  });
+}
+
+async function tryUploadToFirebaseStorage(
+  blob: Blob,
+  folder = 'portraits',
+  entityKey?: string
+): Promise<string | null> {
+  if (!storage || !auth.currentUser) return null;
+  try {
+    const safeKey = sanitizeId(entityKey || `${auth.currentUser.uid}-${Date.now().toString(36)}`, 64);
+    const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+    const path = `bdfc-media/${folder}/${auth.currentUser.uid}/${safeKey}-${Date.now().toString(36)}.${ext}`;
+    const fileRef = storageRef(storage, path);
+
+    const uploadPromise = (async () => {
+      await uploadBytes(fileRef, blob, {
+        contentType: blob.type || 'image/webp',
+        cacheControl: 'public,max-age=31536000,immutable',
+      });
+      return getDownloadURL(fileRef);
+    })();
+
+    const timeoutPromise = new Promise<null>((resolve) =>
+      window.setTimeout(() => resolve(null), STORAGE_UPLOAD_TIMEOUT_MS)
+    );
+
+    const url = await Promise.race([uploadPromise, timeoutPromise]);
+    if (typeof url === 'string' && /^https:\/\/[^\s"'<>]+$/i.test(url)) {
+      return url;
+    }
+    return null;
+  } catch {
+    // Graceful fallback to embedded HD WebP Data URI if Storage bucket/rules are unavailable
+    return null;
+  }
 }
 
 /**
- * Crops and encodes a high-definition player portrait (up to 720x1080 WebP)
- * while staying within Firestore's verified document size limit.
+ * Crops and encodes a high-definition player portrait (up to 720x1080 WebP).
+ * Uploads to Firebase Storage CDN first for ultra-light Firestore documents,
+ * automatically falling back to a verified HD WebP Data URI if offline/unconfigured.
  */
-export async function processPlayerPortraitFile(file: File): Promise<string> {
+export async function processPlayerPortraitFile(
+  file: File,
+  options?: { entityKey?: string; skipCloudStorage?: boolean }
+): Promise<string> {
   if (!ALLOWED_IMAGE_TYPES.includes(file.type.toLowerCase())) {
     throw new Error('Please upload a PNG, JPG, or WebP image.');
   }
@@ -89,6 +135,20 @@ export async function processPlayerPortraitFile(file: File): Promise<string> {
   }
 
   const img = await loadImageElement(file);
+
+  // 1. Try Firebase Storage CDN upload with full 720x1080 HD WebP first
+  if (!options?.skipCloudStorage && storage && auth.currentUser) {
+    const hdCanvas = drawPortraitToCanvas(img, 720, 1080, 'image/webp');
+    const hdBlob = await canvasToBlob(hdCanvas, 'image/webp', 0.92);
+    if (hdBlob && hdBlob.size > 0) {
+      const cdnUrl = await tryUploadToFirebaseStorage(hdBlob, 'portraits', options?.entityKey);
+      if (cdnUrl) {
+        return cdnUrl;
+      }
+    }
+  }
+
+  // 2. Fallback: crisp compressed WebP/JPEG Data URI within Firestore size bounds
   const attempts: Array<{ w: number; h: number; mime: 'image/webp' | 'image/jpeg'; q: number }> = [
     { w: 720, h: 1080, mime: 'image/webp', q: 0.92 },
     { w: 720, h: 1080, mime: 'image/webp', q: 0.86 },
@@ -100,7 +160,8 @@ export async function processPlayerPortraitFile(file: File): Promise<string> {
   ];
 
   for (const step of attempts) {
-    const dataUri = renderPortraitCanvas(img, step.w, step.h, step.mime, step.q);
+    const canvas = drawPortraitToCanvas(img, step.w, step.h, step.mime);
+    const dataUri = canvas.toDataURL(step.mime, step.q);
     if (
       dataUri.startsWith(`data:${step.mime};base64,`) &&
       dataUri.length <= TARGET_MAX_DATA_URI_CHARS
