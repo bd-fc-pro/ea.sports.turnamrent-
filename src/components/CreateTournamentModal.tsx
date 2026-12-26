@@ -16,7 +16,7 @@ import { Button, ModalShell, StatusBadge } from './ui/Primitives';
 const TEAM_FORMATS: TeamFormatSize[] = [4, 5, 6, 7];
 
 export function CreateTournamentModal() {
-  const { authUser, userProfile, activeShard, canManageTournaments } = useLeague();
+  const { authUser, userProfile, activeShard, canManageSystem, canManageTournaments } = useLeague();
   const { createModalOpen, setCreateModalOpen, createTournament } = useTournaments();
 
   const [mode, setMode] = useState<'official' | 'sandbox'>(authUser ? 'official' : 'sandbox');
@@ -122,7 +122,7 @@ export function CreateTournamentModal() {
             }`}
           >
             <Shield className="w-3.5 h-3.5" />
-            Official ({activeShard.name})
+            {canManageSystem ? `Official (${activeShard.name})` : 'Official Arena'}
           </button>
           <button
             type="button"

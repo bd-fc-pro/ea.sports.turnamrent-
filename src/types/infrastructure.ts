@@ -23,18 +23,18 @@ export const USER_ROLE_LABELS: Record<UserRole, string> = {
 
 export const USER_ROLE_DESCRIPTIONS: Record<UserRole, string> = {
   SUPER_ADMIN:
-    'Master Admin: exclusive website Control Panel access (assign user roles, Database & Cache, Global Alerts, Match Engine & Player Pool).',
+    'Master Admin: full website control (assign roles by Gmail, appoint Club Managers, create & manage tournaments, add Tournament Admins & Group Referees, update player profiles). Cannot act as a Club Manager.',
   LEAGUE_ADMIN:
-    'Admin: create and manage tournaments, approve registrations, schedule 5v5 Club Ties, and resolve match disputes.',
+    'Admin: create and manage tournaments, approve registrations, schedule Club Ties, and resolve match disputes. Can update own profile.',
   CLUB_MANAGER:
-    'Manager: acquire and manage a club, handle squad lineups & transfers, and appoint Club Captain.',
+    'Manager: assigned by Master Admin to manage a specific club, handle squad lineups & transfers, and appoint Club Captain. Can update own profile.',
   REFEREE:
-    'Referee: verify H2H screenshot proofs, resolve reported or disputed matches, and lock official scores.',
+    'Referee: upload & verify match results, review proofs, resolve disputes, and lock official scores. Can update own profile.',
   CAPTAIN:
-    'Captain: select Active 5 + Bench for club ties, map 1v1 opponent pairings, and deploy matchday fixtures.',
+    'Captain: select Active lineup + Bench for club ties, map 1v1 opponent pairings, and deploy fixtures. Can update own profile.',
   PLAYER:
-    'Player (Default): sign into a club squad, compete in 1v1 H2H matches, and report or confirm match scores.',
-  MODERATOR: 'Oversee transfer window operations and review match & market activity.',
+    'Player (Default): compete in club squads and H2H matches. Profile & player card updates are managed exclusively by Master Admin.',
+  MODERATOR: 'Oversee transfer window operations and review match & market activity. Can update own profile.',
   SPECTATOR: 'Read-only access to Arena standings, fixtures, live market prices, and transfer news.',
 };
 

@@ -133,6 +133,25 @@ export const DEFAULT_TOURNAMENT_RULES: string[] = [
   'All results must include valid match score verification. Disputes are reviewed and finalized by Official Referees or Tournament Admins.',
 ];
 
+export type TournamentRefereeSlot = 'A' | 'B' | 'C' | 'D' | 'KNOCKOUT';
+
+export const TOURNAMENT_REFEREE_SLOTS: Array<{
+  slot: TournamentRefereeSlot;
+  label: string;
+}> = [
+  { slot: 'A', label: 'Group A Referee' },
+  { slot: 'B', label: 'Group B Referee' },
+  { slot: 'C', label: 'Group C Referee' },
+  { slot: 'D', label: 'Group D Referee' },
+  { slot: 'KNOCKOUT', label: 'Knockout Referee' },
+];
+
+export interface TournamentStaffMember {
+  uid: string;
+  displayName: string;
+  email?: string | null;
+}
+
 export interface TournamentRecord {
   id: string;
   shortCode: string;
@@ -141,6 +160,10 @@ export interface TournamentRecord {
   description?: string;
   organizerName: string;
   creatorUid: string;
+  tournamentAdminUids?: string[];
+  tournamentAdmins?: TournamentStaffMember[];
+  groupReferees?: Partial<Record<TournamentRefereeSlot, TournamentStaffMember>>;
+  refereeUids?: string[];
   format: TournamentFormat;
   competitionType?: CompetitionCategory;
   teamSize?: TeamFormatSize;

@@ -991,7 +991,18 @@ export function MyMatchesView() {
                       tournamentTitle={m.tournamentTitle || parentCup?.title}
                       resultUploadAuthority={parentCup?.resultUploadAuthority}
                       currentUid={authUser?.uid}
-                      canActAsAdminOrRef={canUseRefereeDesk}
+                      canActAsAdminOrRef={Boolean(
+                        canUseRefereeDesk ||
+                          (authUser &&
+                            parentCup &&
+                            (parentCup.creatorUid === authUser.uid ||
+                              parentCup.tournamentAdminUids?.includes(authUser.uid) ||
+                              parentCup.groupReferees?.[
+                                m.stage === 'GROUP'
+                                  ? ((m.groupName || 'A') as 'A' | 'B' | 'C' | 'D')
+                                  : 'KNOCKOUT'
+                              ]?.uid === authUser.uid))
+                      )}
                       defaultExpanded={(m.playerLegs?.length || 0) > 0}
                       onCopyMatchCode={(code) => {
                         navigator.clipboard?.writeText(code).catch(() => {});

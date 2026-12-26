@@ -169,10 +169,23 @@ export function TournamentHubModal() {
     if (!selectedTournament) return false;
     if (isPrivilegedAdmin) return true;
     if (selectedTournament.isSandbox) return canManageTournaments;
-    return Boolean(authUser && selectedTournament.creatorUid === authUser.uid);
+    return Boolean(
+      authUser &&
+        (selectedTournament.creatorUid === authUser.uid ||
+          selectedTournament.tournamentAdminUids?.includes(authUser.uid))
+    );
   }, [authUser, canManageTournaments, isPrivilegedAdmin, selectedTournament]);
 
-  const canActAsAdminOrRef = isHost || canActAsReferee;
+  const canActAsMatchOfficial = (match: TournamentMatchRecord): boolean => {
+    if (isHost || canActAsReferee) return true;
+    if (!authUser || !selectedTournament?.groupReferees) return false;
+    const slot =
+      match.stage === 'GROUP' ? ((match.groupName || 'A') as 'A' | 'B' | 'C' | 'D') : 'KNOCKOUT';
+    return selectedTournament.groupReferees[slot]?.uid === authUser.uid;
+  };
+
+  const selectedGroupReferee = selectedTournament?.groupReferees?.[selectedGroup as 'A' | 'B' | 'C' | 'D'];
+  const knockoutReferee = selectedTournament?.groupReferees?.KNOCKOUT;
 
   const managerLockedClubId =
     !isPrivilegedAdmin && userProfile?.assignedClubId ? userProfile.assignedClubId : null;
@@ -1269,10 +1282,17 @@ export function TournamentHubModal() {
 
             {/* Group Fixtures */}
             <div className="space-y-3.5">
-              <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
-                <h3 className="text-base font-black tracking-tight text-slate-900 dark:text-white">
-                  Group {selectedGroup} Fixtures ({filteredGroupMatches.length})
-                </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base font-black tracking-tight text-slate-900 dark:text-white">
+                    Group {selectedGroup} Fixtures ({filteredGroupMatches.length})
+                  </h3>
+                  {selectedGroupReferee && (
+                    <StatusBadge tone="emerald">
+                      Ref: {selectedGroupReferee.displayName}
+                    </StatusBadge>
+                  )}
+                </div>
                 <span className="text-xs text-slate-500 dark:text-slate-400">
                   Expand any club tie to report or verify all {teamSize} pairs × {legsPerPairing}{' '}
                   {legsPerPairing === 2 ? 'Home & Away legs' : 'leg'}
@@ -1299,7 +1319,7 @@ export function TournamentHubModal() {
                       match={m}
                       resultUploadAuthority={selectedTournament.resultUploadAuthority}
                       currentUid={authUser?.uid}
-                      canActAsAdminOrRef={canActAsAdminOrRef}
+                      canActAsAdminOrRef={canActAsMatchOfficial(m)}
                       onCopyMatchCode={(code) => handleCopy(code, 'Match ID')}
                       onReportLeg={reportPlayerLeg}
                       onConfirmOrDisputeLeg={confirmOrDisputePlayerLeg}
@@ -1358,7 +1378,7 @@ export function TournamentHubModal() {
             </div>
 
             {/* Stage Heading */}
-            <div className="flex items-center justify-between px-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
               <div>
                 <h2 className="text-xl font-black tracking-tight text-slate-900 dark:text-white">
                   {bracketStage === 'QTR'
@@ -1373,6 +1393,11 @@ export function TournamentHubModal() {
                   Aggregate score across {matchesPerTie} player matches decides who advances
                 </p>
               </div>
+              {knockoutReferee && (
+                <StatusBadge tone="emerald">
+                  Knockout Ref: {knockoutReferee.displayName}
+                </StatusBadge>
+              )}
             </div>
 
             {/* FINAL & 3RD PLACE VIEW */}
@@ -1481,7 +1506,7 @@ export function TournamentHubModal() {
                       match={m}
                       resultUploadAuthority={selectedTournament.resultUploadAuthority}
                       currentUid={authUser?.uid}
-                      canActAsAdminOrRef={canActAsAdminOrRef}
+                      canActAsAdminOrRef={canActAsMatchOfficial(m)}
                       onCopyMatchCode={(code) => handleCopy(code, 'Match ID')}
                       onReportLeg={reportPlayerLeg}
                       onConfirmOrDisputeLeg={confirmOrDisputePlayerLeg}

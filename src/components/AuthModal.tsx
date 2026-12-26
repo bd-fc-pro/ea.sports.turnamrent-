@@ -1,11 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import {
   CheckCircle2,
-  Eye,
-  EyeOff,
   Loader2,
-  LogIn,
-  UserPlus,
   X,
 } from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
@@ -243,19 +239,8 @@ export function AuthModal() {
     authModalOpen,
     setAuthModalOpen,
     signInWithGoogle,
-    signInWithEmail,
-    signUpWithEmail,
-    resetPassword,
     cloudBusy,
   } = useLeague();
-
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
-  const [displayName, setDisplayName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [formNotice, setFormNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!authModalOpen) return;
@@ -270,54 +255,6 @@ export function AuthModal() {
 
   if (!authModalOpen) return null;
 
-  const switchMode = (nextMode: 'signin' | 'signup') => {
-    setMode(nextMode);
-    setFormError(null);
-    setFormNotice(null);
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-    setFormNotice(null);
-
-    if (!email.trim() || !password) {
-      setFormError('Please enter your email and password.');
-      return;
-    }
-
-    if (mode === 'signin') {
-      const res = await signInWithEmail(email.trim(), password);
-      if (!res.ok && res.error) setFormError(res.error);
-    } else {
-      if (password.length < 6) {
-        setFormError('Password must be at least 6 characters.');
-        return;
-      }
-      const res = await signUpWithEmail(
-        email.trim(),
-        password,
-        displayName.trim() || email.trim().split('@')[0],
-      );
-      if (!res.ok && res.error) setFormError(res.error);
-    }
-  };
-
-  const handleForgotPassword = async () => {
-    setFormError(null);
-    setFormNotice(null);
-    if (!email.trim()) {
-      setFormError('Enter your email address above first to reset your password.');
-      return;
-    }
-    const res = await resetPassword(email.trim());
-    if (res.ok) {
-      setFormNotice('Password reset link sent. Check your inbox.');
-    } else if (res.error) {
-      setFormError(res.error);
-    }
-  };
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/75 backdrop-blur-md animate-fade-in"
@@ -327,7 +264,7 @@ export function AuthModal() {
       onClick={() => setAuthModalOpen(false)}
     >
       <div
-        className="relative w-full max-w-[400px] md:max-w-[790px] rounded-[2rem] overflow-hidden shadow-[0_30px_80px_rgba(2,12,10,0.65)] border border-white/25 dark:border-white/10 bg-[#072a21] md:bg-white md:dark:bg-[#0e1726]"
+        className="relative w-full max-w-[410px] md:max-w-[790px] rounded-[2rem] overflow-hidden shadow-[0_30px_80px_rgba(2,12,10,0.65)] border border-white/25 dark:border-white/10 bg-[#072a21] md:bg-white md:dark:bg-[#0e1726]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Mobile Full-Card Layered Paper-Cut Stadium Background (Hidden on Desktop) */}
@@ -352,197 +289,74 @@ export function AuthModal() {
 
         {/* Main Form Surface: Floating Frosted Glass on Mobile, Clean Left Column on Desktop */}
         <div className="relative z-20 p-4 pt-12 pb-6 md:p-0">
-          <div className="w-full md:w-[53%] mx-auto md:mx-0 rounded-[1.75rem] md:rounded-none bg-white/90 dark:bg-[#0e1726]/88 md:bg-transparent md:dark:bg-transparent backdrop-blur-xl md:backdrop-blur-none border border-white/75 dark:border-white/15 md:border-0 shadow-[0_20px_50px_rgba(2,18,14,0.45)] md:shadow-none px-5 py-6 sm:px-7 sm:py-7 md:px-10 md:py-9">
+          <div className="w-full md:w-[53%] mx-auto md:mx-0 rounded-[1.75rem] md:rounded-none bg-white/92 dark:bg-[#0e1726]/90 md:bg-transparent md:dark:bg-transparent backdrop-blur-xl md:backdrop-blur-none border border-white/75 dark:border-white/15 md:border-0 shadow-[0_20px_50px_rgba(2,18,14,0.45)] md:shadow-none px-5 py-7 sm:px-7 sm:py-8 md:px-10 md:py-11 flex flex-col justify-center min-h-[420px]">
             {/* Official Brand Logo & Centered Heading */}
-            <div className="text-center space-y-2 mb-5">
-              <div className="mx-auto w-14 h-14 rounded-2xl logo-white-surface p-1.5 border border-slate-200/80 dark:border-white/20 flex items-center justify-center shadow-md">
+            <div className="text-center space-y-2.5 mb-6">
+              <div className="mx-auto w-16 h-16 rounded-2xl logo-white-surface p-2 border border-slate-200/80 dark:border-white/20 flex items-center justify-center shadow-md">
                 <BrandLogo variant="badge" highRes className="w-full h-full" alt="BD FC PRO logo" />
               </div>
               <h2
                 id="auth-modal-heading"
                 className="text-2xl sm:text-[1.75rem] font-extrabold tracking-tight text-slate-900 dark:text-white"
               >
-                {mode === 'signin' ? 'Log in' : 'Register'}
+                Gmail Sign In
               </h2>
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400 leading-relaxed max-w-[290px] mx-auto">
+                Sign in or create your official BD FC PRO account using your verified Gmail address.
+              </p>
             </div>
 
-            {/* Clean Mode Switcher */}
-            <div className="mb-4 p-1 rounded-full bg-slate-100 dark:bg-white/[0.06] border border-slate-200/80 dark:border-white/10 grid grid-cols-2 gap-1">
-              <button
-                type="button"
-                onClick={() => switchMode('signin')}
-                className={`py-1.5 rounded-full text-[11px] font-bold tracking-wide transition-all cursor-pointer ${
-                  mode === 'signin'
-                    ? 'bg-gradient-to-r from-[#1a4d3e] to-[#0c3329] text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => switchMode('signup')}
-                className={`py-1.5 rounded-full text-[11px] font-bold tracking-wide transition-all cursor-pointer ${
-                  mode === 'signup'
-                    ? 'bg-gradient-to-r from-[#1a4d3e] to-[#0c3329] text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Create Account
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-3.5">
-              {mode === 'signup' && (
-                <div className="space-y-1">
-                  <label
-                    htmlFor="auth-display-name"
-                    className="block pl-3 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
-                  >
-                    Manager / Club Tag
-                  </label>
-                  <input
-                    id="auth-display-name"
-                    type="text"
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="e.g., BD_Striker"
-                    className="w-full h-11 px-4 rounded-full border border-slate-300/90 dark:border-white/20 bg-white/95 dark:bg-white/[0.06] text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-700 dark:focus:border-emerald-400 focus:ring-2 focus:ring-emerald-600/20 transition-all"
-                  />
-                </div>
-              )}
-
-              <div className="space-y-1">
-                <label
-                  htmlFor="auth-email"
-                  className="block pl-3 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
-                >
-                  Email address
-                </label>
-                <input
-                  id="auth-email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="manager@bdfcpro.com"
-                  className="w-full h-11 px-4 rounded-full border border-slate-300/90 dark:border-white/20 bg-white/95 dark:bg-white/[0.06] text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-700 dark:focus:border-emerald-400 focus:ring-2 focus:ring-emerald-600/20 transition-all"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label
-                  htmlFor="auth-password"
-                  className="block pl-3 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
-                >
-                  Password
-                </label>
-                <div className="relative">
-                  <input
-                    id="auth-password"
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    minLength={6}
-                    autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={mode === 'signin' ? 'Enter password' : 'Min. 6 characters'}
-                    className="w-full h-11 pl-4 pr-11 rounded-full border border-slate-300/90 dark:border-white/20 bg-white/95 dark:bg-white/[0.06] text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-700 dark:focus:border-emerald-400 focus:ring-2 focus:ring-emerald-600/20 transition-all"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white transition-colors cursor-pointer"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {formError && (
-                <div className="px-3.5 py-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs font-semibold text-rose-600 dark:text-rose-300 leading-snug">
-                  {formError}
-                </div>
-              )}
-
-              {formNotice && (
-                <div className="px-3.5 py-2.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-xs font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-2 leading-snug">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{formNotice}</span>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={cloudBusy}
-                className="w-full h-11 rounded-full bg-gradient-to-r from-[#235243] via-[#174236] to-[#0b3127] hover:brightness-110 active:scale-[0.99] text-white text-sm font-bold tracking-wide shadow-[0_10px_24px_rgba(11,49,39,0.35)] flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-              >
-                {cloudBusy ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : mode === 'signin' ? (
-                  <LogIn className="w-4 h-4" />
-                ) : (
-                  <UserPlus className="w-4 h-4" />
-                )}
-                {mode === 'signin' ? 'Log in' : 'Create account'}
-              </button>
-            </form>
-
-            {/* Hairline Divider */}
-            <div className="my-4 flex items-center gap-3">
-              <div className="h-px flex-1 bg-slate-300/80 dark:bg-white/15" />
-              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                or log in with
-              </span>
-              <div className="h-px flex-1 bg-slate-300/80 dark:bg-white/15" />
-            </div>
-
-            {/* Social Login Square Button + Label */}
-            <div className="flex items-center justify-center">
-              <button
-                type="button"
-                disabled={cloudBusy}
-                onClick={signInWithGoogle}
-                aria-label="Continue with Google"
-                title="Continue with Google"
-                className="group inline-flex items-center gap-2.5 h-11 px-4 rounded-xl bg-white dark:bg-white/10 border border-slate-200 dark:border-white/20 shadow-sm hover:shadow-md hover:border-emerald-500/40 transition-all cursor-pointer disabled:opacity-60"
-              >
-                <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="#4285F4"
-                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                  />
-                </svg>
-                <span className="text-xs font-bold text-slate-700 dark:text-slate-100">
-                  Google
+            {/* Primary Gmail Login / Sign Up Button */}
+            <button
+              type="button"
+              disabled={cloudBusy}
+              onClick={signInWithGoogle}
+              aria-label="Continue with Gmail"
+              className="group w-full h-12 px-5 rounded-full bg-gradient-to-r from-[#1d4f40] via-[#133b30] to-[#0a2920] hover:brightness-110 active:scale-[0.99] text-white text-sm font-bold tracking-wide shadow-[0_12px_28px_rgba(11,49,39,0.35)] flex items-center justify-center gap-3 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {cloudBusy ? (
+                <Loader2 className="w-5 h-5 animate-spin text-emerald-300" />
+              ) : (
+                <span className="w-7 h-7 rounded-full bg-white flex items-center justify-center shadow-sm shrink-0">
+                  <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                    />
+                  </svg>
                 </span>
-              </button>
-            </div>
+              )}
+              <span>{cloudBusy ? 'Connecting Gmail...' : 'Continue with Google (Gmail)'}</span>
+            </button>
 
-            {/* Forgot Password Action */}
-            <div className="mt-4 text-center">
-              <button
-                type="button"
-                disabled={cloudBusy}
-                onClick={handleForgotPassword}
-                className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 dark:text-emerald-300 dark:hover:text-emerald-200 underline-offset-4 hover:underline transition-colors cursor-pointer disabled:opacity-60"
-              >
-                Forgot password?
-              </button>
+            {/* Role & Profile Governance Info */}
+            <div className="mt-6 space-y-2.5 p-3.5 rounded-2xl bg-slate-100/90 dark:bg-white/[0.05] border border-slate-200/80 dark:border-white/10">
+              <div className="flex items-start gap-2.5 text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-slate-900 dark:text-white">Gmail-Verified Roles:</strong>{' '}
+                  Master Admin assigns your official role (Club Manager, Admin, Referee, Captain, or Player) based on your Gmail account.
+                </span>
+              </div>
+              <div className="flex items-start gap-2.5 text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-slate-900 dark:text-white">Profile Governance:</strong>{' '}
+                  Player cards & stats are maintained by Master Admin. Club Managers, Referees, Captains & Admins can update their own profiles.
+                </span>
+              </div>
             </div>
           </div>
         </div>

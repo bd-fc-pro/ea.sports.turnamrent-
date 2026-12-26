@@ -21,20 +21,29 @@ import {
   Terminal,
   Trash2,
   Upload,
+  UserCheck,
   UserMinus,
+  UserPlus,
+  Users,
 } from 'lucide-react';
 import {
   ResultUploadAuthority,
   RewardSplit,
   TeamFormatSize,
+  TOURNAMENT_REFEREE_SLOTS,
   TournamentEntryType,
   TournamentMatchRecord,
   TournamentRecord,
+  TournamentRefereeSlot,
   TournamentRegistrationRecord,
+  TournamentStaffMember,
   TournamentStage,
 } from '../types/tournament';
 import { Club } from '../types/league';
+import { UserProfileRecord } from '../types/infrastructure';
 import { generateInviteKey, TournamentSettingsPatch } from '../services/tournamentService';
+import { listAssignableUsers, listOfficialUserProfiles } from '../services/rbacService';
+import { useLeague } from '../context/LeagueContext';
 import { Button, StatusBadge } from './ui/Primitives';
 
 interface TournamentCommandPanelProps {
@@ -97,19 +106,100 @@ export function TournamentCommandPanel({
   onDeleteTournament,
   onCopyInviteKey,
 }: TournamentCommandPanelProps) {
+  const { canManageSystem, authUser } = useLeague();
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [rosterOpen, setRosterOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [staffOpen, setStaffOpen] = useState(false);
   const [manualGroupOpen, setManualGroupOpen] = useState(false);
   const [manualMatchOpen, setManualMatchOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const [assignableUsers, setAssignableUsers] = useState<UserProfileRecord[]>([]);
+  const [loadingStaffUsers, setLoadingStaffUsers] = useState(false);
+  const [selectedAdminUid, setSelectedAdminUid] = useState<string>('');
 
   const [clubToEnrollId, setClubToEnrollId] = useState<string>('');
   const [manualStage, setManualStage] = useState<TournamentStage>('GROUP');
   const [manualGroup, setManualGroup] = useState<string>('A');
   const [homeRegId, setHomeRegId] = useState<string>('');
   const [awayRegId, setAwayRegId] = useState<string>('');
+
+  const canManageStaffRoster = Boolean(
+    canManageSystem || (authUser && tournament.creatorUid === authUser.uid)
+  );
+
+  useEffect(() => {
+    if (!staffOpen || !canManageStaffRoster) return;
+    let active = true;
+    setLoadingStaffUsers(true);
+    const loader = canManageSystem ? listAssignableUsers(100) : listOfficialUserProfiles(25);
+    loader
+      .then((list) => {
+        if (!active) return;
+        setAssignableUsers(list);
+      })
+      .catch(() => {
+        if (!active) return;
+        setAssignableUsers([]);
+      })
+      .finally(() => {
+        if (active) setLoadingStaffUsers(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [canManageStaffRoster, canManageSystem, staffOpen]);
+
+  const currentTournamentAdmins = tournament.tournamentAdmins || [];
+  const currentGroupReferees = tournament.groupReferees || {};
+
+  const handleAddTournamentAdmin = async () => {
+    if (!selectedAdminUid) return;
+    const candidate = assignableUsers.find((u) => u.uid === selectedAdminUid);
+    if (!candidate) return;
+    if (currentTournamentAdmins.some((a) => a.uid === candidate.uid)) return;
+    const nextAdmins: TournamentStaffMember[] = [
+      ...currentTournamentAdmins,
+      {
+        uid: candidate.uid,
+        displayName: candidate.displayName || candidate.email || 'Tournament Admin',
+        email: candidate.email,
+      },
+    ];
+    await runAction('add-t-admin', async () => {
+      await onUpdateSettings({ tournamentAdmins: nextAdmins });
+      setSelectedAdminUid('');
+    });
+  };
+
+  const handleRemoveTournamentAdmin = async (uid: string) => {
+    const nextAdmins = currentTournamentAdmins.filter((a) => a.uid !== uid);
+    await runAction(`rem-t-admin-${uid}`, async () => {
+      await onUpdateSettings({ tournamentAdmins: nextAdmins });
+    });
+  };
+
+  const handleSetGroupReferee = async (slot: TournamentRefereeSlot, uid: string) => {
+    const nextMap: Partial<Record<TournamentRefereeSlot, TournamentStaffMember>> = {
+      ...currentGroupReferees,
+    };
+    if (!uid) {
+      delete nextMap[slot];
+    } else {
+      const candidate = assignableUsers.find((u) => u.uid === uid);
+      if (!candidate) return;
+      nextMap[slot] = {
+        uid: candidate.uid,
+        displayName: candidate.displayName || candidate.email || 'Group Referee',
+        email: candidate.email,
+      };
+    }
+    await runAction(`set-ref-${slot}`, async () => {
+      await onUpdateSettings({ groupReferees: nextMap });
+    });
+  };
 
   // Tournament settings draft
   const [draftSettings, setDraftSettings] = useState<{
@@ -1086,6 +1176,188 @@ export function TournamentCommandPanel({
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tournament Staff: Tournament Admins & Group Referees (Master Admin / Host) */}
+      {canManageStaffRoster && (
+        <div className="nm-flat rounded-[24px] p-5 border border-indigo-400/40 dark:border-indigo-400/25 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                <Users className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  Tournament Admins &amp; Group Referees
+                  <StatusBadge tone="indigo">
+                    {currentTournamentAdmins.length} Admins · {Object.keys(currentGroupReferees).length} Refs
+                  </StatusBadge>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Appoint Tournament Admins to manage fixtures and assign Group Referees to upload &amp; lock match results.
+                </p>
+              </div>
+            </div>
+            <Button
+              size="xs"
+              variant={staffOpen ? 'primary' : 'secondary'}
+              onClick={() => setStaffOpen((v) => !v)}
+            >
+              <UserCheck className="w-3.5 h-3.5" />
+              {staffOpen ? 'Hide Staff Roster' : 'Assign Admins & Referees'}
+            </Button>
+          </div>
+
+          {staffOpen && (
+            <div className="pt-3 border-t border-slate-200/80 dark:border-white/10 space-y-5">
+              {loadingStaffUsers ? (
+                <div className="text-xs text-slate-500 dark:text-slate-400 py-3 text-center">
+                  Loading registered Gmail accounts...
+                </div>
+              ) : (
+                <>
+                  {/* 1. Tournament Admins */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-300">
+                        Tournament Admins ({currentTournamentAdmins.length}/10)
+                      </span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Full fixture, club approval &amp; bracket control in this cup
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <select
+                        value={selectedAdminUid}
+                        onChange={(e) => setSelectedAdminUid(e.target.value)}
+                        aria-label="Select user to appoint as Tournament Admin"
+                        className="flex-1 h-10 px-3 rounded-xl nm-input text-xs font-semibold cursor-pointer"
+                      >
+                        <option value="">Select registered Gmail user...</option>
+                        {assignableUsers
+                          .filter((u) => !currentTournamentAdmins.some((a) => a.uid === u.uid))
+                          .map((u) => (
+                            <option key={u.uid} value={u.uid}>
+                              {u.displayName} ({u.email || u.uid.slice(0, 8)}) — {u.role}
+                            </option>
+                          ))}
+                      </select>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={!selectedAdminUid || busyAction !== null || currentTournamentAdmins.length >= 10}
+                        onClick={handleAddTournamentAdmin}
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        Add Admin
+                      </Button>
+                    </div>
+
+                    {currentTournamentAdmins.length === 0 ? (
+                      <div className="nm-inset rounded-xl px-3.5 py-2.5 text-xs text-slate-500 dark:text-slate-400">
+                        No extra Tournament Admins assigned yet. Master Admin and the Tournament Host always have full access.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {currentTournamentAdmins.map((admin) => (
+                          <div
+                            key={admin.uid}
+                            className="nm-inset rounded-xl px-3 py-2 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                {admin.displayName}
+                              </div>
+                              {admin.email && (
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                  {admin.email}
+                                </div>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={busyAction !== null}
+                              onClick={() => handleRemoveTournamentAdmin(admin.uid)}
+                              className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/15 cursor-pointer shrink-0"
+                              title="Remove Tournament Admin"
+                            >
+                              <UserMinus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 2. Group & Knockout Referees */}
+                  <div className="pt-4 border-t border-slate-200/80 dark:border-white/10 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-300">
+                        Group &amp; Knockout Referees (Result Uploaders)
+                      </span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Can upload &amp; finalize match results in their assigned group
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {TOURNAMENT_REFEREE_SLOTS.map(({ slot, label }) => {
+                        const assigned = currentGroupReferees[slot];
+                        return (
+                          <div key={slot} className="nm-inset rounded-xl p-3 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-black text-slate-800 dark:text-slate-100">
+                                {label} Referee
+                              </span>
+                              {assigned ? (
+                                <StatusBadge tone="emerald">Assigned</StatusBadge>
+                              ) : (
+                                <StatusBadge tone="slate">Unassigned</StatusBadge>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <select
+                                value={assigned?.uid || ''}
+                                disabled={busyAction !== null}
+                                onChange={(e) => handleSetGroupReferee(slot, e.target.value)}
+                                aria-label={`Assign Referee for ${label}`}
+                                className="flex-1 h-9 px-2.5 rounded-xl nm-input text-xs font-semibold cursor-pointer"
+                              >
+                                <option value="">No Group Referee</option>
+                                {assigned && !assignableUsers.some((u) => u.uid === assigned.uid) && (
+                                  <option value={assigned.uid}>
+                                    {assigned.displayName} {assigned.email ? `(${assigned.email})` : ''}
+                                  </option>
+                                )}
+                                {assignableUsers.map((u) => (
+                                  <option key={u.uid} value={u.uid}>
+                                    {u.displayName} ({u.email || u.uid.slice(0, 8)})
+                                  </option>
+                                ))}
+                              </select>
+                              {assigned && (
+                                <button
+                                  type="button"
+                                  disabled={busyAction !== null}
+                                  onClick={() => handleSetGroupReferee(slot, '')}
+                                  className="p-2 rounded-lg text-rose-500 hover:bg-rose-500/15 cursor-pointer shrink-0"
+                                  title="Clear Referee"
+                                >
+                                  <UserMinus className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>

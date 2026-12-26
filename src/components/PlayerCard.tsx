@@ -604,7 +604,7 @@ export function PlayerCard({
   compact = false,
   actions,
 }: PlayerCardProps) {
-  const { authUser, canManageTournaments, updatePlayerPhoto, pushToast } = useLeague();
+  const { authUser, canManageTournaments, canEditOwnProfile, updatePlayerPhoto, pushToast } = useLeague();
   const { playerTournamentStatsMap } = useTournaments();
   const tournamentStats = playerTournamentStatsMap[player.id];
 
@@ -619,7 +619,8 @@ export function PlayerCard({
   }, [player.photoUrl]);
 
   const canEditPhoto = Boolean(
-    canManageTournaments || (authUser && player.linkedUid && player.linkedUid === authUser.uid)
+    canManageTournaments ||
+      (authUser && canEditOwnProfile && player.linkedUid && player.linkedUid === authUser.uid)
   );
 
   const derivedMetrics = useMemo(() => {

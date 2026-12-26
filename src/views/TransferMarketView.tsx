@@ -809,7 +809,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
               </div>
             ) : (
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Past closed or sold player auctions are loaded on demand to minimize database reads.
+                Past closed or sold player auctions load on demand when opened.
               </p>
             )}
           </SurfaceCard>

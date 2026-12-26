@@ -145,7 +145,9 @@ export function StandingsView({ onNavigate, onOpenH2H }: StandingsViewProps) {
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
                             {club.managerName} · {formatMoney(club.budget)}
-                            {club.databaseProjectId ? ` · DB:${club.databaseProjectId}` : ''}
+                            {canManageSystem && club.databaseProjectId
+                              ? ` · DB:${club.databaseProjectId}`
+                              : ''}
                           </div>
                         </div>
                       </div>

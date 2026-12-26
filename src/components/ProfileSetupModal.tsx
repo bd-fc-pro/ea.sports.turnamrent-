@@ -29,6 +29,7 @@ export function ProfileSetupModal() {
     authUser,
     userProfile,
     userRole,
+    canEditOwnProfile,
     profileModalOpen,
     setProfileModalOpen,
     saveCompetitiveProfile,
@@ -97,6 +98,10 @@ export function ProfileSetupModal() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    if (!canEditOwnProfile) {
+      setErrorMsg('Player profiles can only be updated by Master Admin.');
+      return;
+    }
 
     const cleanFullName = (fullName.trim() || inGameName.trim()).slice(0, 50);
     const cleanIdName = inGameName.trim();
@@ -142,10 +147,24 @@ export function ProfileSetupModal() {
     <ModalShell
       open={profileModalOpen}
       onClose={() => setProfileModalOpen(false)}
-      title="Official Player Card & Profile Setup"
-      subtitle="Build your BD FC PRO player card. This card represents you across Profile, Clubs, and the Transfer Market."
+      title="Official Profile & Card Setup"
+      subtitle="Manage your BD FC PRO identity card. Player cards are governed by Master Admin."
       maxWidthClass="max-w-4xl"
     >
+      {authUser && !canEditOwnProfile ? (
+        <div className="p-6 text-center space-y-4">
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-black uppercase tracking-widest">
+            <Shield className="w-4 h-4" />
+            Master Admin Controlled Profile
+          </div>
+          <p className="text-sm text-slate-600 dark:text-slate-300 max-w-md mx-auto leading-relaxed">
+            Accounts with the <strong>Player</strong> role cannot edit their own profile or card stats. Please contact Master Admin to update your name, photo, OVR, or club details.
+          </p>
+          <Button variant="primary" size="sm" onClick={() => setProfileModalOpen(false)}>
+            Close
+          </Button>
+        </div>
+      ) : (
       <form onSubmit={handleSubmit} className="max-h-[78vh] overflow-y-auto pr-1">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* LEFT COLUMN: FORM FIELDS */}
@@ -515,6 +534,7 @@ export function ProfileSetupModal() {
           </Button>
         </div>
       </form>
+      )}
     </ModalShell>
   );
 }

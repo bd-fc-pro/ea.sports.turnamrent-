@@ -67,6 +67,7 @@ export function TopNav({ activeTab, onSelectTab, onOpenSearch, onOpenH2H }: TopN
     userProfile,
     userRole,
     canManageSystem,
+    canEditOwnProfile,
     activeShard,
     syncLoader,
     cloudSynced,
@@ -390,7 +391,7 @@ export function TopNav({ activeTab, onSelectTab, onOpenSearch, onOpenH2H }: TopN
                 </Button>
               </div>
 
-              {authUser && (
+              {authUser && canEditOwnProfile && (
                 <Button
                   fullWidth
                   size="sm"
@@ -401,8 +402,14 @@ export function TopNav({ activeTab, onSelectTab, onOpenSearch, onOpenH2H }: TopN
                   }}
                 >
                   <UserCog className="w-3.5 h-3.5" />
-                  {userProfile?.profileCompleted ? 'Edit Player / Host Profile' : 'Setup Player Profile'}
+                  {userProfile?.profileCompleted ? 'Edit My Profile' : 'Setup Official Profile'}
                 </Button>
+              )}
+
+              {authUser && !canEditOwnProfile && (
+                <div className="px-3.5 py-2.5 rounded-2xl bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 text-[11px] font-medium text-slate-500 dark:text-slate-400 leading-snug">
+                  Player profile & card updates are managed exclusively by Master Admin.
+                </div>
               )}
 
               {/* Master Admin Exclusive Control Panel */}
@@ -471,16 +478,18 @@ export function TopNav({ activeTab, onSelectTab, onOpenSearch, onOpenH2H }: TopN
                 </div>
               </div>
 
-              {/* Firebase Cloud Sync, Multi-DB Shard & Role */}
+              {/* Account & Role (Database Cluster & Cache strictly Master Admin only) */}
               <div className="space-y-2.5 p-4 rounded-[1.5rem] bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                    Cluster & Cache
+                    {canManageSystem ? 'Cluster & Cache' : 'Account & Role'}
                   </span>
-                  <StatusBadge tone={cloudSynced ? 'emerald' : 'slate'}>
-                    {cloudSynced ? <Cloud className="w-3 h-3" /> : <CloudOff className="w-3 h-3" />}
-                    {cloudSynced ? 'Push Active' : syncLoader.cacheSource.replace('_', ' ')}
-                  </StatusBadge>
+                  {canManageSystem && (
+                    <StatusBadge tone={cloudSynced ? 'emerald' : 'slate'}>
+                      {cloudSynced ? <Cloud className="w-3 h-3" /> : <CloudOff className="w-3 h-3" />}
+                      {cloudSynced ? 'Push Active' : syncLoader.cacheSource.replace('_', ' ')}
+                    </StatusBadge>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -497,7 +506,9 @@ export function TopNav({ activeTab, onSelectTab, onOpenSearch, onOpenH2H }: TopN
                   >
                     {authUser ? USER_ROLE_LABELS[userRole] : 'Guest Mode'}
                   </StatusBadge>
-                  <StatusBadge tone="slate">{activeShard.name}</StatusBadge>
+                  {canManageSystem && (
+                    <StatusBadge tone="slate">{activeShard.name}</StatusBadge>
+                  )}
                 </div>
 
                 {authUser ? (
@@ -508,25 +519,40 @@ export function TopNav({ activeTab, onSelectTab, onOpenSearch, onOpenH2H }: TopN
                         {authUser.displayName || authUser.email}
                       </span>
                     </div>
-                    <div className="grid grid-cols-3 gap-1.5">
+                    {canManageSystem ? (
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          disabled={cloudBusy}
+                          onClick={() => saveLeagueToCloudNow()}
+                        >
+                          <RefreshCw className={`w-3 h-3 ${cloudBusy ? 'animate-spin' : ''}`} />
+                          Push
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={cloudBusy}
+                          onClick={() => forceRefreshFromCloud()}
+                        >
+                          Delta
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => {
+                            signOutAccount();
+                            setDrawerOpen(false);
+                          }}
+                        >
+                          <LogOut className="w-3 h-3" />
+                          Exit
+                        </Button>
+                      </div>
+                    ) : (
                       <Button
-                        size="xs"
-                        variant="secondary"
-                        disabled={cloudBusy}
-                        onClick={() => saveLeagueToCloudNow()}
-                      >
-                        <RefreshCw className={`w-3 h-3 ${cloudBusy ? 'animate-spin' : ''}`} />
-                        Push
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        disabled={cloudBusy}
-                        onClick={() => forceRefreshFromCloud()}
-                      >
-                        Delta
-                      </Button>
-                      <Button
+                        fullWidth
                         size="xs"
                         variant="outline"
                         onClick={() => {
@@ -535,9 +561,9 @@ export function TopNav({ activeTab, onSelectTab, onOpenSearch, onOpenH2H }: TopN
                         }}
                       >
                         <LogOut className="w-3 h-3" />
-                        Exit
+                        Sign Out
                       </Button>
-                    </div>
+                    )}
                   </div>
                 ) : (
                   <Button
@@ -551,7 +577,7 @@ export function TopNav({ activeTab, onSelectTab, onOpenSearch, onOpenH2H }: TopN
                     }}
                   >
                     <LogIn className="w-4 h-4" />
-                    Sign In (Google / Email)
+                    Sign In with Gmail
                   </Button>
                 )}
               </div>

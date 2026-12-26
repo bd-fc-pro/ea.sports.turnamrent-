@@ -25,6 +25,8 @@ import {
   X,
 } from 'lucide-react';
 import { NavTab, Player } from '../types/league';
+import { UserProfileRecord } from '../types/infrastructure';
+import { listAssignableUsers } from '../services/rbacService';
 import { useLeague } from '../context/LeagueContext';
 import { useTournaments } from '../context/TournamentContext';
 import {
@@ -163,11 +165,13 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
     authUser,
     userProfile,
     canManageClubOps,
+    canBeClubManager,
     canDeployLineups,
     canManageSystem,
     setAuthModalOpen,
     setUserClubId,
     buyOrClaimClub,
+    adminAssignClubManager,
     signIntoClubAsPlayer,
     delegateClubCaptain,
     setCaptain,
@@ -184,6 +188,24 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
 
   const [enteredClubId, setEnteredClubId] = useState<string | null>(null);
   const [selectedClubId, setSelectedClubId] = useState<string>(userClub.id);
+  const [assignableUsers, setAssignableUsers] = useState<UserProfileRecord[]>([]);
+  const [selectedManagerUid, setSelectedManagerUid] = useState<string>('');
+  const [assigningManager, setAssigningManager] = useState(false);
+
+  useEffect(() => {
+    if (!canManageSystem || !enteredClubId) return;
+    let cancelled = false;
+    listAssignableUsers(100)
+      .then((list) => {
+        if (cancelled) return;
+        const eligible = list.filter((u) => u.role !== 'SUPER_ADMIN' && u.uid !== authUser?.uid);
+        setAssignableUsers(eligible);
+      })
+      .catch(console.error);
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser?.uid, canManageSystem, enteredClubId]);
   const [leagueFilter, setLeagueFilter] = useState<LeagueGroupId>('ALL');
   const [clubSearch, setClubSearch] = useState('');
   const [pitchImgFailed, setPitchImgFailed] = useState(false);
@@ -219,6 +241,12 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
   const displayedClub = useMemo(
     () => state.clubs.find((c) => c.id === (enteredClubId || selectedClubId)) || userClub,
     [enteredClubId, selectedClubId, state.clubs, userClub]
+  );
+
+  const canManageDisplayedClub = Boolean(
+    canManageSystem ||
+      (canManageClubOps &&
+        (!userProfile?.assignedClubId || userProfile.assignedClubId === displayedClub.id))
   );
 
   const filteredClubs = useMemo(() => {
@@ -436,7 +464,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
 
               {/* 16 Club Section Cards Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-                {filteredClubs.map((club) => {
+                {filteredClubs.map((club, cardIdx) => {
                   const isActiveUserClub = club.id === userClub.id;
                   const rosterCount = getClubSquadCount(club);
                   const activeCount = club.activePlayerIds.length;
@@ -453,10 +481,22 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                       ((authUser && club.ownerUid === authUser.uid) ||
                         (!authUser && club.ownerUid === 'local-manager'))
                   );
+                  const entranceDelay = Math.min(cardIdx * 0.04, 0.44);
 
                   return (
-                    <article
+                    <motion.article
                       key={club.id}
+                      layout="position"
+                      initial={{ opacity: 0, y: 20, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      whileHover={{ y: -6, scale: 1.012 }}
+                      whileTap={{ scale: 0.982 }}
+                      transition={{
+                        opacity: { duration: 0.32, delay: entranceDelay },
+                        y: { type: 'spring', stiffness: 320, damping: 24, delay: entranceDelay },
+                        scale: { type: 'spring', stiffness: 360, damping: 26 },
+                        layout: { type: 'spring', stiffness: 340, damping: 30 },
+                      }}
                       role="button"
                       tabIndex={0}
                       onClick={() => enterClubSection(club.id)}
@@ -466,10 +506,10 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                           enterClubSection(club.id);
                         }
                       }}
-                      className={`group rounded-3xl overflow-hidden bg-white dark:bg-[#171b30] transition-all duration-200 cursor-pointer flex flex-col justify-between border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                      className={`group rounded-3xl overflow-hidden bg-white dark:bg-[#171b30] transition-[box-shadow,border-color] duration-300 cursor-pointer flex flex-col justify-between border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                         isActiveUserClub
                           ? `${brand?.selectedBorderClass || 'border-indigo-500/80 ring-2 ring-indigo-500/20'} shadow-xl`
-                          : 'border-slate-200/90 dark:border-white/10 shadow-[0_6px_22px_-8px_rgba(15,23,42,0.12)] dark:shadow-[0_12px_28px_-10px_rgba(0,0,0,0.6)] hover:shadow-xl hover:-translate-y-0.5 hover:border-slate-300 dark:hover:border-white/25'
+                          : 'border-slate-200/90 dark:border-white/10 shadow-[0_6px_22px_-8px_rgba(15,23,42,0.12)] dark:shadow-[0_12px_28px_-10px_rgba(0,0,0,0.6)] hover:shadow-2xl hover:border-slate-300 dark:hover:border-white/25'
                       }`}
                     >
                       {/* Top Official Club Broadcast Banner */}
@@ -480,6 +520,10 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                           } overflow-hidden px-4 pt-3.5 pb-4 flex flex-col justify-between`}
                         >
                           <ClubBannerBackdrop brand={brand} animated />
+                          <span
+                            aria-hidden="true"
+                            className="club-card-hover-sweep pointer-events-none absolute inset-0 z-[5]"
+                          />
 
                           {/* Unboxed Broadcast Kicker & Ownership Status */}
                           <div className="relative z-10 flex items-center justify-between gap-2 text-[10px] leading-none">
@@ -487,7 +531,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                               BD FC
                             </span>
                             <span
-                              className={`shrink-0 font-black uppercase tracking-[0.14em] drop-shadow-sm ${
+                              className={`shrink-0 font-black uppercase tracking-[0.14em] drop-shadow-sm transition-transform duration-300 group-hover:scale-105 ${
                                 isMine
                                   ? 'text-emerald-300'
                                   : club.ownerUid
@@ -501,14 +545,19 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
 
                           {/* Official Crest + Club Name Lockup */}
                           <div className="relative z-10 flex items-center gap-3.5 min-w-0">
-                            <ClubCrest
-                              clubId={club.id}
-                              shortCode={club.shortCode}
-                              accentColor={club.accentColor}
-                              size="lg"
-                              className="shadow-[0_10px_24px_rgba(0,0,0,0.42)] ring-1 ring-white/80 group-hover:scale-[1.03] transition-transform duration-200"
-                            />
-                            <div className="min-w-0 flex-1">
+                            <div
+                              className="club-card-crest-idle shrink-0"
+                              style={{ animationDelay: `${(cardIdx % 6) * 0.45}s` }}
+                            >
+                              <ClubCrest
+                                clubId={club.id}
+                                shortCode={club.shortCode}
+                                accentColor={club.accentColor}
+                                size="lg"
+                                className="shadow-[0_10px_24px_rgba(0,0,0,0.42)] ring-1 ring-white/80 group-hover:scale-110 group-hover:-rotate-3 transition-transform duration-300 ease-out"
+                              />
+                            </div>
+                            <div className="min-w-0 flex-1 transition-transform duration-300 ease-out group-hover:translate-x-0.5">
                               <h3 className="text-[15px] sm:text-base font-black uppercase italic tracking-tight text-white truncate leading-snug drop-shadow-sm">
                                 {club.name}
                               </h3>
@@ -527,7 +576,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                                 Win Rate
                               </div>
                               <div className="flex items-baseline gap-1.5 mt-0.5">
-                                <span className="font-mono text-lg font-black text-emerald-600 dark:text-emerald-400 tabular-nums leading-tight">
+                                <span className="font-mono text-lg font-black text-emerald-600 dark:text-emerald-400 tabular-nums leading-tight transition-transform duration-300 origin-left group-hover:scale-105">
                                   {winRate}%
                                 </span>
                                 <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 tabular-nums">
@@ -540,7 +589,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                                 Squad Roster
                               </div>
                               <div className="flex items-baseline gap-1.5 mt-0.5">
-                                <span className="font-mono text-lg font-black text-slate-900 dark:text-white tabular-nums leading-tight">
+                                <span className="font-mono text-lg font-black text-slate-900 dark:text-white tabular-nums leading-tight transition-transform duration-300 origin-left group-hover:scale-105">
                                   {rosterCount}/{MAX_SQUAD_SIZE}
                                 </span>
                                 <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 tabular-nums">
@@ -552,7 +601,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
 
                           <div className="space-y-2">
                             <div className="grid grid-cols-3 gap-2 text-center">
-                              <div className="rounded-xl bg-slate-50 dark:bg-white/[0.04] py-1.5 px-1 border border-slate-100 dark:border-white/[0.06]">
+                              <div className="rounded-xl bg-slate-50 dark:bg-white/[0.04] py-1.5 px-1 border border-slate-100 dark:border-white/[0.06] transition-transform duration-300 group-hover:-translate-y-0.5">
                                 <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                                   Goals
                                 </div>
@@ -560,7 +609,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                                   {club.gf}
                                 </div>
                               </div>
-                              <div className="rounded-xl bg-slate-50 dark:bg-white/[0.04] py-1.5 px-1 border border-slate-100 dark:border-white/[0.06]">
+                              <div className="rounded-xl bg-slate-50 dark:bg-white/[0.04] py-1.5 px-1 border border-slate-100 dark:border-white/[0.06] transition-transform duration-300 delay-75 group-hover:-translate-y-0.5">
                                 <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                                   GD
                                 </div>
@@ -576,7 +625,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                                   {goalDiff > 0 ? `+${goalDiff}` : goalDiff}
                                 </div>
                               </div>
-                              <div className="rounded-xl bg-slate-50 dark:bg-white/[0.04] py-1.5 px-1 border border-slate-100 dark:border-white/[0.06]">
+                              <div className="rounded-xl bg-slate-50 dark:bg-white/[0.04] py-1.5 px-1 border border-slate-100 dark:border-white/[0.06] transition-transform duration-300 delay-150 group-hover:-translate-y-0.5">
                                 <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                                   Points
                                 </div>
@@ -594,9 +643,18 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                                 return (
                                   <span
                                     key={segIdx}
-                                    className={`h-1.5 rounded-full transition-colors ${
+                                    style={
                                       filled
-                                        ? 'bg-emerald-500 dark:bg-emerald-400'
+                                        ? {
+                                            animationDelay: `${
+                                              Math.round(entranceDelay * 1000) + segIdx * 40
+                                            }ms`,
+                                          }
+                                        : undefined
+                                    }
+                                    className={`h-1.5 rounded-full transition-all duration-300 ${
+                                      filled
+                                        ? 'club-card-win-seg bg-emerald-500 dark:bg-emerald-400 group-hover:brightness-110'
                                         : 'bg-slate-200/90 dark:bg-white/10'
                                     }`}
                                   />
@@ -619,7 +677,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                                     {club.form.slice(-3).map((res, idx) => (
                                       <span
                                         key={idx}
-                                        className={`w-4 h-4 rounded text-[9px] font-black inline-flex items-center justify-center ${
+                                        className={`w-4 h-4 rounded text-[9px] font-black inline-flex items-center justify-center transition-transform duration-200 group-hover:scale-110 ${
                                           res === 'W'
                                             ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                                             : res === 'D'
@@ -654,7 +712,9 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
 
                       {/* Card Footer: Enter Club Section */}
                       <div className="px-4 pb-4 pt-1 flex items-center gap-2">
-                        {!club.ownerUid && canManageClubOps ? (
+                        {!club.ownerUid &&
+                        canBeClubManager &&
+                        (!userProfile?.assignedClubId || userProfile.assignedClubId === club.id) ? (
                           <>
                             <button
                               type="button"
@@ -668,7 +728,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                             </button>
                             <span className="h-11 px-3 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 text-xs font-extrabold uppercase tracking-wider inline-flex items-center justify-center gap-1 shrink-0">
                               <span>Enter</span>
-                              <ArrowRight className="w-3.5 h-3.5" />
+                              <ArrowRight className="w-3.5 h-3.5 transition-transform duration-300 group-hover:translate-x-1" />
                             </span>
                           </>
                         ) : (
@@ -680,11 +740,11 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                             }`}
                           >
                             <span>Enter Club</span>
-                            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                            <ArrowRight className="w-3.5 h-3.5 shrink-0 transition-transform duration-300 group-hover:translate-x-1" />
                           </div>
                         )}
                       </div>
-                    </article>
+                    </motion.article>
                   );
                 })}
               </div>
@@ -866,19 +926,79 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
             </div>
 
             <div className="p-5 sm:p-6 space-y-5">
+              {/* Master Admin Club Manager Assignment Bar */}
+              {canManageSystem && (
+                <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-[10px] font-black uppercase tracking-widest text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                      <Building2 className="w-3.5 h-3.5" />
+                      Master Admin · Appoint Club Manager
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      Current Manager:{' '}
+                      <strong className="text-slate-900 dark:text-white">
+                        {displayedClub.ownerUid ? displayedClub.managerName : 'Unassigned'}
+                      </strong>{' '}
+                      · Master Admin assigns managers and does not hold a Club Manager seat.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <select
+                      value={selectedManagerUid}
+                      onChange={(e) => setSelectedManagerUid(e.target.value)}
+                      aria-label="Select registered Gmail user to appoint as Club Manager"
+                      className="h-9 px-3 rounded-xl nm-input text-xs font-bold cursor-pointer min-w-[200px] max-w-[250px]"
+                    >
+                      <option value="">Select Registered User...</option>
+                      {assignableUsers.map((u) => (
+                        <option key={u.uid} value={u.uid}>
+                          {u.displayName} {u.email ? `(${u.email})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      disabled={!selectedManagerUid || assigningManager}
+                      onClick={async () => {
+                        const targetUser = assignableUsers.find((u) => u.uid === selectedManagerUid);
+                        if (!targetUser) return;
+                        setAssigningManager(true);
+                        try {
+                          await adminAssignClubManager(displayedClub.id, {
+                            uid: targetUser.uid,
+                            displayName: targetUser.inGameName || targetUser.displayName,
+                            email: targetUser.email,
+                            role: targetUser.role,
+                          });
+                          setSelectedManagerUid('');
+                        } finally {
+                          setAssigningManager(false);
+                        }
+                      }}
+                    >
+                      <UserCheck className="w-3.5 h-3.5" />
+                      {assigningManager ? 'Assigning...' : 'Assign Manager'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
               {/* Club Ownership + Action Strip + Captain Selection */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
                 <div className="lg:col-span-5 flex flex-wrap items-center gap-2.5">
-                  {canManageClubOps && !displayedClub.ownerUid && (
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => handleBuyClubDirect(displayedClub.id)}
-                    >
-                      <Building2 className="w-3.5 h-3.5" />
-                      Buy Club ({formatMoney(displayedClub.budget)} Budget)
-                    </Button>
-                  )}
+                  {canBeClubManager &&
+                    !displayedClub.ownerUid &&
+                    (!userProfile?.assignedClubId || userProfile.assignedClubId === displayedClub.id) && (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => handleBuyClubDirect(displayedClub.id)}
+                      >
+                        <Building2 className="w-3.5 h-3.5" />
+                        Buy Club ({formatMoney(displayedClub.budget)} Budget)
+                      </Button>
+                    )}
                   <Button size="sm" variant="premium" onClick={() => onNavigate('market')}>
                     <ShoppingBag className="w-3.5 h-3.5" />
                     Transfer Market
@@ -908,7 +1028,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                     </div>
                   </div>
 
-                  {canManageClubOps && squadPlayers.length > 0 && (
+                  {canManageDisplayedClub && squadPlayers.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       <select
                         value={captainModeInput}
@@ -1162,7 +1282,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                   isCaptain={isCaptain}
                   compact
                   actions={
-                    canManageClubOps ? (
+                    canManageDisplayedClub ? (
                     <div className="w-full space-y-2">
                       <div className="grid grid-cols-2 gap-1.5">
                         <Button
@@ -1286,7 +1406,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                   isBench
                   compact
                   actions={
-                    canManageClubOps ? (
+                    canManageDisplayedClub ? (
                     <div className="w-full space-y-2">
                       {activePlayers.length >= MAX_ACTIVE_SIZE && (
                         <select

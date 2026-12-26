@@ -40,6 +40,7 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
     userProfile,
     userRole,
     canManageSystem,
+    canEditOwnProfile,
     cloudSynced,
     cloudBusy,
     activeShard,
@@ -135,7 +136,9 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
             Player Profile
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Customize your official BD FC PRO trading card, club assignment, role permissions, and sync settings.
+            {canManageSystem
+              ? 'Manage your official BD FC PRO identity, club assignment, role permissions, and sync status.'
+              : 'View your official BD FC PRO trading card, club assignment, and arena role.'}
           </p>
         </div>
 
@@ -143,10 +146,12 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
           <StatusBadge tone={roleTone}>
             {authUser ? USER_ROLE_LABELS[userRole] : 'Guest Mode'}
           </StatusBadge>
-          <StatusBadge tone={cloudSynced ? 'emerald' : 'slate'}>
-            {cloudSynced ? <Cloud className="w-3 h-3" /> : <CloudOff className="w-3 h-3" />}
-            {cloudSynced ? 'Cloud Synced' : syncLoader.cacheSource.replace('_', ' ')}
-          </StatusBadge>
+          {canManageSystem && (
+            <StatusBadge tone={cloudSynced ? 'emerald' : 'slate'}>
+              {cloudSynced ? <Cloud className="w-3 h-3" /> : <CloudOff className="w-3 h-3" />}
+              {cloudSynced ? 'Cloud Synced' : syncLoader.cacheSource.replace('_', ' ')}
+            </StatusBadge>
+          )}
         </div>
       </div>
 
@@ -169,8 +174,8 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
                 clubAccentColor={profileCardData.clubAccentColor}
                 clubName={profileCardData.clubName}
                 isCaptain={profileCardData.isCaptain}
-                canEditPhoto={Boolean(authUser)}
-                onEditPhoto={() => setProfileModalOpen(true)}
+                canEditPhoto={canEditOwnProfile}
+                onEditPhoto={canEditOwnProfile ? () => setProfileModalOpen(true) : undefined}
               />
             </div>
           </div>
@@ -188,34 +193,44 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
                   )}
                 </div>
                 <div className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-1 truncate">
-                  {authUser ? authUser.email : 'Sign in to customize & sync your player card across devices'}
+                  {authUser ? authUser.email : 'Sign in with Gmail to view your official player card & role'}
                   {userProfile?.inGameUID ? ` · UID ${userProfile.inGameUID}` : ''}
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-2 leading-relaxed">
                   {authUser
                     ? USER_ROLE_DESCRIPTIONS[userRole]
-                    : 'Sign in with Google or Email to build your official Player Card, join Clubs, and track verified tournament stats.'}
+                    : 'Sign in with your Gmail account. Master Admin assigns your role and manages official Player cards.'}
                 </p>
               </div>
             </div>
+
+            {authUser && !canEditOwnProfile && (
+              <div className="px-3.5 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs font-semibold text-amber-800 dark:text-amber-300 leading-snug">
+                Your Player profile &amp; trading card stats are managed exclusively by Master Admin. You can view and download your official card at any time.
+              </div>
+            )}
 
             {/* Action Buttons */}
             <div className="flex flex-wrap items-center gap-2.5">
               {authUser ? (
                 <>
-                  <Button size="sm" variant="primary" onClick={() => setProfileModalOpen(true)}>
-                    <UserCog className="w-4 h-4" />
-                    {userProfile?.profileCompleted ? 'Edit Player Card' : 'Setup Player Card'}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={cloudBusy}
-                    onClick={() => saveLeagueToCloudNow()}
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${cloudBusy ? 'animate-spin' : ''}`} />
-                    Sync Cloud
-                  </Button>
+                  {canEditOwnProfile && (
+                    <Button size="sm" variant="primary" onClick={() => setProfileModalOpen(true)}>
+                      <UserCog className="w-4 h-4" />
+                      {userProfile?.profileCompleted ? 'Edit My Profile' : 'Setup My Profile'}
+                    </Button>
+                  )}
+                  {canManageSystem && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={cloudBusy}
+                      onClick={() => saveLeagueToCloudNow()}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${cloudBusy ? 'animate-spin' : ''}`} />
+                      Sync Cloud
+                    </Button>
+                  )}
                   <Button size="sm" variant="outline" onClick={() => signOutAccount()}>
                     <LogOut className="w-3.5 h-3.5" />
                     Sign Out
@@ -224,7 +239,7 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
               ) : (
                 <Button size="md" variant="primary" onClick={() => setAuthModalOpen(true)}>
                   <LogIn className="w-4 h-4" />
-                  Sign In / Build Your Card
+                  Sign In with Gmail
                 </Button>
               )}
             </div>
@@ -268,17 +283,35 @@ export function ProfileView({ onNavigate }: ProfileViewProps) {
                 </div>
               </div>
 
-              <div className="nm-inset rounded-2xl p-3.5">
-                <div className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
-                  Database Shard
+              {canManageSystem ? (
+                <div className="nm-inset rounded-2xl p-3.5">
+                  <div className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
+                    Database Shard
+                  </div>
+                  <div className="text-sm font-black uppercase text-slate-900 dark:text-white mt-1 truncate">
+                    {activeShard.name}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                    {activeShard.projectId}
+                  </div>
                 </div>
-                <div className="text-sm font-black uppercase text-slate-900 dark:text-white mt-1 truncate">
-                  {activeShard.name}
+              ) : (
+                <div className="nm-inset rounded-2xl p-3.5">
+                  <div className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
+                    Account Access
+                  </div>
+                  <div className="text-sm font-black uppercase text-slate-900 dark:text-white mt-1 truncate">
+                    {authUser ? USER_ROLE_LABELS[userRole] : 'Guest Mode'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                    {authUser
+                      ? canEditOwnProfile
+                        ? 'Profile self-edit enabled'
+                        : 'Card managed by Master Admin'
+                      : 'Sign in with Gmail'}
+                  </div>
                 </div>
-                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                  {activeShard.projectId}
-                </div>
-              </div>
+              )}
             </div>
 
             {/* Contact & Social Details */}

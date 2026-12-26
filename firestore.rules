@@ -128,9 +128,40 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/tournaments/$(tournamentId)).data;
     }
 
-    function isTournamentCreator(tournamentId) {
+    function isTournamentAdminDoc(docData) {
+      return isSignedIn() && (
+        docData.creatorUid == request.auth.uid ||
+        ('tournamentAdminUids' in docData && docData.tournamentAdminUids is list && request.auth.uid in docData.tournamentAdminUids)
+      );
+    }
+
+    function isTournamentAdmin(tournamentId) {
+      return isSignedIn() && isTournamentAdminDoc(tournamentData(tournamentId));
+    }
+
+    function isTournamentRefereeDoc(docData) {
       return isSignedIn() &&
-        tournamentData(tournamentId).creatorUid == request.auth.uid;
+        'refereeUids' in docData &&
+        docData.refereeUids is list &&
+        request.auth.uid in docData.refereeUids;
+    }
+
+    function isTournamentReferee(tournamentId) {
+      return isSignedIn() && isTournamentRefereeDoc(tournamentData(tournamentId));
+    }
+
+    function isGroupRefereeForMatch(tournamentId, matchData) {
+      let t = tournamentData(tournamentId);
+      let slot = matchData.stage == 'GROUP'
+        ? (('groupName' in matchData && matchData.groupName in ['A', 'B', 'C', 'D']) ? matchData.groupName : 'A')
+        : 'KNOCKOUT';
+      return isSignedIn() &&
+        'groupReferees' in t &&
+        t.groupReferees is map &&
+        slot in t.groupReferees &&
+        t.groupReferees[slot] is map &&
+        'uid' in t.groupReferees[slot] &&
+        t.groupReferees[slot].uid == request.auth.uid;
     }
 
     function isPublicTournament(tournamentId) {
@@ -170,6 +201,7 @@ service cloud.firestore {
         data.emailHash is string && data.emailHash == emailHash && isValidSha256(data.emailHash) &&
         isValidRole(data.role) &&
         (!('assignedClubId' in data) || isOptionalShortId(data.assignedClubId)) &&
+        (data.role != 'SUPER_ADMIN' || !('assignedClubId' in data) || data.assignedClubId == null) &&
         (!('label' in data) || data.label == null || (data.label is string && data.label.size() <= 80)) &&
         isValidId(data.assignedBy) &&
         data.createdAt is timestamp &&
@@ -215,6 +247,7 @@ service cloud.firestore {
         (!('email' in data) || isOptionalString(data.email, 160)) &&
         isValidRole(data.role) &&
         (!('assignedClubId' in data) || isOptionalShortId(data.assignedClubId)) &&
+        (data.role != 'SUPER_ADMIN' || !('assignedClubId' in data) || data.assignedClubId == null) &&
         isValidShortId(data.selectedClubId) &&
         (!('accountType' in data) || data.accountType == null || data.accountType in ['player', 'publisher', 'admin']) &&
         (!('bdfcLeague' in data) || data.bdfcLeague == null || data.bdfcLeague in ['BDFC WARBORN', 'BDFC VANGUARD', 'BDFC FALCON', 'BDFC SUPREME']) &&
@@ -444,6 +477,7 @@ service cloud.firestore {
           'maxSlots', 'entryType', 'inviteKey', 'prizePool', 'rewardSplit', 'status',
           'resultUploadAuthority', 'rules',
           'messengerLink', 'whatsappLink', 'discordLink', 'telegramLink', 'otherSocialLink', 'supportNotice',
+          'tournamentAdminUids', 'tournamentAdmins', 'groupReferees', 'refereeUids',
           'registeredCount', 'groupsInitialized', 'knockoutInitialized',
           'championUid', 'championName', 'prizesDistributed', 'prizeAmountNumeric', 'createdAt', 'updatedAt'
         ]) &&
@@ -476,6 +510,25 @@ service cloud.firestore {
         (!('telegramLink' in data) || isOptionalString(data.telegramLink, 240)) &&
         (!('otherSocialLink' in data) || isOptionalString(data.otherSocialLink, 240)) &&
         (!('supportNotice' in data) || isOptionalString(data.supportNotice, 400)) &&
+        (!('tournamentAdminUids' in data) || (
+          data.tournamentAdminUids is list &&
+          data.tournamentAdminUids.size() <= 10 &&
+          (data.tournamentAdminUids.size() == 0 || isValidId(data.tournamentAdminUids[0]))
+        )) &&
+        (!('tournamentAdmins' in data) || (
+          data.tournamentAdmins is list &&
+          data.tournamentAdmins.size() <= 10 &&
+          (data.tournamentAdmins.size() == 0 || data.tournamentAdmins[0] is map)
+        )) &&
+        (!('refereeUids' in data) || (
+          data.refereeUids is list &&
+          data.refereeUids.size() <= 10 &&
+          (data.refereeUids.size() == 0 || isValidId(data.refereeUids[0]))
+        )) &&
+        (!('groupReferees' in data) || (
+          data.groupReferees is map &&
+          data.groupReferees.keys().hasOnly(['A', 'B', 'C', 'D', 'KNOCKOUT'])
+        )) &&
         data.registeredCount is int && data.registeredCount >= 0 && data.registeredCount <= 64 &&
         data.groupsInitialized is bool &&
         data.knockoutInitialized is bool &&
@@ -877,7 +930,7 @@ service cloud.firestore {
       allow delete: if isVerified() && isValidShortId(shardId) && isAdmin();
     }
 
-    // Private User Profiles (Strict PII Isolation & Anti-Privilege Escalation)
+    // Private User Profiles (Strict PII Isolation, Player Profile Lock & Anti-Privilege Escalation)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -899,19 +952,31 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
+          // Master Admin has full control to update any player/user profile and role
           isAdmin() ||
           (isOwner(userId) && (
+            // Non-PLAYER roles can update their own competitive profile & card fields
             ('role' in existing() &&
+             existing().role != 'PLAYER' &&
              incoming().role == existing().role &&
              incoming().diff(existing()).affectedKeys().hasOnly([
                'displayName', 'selectedClubId', 'accountType', 'bdfcLeague', 'inGameName', 'inGameUID',
                'ovr', 'starRating', 'winRate', 'playerPrice', 'photoUrl', 'clubId', 'fbUrl', 'whatsappNumber', 'leagueName',
                'leagueMessengerGroupLink', 'profileCompleted', 'updatedAt'
              ])) ||
+            // PLAYER role CANNOT edit competitive profile or card fields (Master Admin only)
+            ('role' in existing() &&
+             existing().role == 'PLAYER' &&
+             incoming().role == existing().role &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'displayName', 'selectedClubId', 'updatedAt'
+             ])) ||
+            // Legacy doc missing role field initializes strictly to PLAYER
             (!('role' in existing()) &&
              incoming().role == 'PLAYER' &&
              (!('assignedClubId' in incoming()) || incoming().assignedClubId == null) &&
              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'selectedClubId', 'role', 'assignedClubId', 'updatedAt'])) ||
+            // Sync pre-assigned role assigned by Master Admin in /roleAssignments
             (hasPreAssignedRole(incoming().role) &&
              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'selectedClubId', 'role', 'assignedClubId', 'updatedAt']))
           ))
@@ -1127,12 +1192,15 @@ service cloud.firestore {
       allow get: if isValidId(tournamentId) && isSignedIn() && (
         resource == null ||
         existing().entryType == 'public' ||
-        existing().creatorUid == request.auth.uid ||
+        isTournamentAdminDoc(existing()) ||
+        isTournamentRefereeDoc(existing()) ||
         isLeagueAdmin()
       );
       allow list: if isSignedIn() && (
         resource.data.entryType == 'public' ||
         resource.data.creatorUid == request.auth.uid ||
+        ('tournamentAdminUids' in resource.data && resource.data.tournamentAdminUids is list && request.auth.uid in resource.data.tournamentAdminUids) ||
+        ('refereeUids' in resource.data && resource.data.refereeUids is list && request.auth.uid in resource.data.refereeUids) ||
         isLeagueAdmin()
       );
       allow create: if isSignedIn() &&
@@ -1151,19 +1219,26 @@ service cloud.firestore {
         incoming().creatorUid == existing().creatorUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        (isLeagueAdmin() || existing().creatorUid == request.auth.uid);
+        (
+          isLeagueAdmin() ||
+          existing().creatorUid == request.auth.uid ||
+          (isTournamentAdminDoc(existing()) &&
+            !incoming().diff(existing()).affectedKeys().hasAny([
+              'tournamentAdminUids', 'tournamentAdmins', 'groupReferees', 'refereeUids'
+            ]))
+        );
       allow delete: if isSignedIn() && isValidId(tournamentId) && (isAdmin() || (isLeagueAdmin() && existing().creatorUid == request.auth.uid));
 
       match /registrations/{regId} {
         allow get: if isValidId(tournamentId) && isValidId(regId) && isSignedIn() && (
           resource == null ||
           existing().uid == request.auth.uid ||
-          isTournamentCreator(tournamentId) ||
+          isTournamentAdmin(tournamentId) ||
           isLeagueAdmin()
         );
         allow list: if isValidId(tournamentId) && isSignedIn() && (
           resource.data.uid == request.auth.uid ||
-          isTournamentCreator(tournamentId) ||
+          isTournamentAdmin(tournamentId) ||
           isLeagueAdmin()
         );
         allow create: if isSignedIn() &&
@@ -1178,6 +1253,7 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/tournaments/$(tournamentId)) &&
           (
             isLeagueAdmin() ||
+            isTournamentAdmin(tournamentId) ||
             (
               isClubManagerOrAdmin() &&
               (!('assignedClubId' in userProfileData()) ||
@@ -1195,11 +1271,11 @@ service cloud.firestore {
           incoming().tournamentId == existing().tournamentId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          (isLeagueAdmin() || isTournamentCreator(tournamentId));
+          (isLeagueAdmin() || isTournamentAdmin(tournamentId));
         allow delete: if isSignedIn() &&
           isValidId(tournamentId) &&
           isValidId(regId) &&
-          (isLeagueAdmin() || isTournamentCreator(tournamentId) || (existing().uid == request.auth.uid && existing().status == 'PENDING'));
+          (isLeagueAdmin() || isTournamentAdmin(tournamentId) || (existing().uid == request.auth.uid && existing().status == 'PENDING'));
       }
 
       match /tMatches/{matchId} {
@@ -1209,13 +1285,15 @@ service cloud.firestore {
           existing().awayUid == request.auth.uid ||
           ('participantUids' in existing() && existing().participantUids is list && request.auth.uid in existing().participantUids) ||
           isPublicTournament(tournamentId) ||
-          isTournamentCreator(tournamentId) ||
+          isTournamentAdmin(tournamentId) ||
+          isTournamentReferee(tournamentId) ||
           isReferee() ||
           isLeagueAdmin()
         );
         allow list: if isValidId(tournamentId) && isSignedIn() && (
           isPublicTournament(tournamentId) ||
-          isTournamentCreator(tournamentId) ||
+          isTournamentAdmin(tournamentId) ||
+          isTournamentReferee(tournamentId) ||
           isReferee() ||
           isLeagueAdmin() ||
           resource.data.homeUid == request.auth.uid ||
@@ -1228,7 +1306,7 @@ service cloud.firestore {
           isValidTournamentMatch(incoming(), tournamentId, matchId) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isLeagueAdmin() || isTournamentCreator(tournamentId));
+          (isLeagueAdmin() || isTournamentAdmin(tournamentId));
         allow update: if isSignedIn() &&
           isValidId(tournamentId) &&
           isValidId(matchId) &&
@@ -1239,12 +1317,12 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           (
             isLeagueAdmin() ||
-            isTournamentCreator(tournamentId) ||
-            (isReferee() &&
+            isTournamentAdmin(tournamentId) ||
+            ((isReferee() || isGroupRefereeForMatch(tournamentId, existing())) &&
               existing().status != 'completed' &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'homeScore', 'awayScore', 'homeLegWins', 'awayLegWins', 'playerLegs',
-                'penaltyWinnerUid', 'winnerUid', 'status', 'disputeReason', 'updatedAt'
+                'penaltyWinnerUid', 'winnerUid', 'status', 'reportedByUid', 'disputeReason', 'proofSummary', 'updatedAt'
               ])) ||
             (
               existing().status != 'completed' &&
@@ -1280,7 +1358,7 @@ service cloud.firestore {
               )
             )
           );
-        allow delete: if isSignedIn() && isValidId(tournamentId) && isValidId(matchId) && (isLeagueAdmin() || isTournamentCreator(tournamentId));
+        allow delete: if isSignedIn() && isValidId(tournamentId) && isValidId(matchId) && (isLeagueAdmin() || isTournamentAdmin(tournamentId));
       }
     }
 

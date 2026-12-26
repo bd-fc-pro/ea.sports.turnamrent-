@@ -185,7 +185,13 @@ export async function resolveAndSyncUserRole(
           hasAdminDoc || resolvedRole !== 'PLAYER' ? resolvedRole : existingRole;
         const existingAssignedClub =
           typeof existingData.assignedClubId === 'string' ? existingData.assignedClubId : null;
-        const finalAssignedClub = assignedClubId !== null ? assignedClubId : existingAssignedClub;
+        // Master Admin can never be assigned as a Club Manager
+        const finalAssignedClub =
+          finalRole === 'SUPER_ADMIN'
+            ? null
+            : assignedClubId !== null
+            ? assignedClubId
+            : existingAssignedClub;
         resolvedRole = finalRole;
         assignedClubId = finalAssignedClub;
 
@@ -357,6 +363,124 @@ export async function updateUserCompetitiveProfile(
   return nextProfile;
 }
 
+export async function adminUpdateUserCompetitiveProfile(
+  targetUid: string,
+  existingProfile: UserProfileRecord | null,
+  input: {
+    displayName?: string;
+    accountType?: 'player' | 'publisher' | 'admin';
+    bdfcLeague?: BdfcInGameLeague | null;
+    inGameName: string;
+    inGameUID: string;
+    ovr: number;
+    starRating?: number | null;
+    winRate?: number | null;
+    playerPrice?: number | null;
+    photoUrl?: string | null;
+    clubId: string;
+    fbUrl?: string;
+    whatsappNumber?: string;
+    leagueName?: string;
+    leagueMessengerGroupLink?: string;
+  }
+): Promise<UserProfileRecord> {
+  const safeUid = sanitizeId(targetUid, BLUEPRINT_LIMITS.ID_MAX);
+  const path = `users/${safeUid}`;
+  const cleanClubId = sanitizeId(
+    input.clubId || existingProfile?.clubId || existingProfile?.selectedClubId || 'manchester-united',
+    BLUEPRINT_LIMITS.SHORT_ID_MAX
+  );
+  const cleanDisplayName = truncateString(
+    input.displayName || input.inGameName || existingProfile?.displayName || 'Arena Player',
+    BLUEPRINT_LIMITS.DISPLAY_NAME_MAX
+  );
+  const cleanAccountType =
+    input.accountType ||
+    existingProfile?.accountType ||
+    (existingProfile?.role === 'SUPER_ADMIN' || existingProfile?.role === 'LEAGUE_ADMIN'
+      ? 'admin'
+      : existingProfile?.role === 'CLUB_MANAGER'
+      ? 'publisher'
+      : 'player');
+  const cleanOvr = Math.max(50, Math.min(130, Math.round(Number(input.ovr) || 100)));
+  const cleanStar =
+    input.starRating === null || input.starRating === undefined
+      ? existingProfile?.starRating ?? null
+      : Math.max(0, Math.min(500, Math.round(Number(input.starRating) || 0)));
+  const cleanWinRate =
+    input.winRate === null || input.winRate === undefined
+      ? existingProfile?.winRate ?? null
+      : Math.max(0, Math.min(100, Math.round(Number(input.winRate) || 0)));
+  const cleanPrice =
+    input.playerPrice === null || input.playerPrice === undefined
+      ? existingProfile?.playerPrice ?? null
+      : clampMoney(Number(input.playerPrice) || 500);
+  const cleanPhotoUrl =
+    input.photoUrl === undefined
+      ? existingProfile?.photoUrl ?? null
+      : input.photoUrl === null
+      ? null
+      : sanitizePlayerPhotoUrl(input.photoUrl);
+  const cleanIgName = truncateString(input.inGameName, 50);
+  const cleanIgUid = truncateString(input.inGameUID.replace(/[^\dA-Za-z_-]/g, ''), 24);
+  const cleanBdfcLeague = sanitizeBdfcLeague(input.bdfcLeague);
+  const cleanFb = input.fbUrl ? truncateString(input.fbUrl, 240) : null;
+  const cleanWa = input.whatsappNumber ? truncateString(input.whatsappNumber, 24) : null;
+  const cleanLeagueName = input.leagueName ? truncateString(input.leagueName, 80) : null;
+  const cleanLeagueLink = input.leagueMessengerGroupLink
+    ? truncateString(input.leagueMessengerGroupLink, 240)
+    : null;
+
+  try {
+    await updateDoc(doc(db, 'users', safeUid), {
+      displayName: cleanDisplayName,
+      accountType: cleanAccountType,
+      bdfcLeague: cleanBdfcLeague,
+      inGameName: cleanIgName,
+      inGameUID: cleanIgUid,
+      ovr: cleanOvr,
+      starRating: cleanStar,
+      winRate: cleanWinRate,
+      playerPrice: cleanPrice,
+      photoUrl: cleanPhotoUrl,
+      clubId: cleanClubId,
+      selectedClubId: cleanClubId,
+      fbUrl: cleanFb,
+      whatsappNumber: cleanWa,
+      leagueName: cleanLeagueName,
+      leagueMessengerGroupLink: cleanLeagueLink,
+      profileCompleted: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  return {
+    uid: safeUid,
+    displayName: cleanDisplayName,
+    email: existingProfile?.email ?? null,
+    role: existingProfile?.role ?? 'PLAYER',
+    assignedClubId: existingProfile?.assignedClubId ?? null,
+    selectedClubId: cleanClubId,
+    accountType: cleanAccountType,
+    bdfcLeague: cleanBdfcLeague,
+    inGameName: cleanIgName,
+    inGameUID: cleanIgUid,
+    ovr: cleanOvr,
+    starRating: cleanStar,
+    winRate: cleanWinRate,
+    playerPrice: cleanPrice,
+    photoUrl: cleanPhotoUrl,
+    clubId: cleanClubId,
+    fbUrl: cleanFb || undefined,
+    whatsappNumber: cleanWa || undefined,
+    leagueName: cleanLeagueName || undefined,
+    leagueMessengerGroupLink: cleanLeagueLink || undefined,
+    profileCompleted: true,
+  };
+}
+
 export async function assignRoleByEmail(
   adminUid: string,
   email: string,
@@ -365,7 +489,13 @@ export async function assignRoleByEmail(
   label?: string
 ): Promise<RoleAssignmentRecord> {
   const emailHash = await hashEmailSha256(email);
-  const safeClub = assignedClubId ? sanitizeId(assignedClubId, BLUEPRINT_LIMITS.SHORT_ID_MAX) : null;
+  // Master Admin can never be assigned as a Club Manager
+  const safeClub =
+    role === 'SUPER_ADMIN'
+      ? null
+      : assignedClubId
+      ? sanitizeId(assignedClubId, BLUEPRINT_LIMITS.SHORT_ID_MAX)
+      : null;
   const safeLabel = label ? truncateString(label, 80) : null;
   const path = `roleAssignments/${emailHash}`;
 
@@ -475,14 +605,54 @@ export async function listUserProfiles(
           role: (data.role || 'PLAYER') as UserRole,
           assignedClubId: data.assignedClubId ? String(data.assignedClubId) : null,
           selectedClubId: String(data.selectedClubId || 'manchester-united'),
+          accountType: data.accountType || undefined,
           bdfcLeague: sanitizeBdfcLeague(data.bdfcLeague),
           inGameName: data.inGameName ? String(data.inGameName) : undefined,
           inGameUID: data.inGameUID ? String(data.inGameUID) : undefined,
+          ovr: typeof data.ovr === 'number' ? data.ovr : undefined,
+          starRating: typeof data.starRating === 'number' ? data.starRating : null,
+          winRate: typeof data.winRate === 'number' ? data.winRate : null,
+          playerPrice: typeof data.playerPrice === 'number' ? data.playerPrice : null,
+          photoUrl: data.photoUrl ? String(data.photoUrl) : null,
+          clubId: data.clubId ? String(data.clubId) : undefined,
+          fbUrl: data.fbUrl ? String(data.fbUrl) : undefined,
+          whatsappNumber: data.whatsappNumber ? String(data.whatsappNumber) : undefined,
+          leagueName: data.leagueName ? String(data.leagueName) : undefined,
+          leagueMessengerGroupLink: data.leagueMessengerGroupLink
+            ? String(data.leagueMessengerGroupLink)
+            : undefined,
+          profileCompleted: Boolean(data.profileCompleted),
         };
       }),
       lastDoc: snap.docs[snap.docs.length - 1] || null,
       hasMore: snap.docs.length === pageSize,
     };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'users');
+  }
+}
+
+export async function listAssignableUsers(maxLimit = 100): Promise<UserProfileRecord[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'users'), orderBy('createdAt', 'desc'), limit(maxLimit))
+    );
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        uid: String(data.uid || d.id),
+        displayName: String(data.displayName || 'Arena User'),
+        email: data.email ? String(data.email) : null,
+        role: (data.role || 'PLAYER') as UserRole,
+        assignedClubId: data.assignedClubId ? String(data.assignedClubId) : null,
+        selectedClubId: String(data.selectedClubId || 'manchester-united'),
+        bdfcLeague: sanitizeBdfcLeague(data.bdfcLeague),
+        inGameName: data.inGameName ? String(data.inGameName) : undefined,
+        inGameUID: data.inGameUID ? String(data.inGameUID) : undefined,
+        clubId: data.clubId ? String(data.clubId) : undefined,
+        profileCompleted: Boolean(data.profileCompleted),
+      };
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'users');
   }
@@ -527,9 +697,13 @@ export async function updateUserProfileRole(
   }
 ): Promise<void> {
   const safeUid = sanitizeId(userId, BLUEPRINT_LIMITS.ID_MAX);
-  const cleanClub = assignedClubId
-    ? sanitizeId(assignedClubId, BLUEPRINT_LIMITS.SHORT_ID_MAX)
-    : null;
+  // Master Admin can never be bound as a Club Manager
+  const cleanClub =
+    role === 'SUPER_ADMIN'
+      ? null
+      : assignedClubId
+      ? sanitizeId(assignedClubId, BLUEPRINT_LIMITS.SHORT_ID_MAX)
+      : null;
   const path = `users/${safeUid}`;
   try {
     let emailHash: string | null = null;
@@ -621,4 +795,19 @@ export function canActAsReferee(role: UserRole): boolean {
 
 export function canManageClusterAndRbac(role: UserRole): boolean {
   return role === 'SUPER_ADMIN';
+}
+
+/**
+ * Only non-Player roles can update their own profile.
+ * Player profiles & cards are exclusively updated by Master Admin.
+ */
+export function canEditOwnProfile(role: UserRole): boolean {
+  return role !== 'PLAYER';
+}
+
+/**
+ * Master Admin holds full website control except becoming a Club Manager.
+ */
+export function canBeClubManager(role: UserRole): boolean {
+  return role === 'CLUB_MANAGER' || role === 'LEAGUE_ADMIN';
 }

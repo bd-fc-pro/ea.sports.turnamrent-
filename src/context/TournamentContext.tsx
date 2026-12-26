@@ -606,9 +606,15 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
 
     try {
       const hostedCups = combinedCloudTournaments.filter(
-        (t) => isPrivilegedAdmin || t.creatorUid === authUser.uid
+        (t) =>
+          isPrivilegedAdmin ||
+          t.creatorUid === authUser.uid ||
+          Boolean(t.tournamentAdminUids?.includes(authUser.uid))
       );
-      const isOfficial = canActAsReferee || isPrivilegedAdmin;
+      const isAssignedRefereeAnywhere = combinedCloudTournaments.some((t) =>
+        Boolean(t.refereeUids?.includes(authUser.uid))
+      );
+      const isOfficial = canActAsReferee || isPrivilegedAdmin || isAssignedRefereeAnywhere;
 
       const [myCupMatches, disputedMatches, pendingRegs] = await Promise.all([
         fetchUserTournamentMatches(primaryDb, authUser.uid).catch(() => []),
@@ -694,7 +700,9 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       const viewerIsHostOrAdmin = Boolean(
         isPrivilegedAdmin ||
           target.isSandbox ||
-          (authUser && target.creatorUid === authUser.uid)
+          (authUser &&
+            (target.creatorUid === authUser.uid ||
+              target.tournamentAdminUids?.includes(authUser.uid)))
       );
       try {
         setDetailLoading(true);
@@ -1222,11 +1230,24 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       proofSummary: string | null
     ): Promise<boolean> => {
       const tournament = allTournaments.find((t) => t.id === match.tournamentId);
-      const isHostOrAdmin = Boolean(
-        isPrivilegedAdmin || (authUser && tournament?.creatorUid === authUser.uid)
+      const matchRefSlot =
+        match.stage === 'GROUP' ? ((match.groupName || 'A') as 'A' | 'B' | 'C' | 'D') : 'KNOCKOUT';
+      const isAssignedGroupRef = Boolean(
+        authUser && tournament?.groupReferees?.[matchRefSlot]?.uid === authUser.uid
       );
-      if (tournament?.resultUploadAuthority === 'PUBLISHER_ONLY' && !isHostOrAdmin && !match.isSandbox) {
-        pushToast('error', 'Only the Tournament Publisher / Admin can upload scores for this cup.');
+      const isHostOrOfficial = Boolean(
+        isPrivilegedAdmin ||
+          canActAsReferee ||
+          isAssignedGroupRef ||
+          (authUser &&
+            (tournament?.creatorUid === authUser.uid ||
+              tournament?.tournamentAdminUids?.includes(authUser.uid)))
+      );
+      if (tournament?.resultUploadAuthority === 'PUBLISHER_ONLY' && !isHostOrOfficial && !match.isSandbox) {
+        pushToast(
+          'error',
+          'Only Tournament Admins or the assigned Group Referee can upload scores for this cup.'
+        );
         return false;
       }
       const actingUid = authUser?.uid || 'guest-player';
@@ -1338,8 +1359,13 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
 
   const adminEnrollClubs = useCallback(
     async (tournament: TournamentRecord, clubIds: string[]): Promise<number> => {
-      if (!canManageTournaments && !tournament.isSandbox) {
-        pushToast('error', 'Only Admin and Master Admin can directly enroll clubs.');
+      const isAssignedCupAdmin = Boolean(
+        authUser &&
+          (tournament.creatorUid === authUser.uid ||
+            tournament.tournamentAdminUids?.includes(authUser.uid))
+      );
+      if (!canManageTournaments && !isAssignedCupAdmin && !tournament.isSandbox) {
+        pushToast('error', 'Only Tournament Admins and Master Admin can directly enroll clubs.');
         return 0;
       }
       const adminUid = authUser?.uid || 'sandbox-host';

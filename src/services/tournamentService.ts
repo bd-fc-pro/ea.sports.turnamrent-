@@ -39,7 +39,9 @@ import {
   TournamentMatchRecord,
   TournamentPlayerLeg,
   TournamentRecord,
+  TournamentRefereeSlot,
   TournamentRegistrationRecord,
+  TournamentStaffMember,
   TournamentStage,
 } from '../types/tournament';
 import { Player } from '../types/league';
@@ -141,6 +143,56 @@ function mapTournamentDoc(id: string, data: Record<string, unknown>): Tournament
   const rawRules = Array.isArray(data.rules)
     ? data.rules.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 20)
     : undefined;
+  const rawTournamentAdmins: TournamentStaffMember[] = Array.isArray(data.tournamentAdmins)
+    ? (data.tournamentAdmins as unknown[])
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map((item) => ({
+          uid: String(item.uid || ''),
+          displayName: String(item.displayName || 'Tournament Admin'),
+          email: item.email ? String(item.email) : undefined,
+        }))
+        .filter((item) => item.uid.length > 0)
+        .slice(0, 10)
+    : [];
+
+  const rawTournamentAdminUids: string[] = Array.isArray(data.tournamentAdminUids)
+    ? data.tournamentAdminUids
+        .filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+        .slice(0, 10)
+    : rawTournamentAdmins.map((a) => a.uid);
+
+  const validSlots: TournamentRefereeSlot[] = ['A', 'B', 'C', 'D', 'KNOCKOUT'];
+  const rawGroupReferees: Partial<Record<TournamentRefereeSlot, TournamentStaffMember>> = {};
+  if (data.groupReferees && typeof data.groupReferees === 'object') {
+    const src = data.groupReferees as Record<string, unknown>;
+    validSlots.forEach((slot) => {
+      const entry = src[slot];
+      if (entry && typeof entry === 'object') {
+        const obj = entry as Record<string, unknown>;
+        const refUid = String(obj.uid || '').trim();
+        if (refUid) {
+          rawGroupReferees[slot] = {
+            uid: refUid,
+            displayName: String(obj.displayName || 'Group Referee'),
+            email: obj.email ? String(obj.email) : undefined,
+          };
+        }
+      }
+    });
+  }
+
+  const rawRefereeUids: string[] = Array.isArray(data.refereeUids)
+    ? data.refereeUids
+        .filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+        .slice(0, 10)
+    : Array.from(
+        new Set(
+          Object.values(rawGroupReferees)
+            .map((r) => r?.uid || '')
+            .filter(Boolean)
+        )
+      );
+
   return {
     id: String(data.id || id),
     shortCode: String(data.shortCode || id.slice(0, 8).toUpperCase()),
@@ -167,6 +219,10 @@ function mapTournamentDoc(id: string, data: Record<string, unknown>): Tournament
     telegramLink: data.telegramLink ? String(data.telegramLink) : null,
     otherSocialLink: data.otherSocialLink ? String(data.otherSocialLink) : null,
     supportNotice: data.supportNotice ? String(data.supportNotice) : null,
+    tournamentAdminUids: rawTournamentAdminUids,
+    tournamentAdmins: rawTournamentAdmins,
+    groupReferees: rawGroupReferees,
+    refereeUids: rawRefereeUids,
     registeredCount: Number(data.registeredCount || 0),
     groupsInitialized: Boolean(data.groupsInitialized),
     knockoutInitialized: Boolean(data.knockoutInitialized),
@@ -196,6 +252,8 @@ export function subscribeCloudTournaments(
 ): () => void {
   let primaryList: TournamentRecord[] = [];
   let ownList: TournamentRecord[] = [];
+  let adminAssignedList: TournamentRecord[] = [];
+  let refAssignedList: TournamentRecord[] = [];
   let lastPrimaryDoc: DocumentSnapshot | null = null;
   let primaryHasMore = false;
 
@@ -203,6 +261,8 @@ export function subscribeCloudTournaments(
     const mergedMap = new Map<string, TournamentRecord>();
     primaryList.forEach((t) => mergedMap.set(t.id, t));
     ownList.forEach((t) => mergedMap.set(t.id, t));
+    adminAssignedList.forEach((t) => mergedMap.set(t.id, t));
+    refAssignedList.forEach((t) => mergedMap.set(t.id, t));
     const merged = Array.from(mergedMap.values()).sort(
       (a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)
     );
@@ -241,8 +301,10 @@ export function subscribeCloudTournaments(
     }
   );
 
-  // Regular users also listen to their own hosted cups (including private invited ones)
+  // Regular users also listen to their own hosted cups and tournaments where they are assigned Admin or Group Referee
   let unsubOwn: () => void = () => {};
+  let unsubAdminAssigned: () => void = () => {};
+  let unsubRefAssigned: () => void = () => {};
   if (!isAdmin && uid) {
     unsubOwn = onSnapshot(
       query(
@@ -260,11 +322,43 @@ export function subscribeCloudTournaments(
         console.warn('Own tournaments listener warning:', err);
       }
     );
+
+    unsubAdminAssigned = onSnapshot(
+      query(
+        collection(db, 'tournaments'),
+        where('tournamentAdminUids', 'array-contains', uid),
+        limit(TOURNAMENTS_PAGE_SIZE)
+      ),
+      (snap) => {
+        adminAssignedList = snap.docs.map((d) => mapTournamentDoc(d.id, d.data()));
+        emitMerged();
+      },
+      (err) => {
+        console.warn('Assigned tournament admins listener warning:', err);
+      }
+    );
+
+    unsubRefAssigned = onSnapshot(
+      query(
+        collection(db, 'tournaments'),
+        where('refereeUids', 'array-contains', uid),
+        limit(TOURNAMENTS_PAGE_SIZE)
+      ),
+      (snap) => {
+        refAssignedList = snap.docs.map((d) => mapTournamentDoc(d.id, d.data()));
+        emitMerged();
+      },
+      (err) => {
+        console.warn('Assigned tournament referees listener warning:', err);
+      }
+    );
   }
 
   return () => {
     unsubPrimary();
     unsubOwn();
+    unsubAdminAssigned();
+    unsubRefAssigned();
   };
 }
 
@@ -373,6 +467,10 @@ export async function createTournamentRecord(
     telegramLink: input.telegramLink ? truncateString(input.telegramLink, 240) : null,
     otherSocialLink: input.otherSocialLink ? truncateString(input.otherSocialLink, 240) : null,
     supportNotice: input.supportNotice ? truncateString(input.supportNotice, 400) : null,
+    tournamentAdminUids: [],
+    tournamentAdmins: [],
+    groupReferees: {},
+    refereeUids: [],
     registeredCount: 0,
     groupsInitialized: false,
     knockoutInitialized: false,
@@ -419,6 +517,10 @@ export async function createTournamentRecord(
       telegramLink: record.telegramLink,
       otherSocialLink: record.otherSocialLink,
       supportNotice: record.supportNotice,
+      tournamentAdminUids: [],
+      tournamentAdmins: [],
+      groupReferees: {},
+      refereeUids: [],
       registeredCount: 0,
       groupsInitialized: false,
       knockoutInitialized: false,
@@ -2259,6 +2361,8 @@ export interface TournamentSettingsPatch {
   otherSocialLink?: string | null;
   supportNotice?: string | null;
   prizesDistributed?: boolean;
+  tournamentAdmins?: TournamentStaffMember[];
+  groupReferees?: Partial<Record<TournamentRefereeSlot, TournamentStaffMember>>;
 }
 
 export async function updateTournamentSettings(
@@ -2337,6 +2441,41 @@ export async function updateTournamentSettings(
   }
   if (patch.prizesDistributed !== undefined) {
     sanitized.prizesDistributed = Boolean(patch.prizesDistributed);
+  }
+  if (patch.tournamentAdmins !== undefined) {
+    const seen = new Set<string>();
+    const cleanAdmins: TournamentStaffMember[] = [];
+    patch.tournamentAdmins.forEach((member) => {
+      const uid = String(member.uid || '').trim();
+      if (!uid || seen.has(uid) || cleanAdmins.length >= 10) return;
+      seen.add(uid);
+      cleanAdmins.push({
+        uid: truncateString(uid, 128),
+        displayName: truncateString((member.displayName || 'Tournament Admin').trim(), 60),
+        ...(member.email ? { email: truncateString(member.email.trim().toLowerCase(), 120) } : {}),
+      });
+    });
+    sanitized.tournamentAdmins = cleanAdmins;
+    sanitized.tournamentAdminUids = cleanAdmins.map((a) => a.uid);
+  }
+  if (patch.groupReferees !== undefined) {
+    const validSlots: TournamentRefereeSlot[] = ['A', 'B', 'C', 'D', 'KNOCKOUT'];
+    const cleanMap: Partial<Record<TournamentRefereeSlot, TournamentStaffMember>> = {};
+    const refUidSet = new Set<string>();
+    validSlots.forEach((slot) => {
+      const member = patch.groupReferees?.[slot];
+      const uid = member?.uid ? String(member.uid).trim() : '';
+      if (!uid) return;
+      const cleanUid = truncateString(uid, 128);
+      cleanMap[slot] = {
+        uid: cleanUid,
+        displayName: truncateString((member?.displayName || 'Group Referee').trim(), 60),
+        ...(member?.email ? { email: truncateString(member.email.trim().toLowerCase(), 120) } : {}),
+      };
+      refUidSet.add(cleanUid);
+    });
+    sanitized.groupReferees = cleanMap;
+    sanitized.refereeUids = Array.from(refUidSet).slice(0, 10);
   }
 
   if (tournament.isSandbox) {
