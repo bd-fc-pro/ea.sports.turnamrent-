@@ -1,4 +1,5 @@
 import { getClubBrandAsset } from '../data/clubBranding';
+import { resolvePlayerPhotoUrl } from '../data/playerPhotoGallery';
 
 export interface PlayerCardExportData {
   fullName: string;
@@ -313,8 +314,9 @@ export async function downloadPlayerCardPng(data: PlayerCardExportData): Promise
 
   // Preload assets in parallel (gracefully falling back on any CORS/load miss)
   const brandAsset = data.clubId ? getClubBrandAsset(data.clubId) : null;
+  const resolvedPortraitUrl = resolvePlayerPhotoUrl(data.photoUrl);
   const [portraitImg, clubLogoImg, siteLogoImg] = await Promise.all([
-    data.photoUrl ? loadImageSafe(data.photoUrl) : Promise.resolve(null),
+    resolvedPortraitUrl ? loadImageSafe(resolvedPortraitUrl) : Promise.resolve(null),
     brandAsset?.logoUrl ? loadImageSafe(brandAsset.logoUrl) : Promise.resolve(null),
     loadImageSafe(resolvePublicAsset('assets/brand/bdfc-logo-light.png')),
   ]);

@@ -23,7 +23,7 @@ export const BLUEPRINT_LIMITS = {
   TIMESTAMP_MAX: 40,
   HIGHLIGHT_MAX: 40,
   PLAYER_PHOTO_URL_MAX: 280000,
-  MAX_ACTIVE_PLAYERS: 5,
+  MAX_ACTIVE_PLAYERS: 7,
   MAX_BENCH_PLAYERS: 2,
   MAX_SQUAD_SIZE: 7,
   MAX_FORM_ENTRIES: 5,
@@ -56,6 +56,10 @@ export function sanitizePlayerPhotoUrl(raw: string | null | undefined): string |
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > BLUEPRINT_LIMITS.PLAYER_PHOTO_URL_MAX) return null;
+  if (/^gallery:[A-Za-z0-9_\-]{1,48}$/i.test(trimmed)) {
+    const id = trimmed.slice('gallery:'.length).toUpperCase();
+    return `gallery:${id}`;
+  }
   if (
     /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed) ||
     /^https:\/\/[^\s"'<>]+$/i.test(trimmed)

@@ -28,7 +28,7 @@ import { USER_ROLE_LABELS } from '../types/infrastructure';
 import { useLeague } from '../context/LeagueContext';
 import { useTournaments } from '../context/TournamentContext';
 import { useTheme } from '../context/ThemeContext';
-import { formatMoney, getClubSquadCount } from '../utils/leagueEngine';
+import { formatMoney, getClubSquadCount, MAX_SQUAD_SIZE } from '../utils/leagueEngine';
 import {
   getBrowserPushPermission,
   isBrowserPushEnabled,
@@ -616,7 +616,7 @@ export function TopNav({ activeTab, onSelectTab, onOpenSearch, onOpenH2H }: TopN
                               {club.name}
                             </div>
                             <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                              {count}/7 squad · {formatMoney(club.budget)}
+                              {count}/{MAX_SQUAD_SIZE} squad · {formatMoney(club.budget)}
                             </div>
                           </div>
                         </div>

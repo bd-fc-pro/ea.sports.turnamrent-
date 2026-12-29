@@ -14,10 +14,12 @@ import {
 import { Club, Player } from '../types/league';
 import { useLeague } from '../context/LeagueContext';
 import { useTournaments } from '../context/TournamentContext';
+import { isGalleryPhotoRef, resolvePlayerPhotoUrl } from '../data/playerPhotoGallery';
 import { processPlayerPortraitFile } from '../utils/imageUpload';
 import { downloadPlayerCardPng } from '../utils/playerCardExport';
 import { BrandLogo } from './BrandLogo';
 import { ClubCrest } from './ClubCrest';
+import { PlayerPhotoGalleryPicker } from './PlayerPhotoGalleryPicker';
 import { Button, ModalShell } from './ui/Primitives';
 
 export interface EsportsPlayerCardProps {
@@ -88,11 +90,13 @@ export function EsportsPlayerCard({
   const [downloading, setDownloading] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
 
+  const resolvedPhotoUrl = useMemo(() => resolvePlayerPhotoUrl(photoUrl), [photoUrl]);
+
   useEffect(() => {
     setPhotoFailed(false);
-  }, [photoUrl]);
+  }, [resolvedPhotoUrl]);
 
-  const showPhoto = Boolean(photoUrl && !photoFailed);
+  const showPhoto = Boolean(resolvedPhotoUrl && !photoFailed);
   const safeWinRate = clampWinRate(winRate);
   const safeOvr = Math.max(50, Math.min(130, Math.round(ovr)));
   const safeStar = Math.max(0, Math.min(500, Math.round(starRating)));
@@ -116,7 +120,7 @@ export function EsportsPlayerCard({
         starRating: safeStar,
         price,
         winRate: safeWinRate,
-        photoUrl: showPhoto ? photoUrl : null,
+        photoUrl: showPhoto ? resolvedPhotoUrl : null,
         clubId,
         clubShortCode,
         clubAccentColor,
@@ -243,7 +247,7 @@ export function EsportsPlayerCard({
               {/* Player Portrait Photo OR Custom Dark Studio Jersey Figure */}
               {showPhoto ? (
                 <img
-                  src={photoUrl!}
+                  src={resolvedPhotoUrl!}
                   alt={`${fullName} portrait`}
                   referrerPolicy="no-referrer"
                   onError={() => setPhotoFailed(true)}
@@ -604,9 +608,20 @@ export function PlayerCard({
   compact = false,
   actions,
 }: PlayerCardProps) {
-  const { authUser, canManageTournaments, canEditOwnProfile, updatePlayerPhoto, pushToast } = useLeague();
+  const {
+    authUser,
+    canManageSystem,
+    canManageTournaments,
+    canEditOwnProfile,
+    updatePlayerPhoto,
+    pushToast,
+  } = useLeague();
   const { playerTournamentStatsMap } = useTournaments();
   const tournamentStats = playerTournamentStatsMap[player.id];
+  const resolvedModalPhoto = useMemo(
+    () => resolvePlayerPhotoUrl(player.photoUrl),
+    [player.photoUrl]
+  );
 
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [urlInput, setUrlInput] = useState(player.photoUrl || '');
@@ -743,11 +758,31 @@ export function PlayerCard({
           subtitle="Upload a portrait file from your device or paste an HTTPS image URL."
         >
           <div className="space-y-4">
+            {canManageSystem && (
+              <PlayerPhotoGalleryPicker
+                value={player.photoUrl}
+                onSelect={(galleryRef) => {
+                  setPhotoError(null);
+                  const res = updatePlayerPhoto(player.id, galleryRef);
+                  if (res.ok) {
+                    setPhotoModalOpen(false);
+                  } else {
+                    setPhotoError(res.message);
+                  }
+                }}
+                onClear={() => {
+                  updatePlayerPhoto(player.id, null);
+                  setPhotoModalOpen(false);
+                }}
+                compact
+              />
+            )}
+
             <div className="flex items-center gap-4">
               <div className="w-24 h-28 rounded-2xl overflow-hidden bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/15 shrink-0 flex items-center justify-center">
-                {player.photoUrl ? (
+                {resolvedModalPhoto ? (
                   <img
-                    src={player.photoUrl}
+                    src={resolvedModalPhoto}
                     alt={player.name}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover object-top"
@@ -799,7 +834,7 @@ export function PlayerCard({
                   <input
                     type="url"
                     placeholder="https://..."
-                    value={urlInput.startsWith('data:') ? '' : urlInput}
+                    value={urlInput.startsWith('data:') || isGalleryPhotoRef(urlInput) ? '' : urlInput}
                     onChange={(e) => setUrlInput(e.target.value)}
                     className="w-full h-10 pl-8 pr-3 rounded-xl nm-input text-xs font-medium"
                   />

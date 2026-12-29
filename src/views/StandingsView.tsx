@@ -406,10 +406,10 @@ export function StandingsView({ onNavigate, onOpenH2H }: StandingsViewProps) {
                     fullWidth
                     size="sm"
                     variant="secondary"
-                    onClick={() => onNavigate('admin', match.id)}
+                    onClick={() => onNavigate('tournaments')}
                   >
                     <Play className="w-3.5 h-3.5" />
-                    Record Match Result
+                    Open Tournaments
                   </Button>
                 ) : (
                   <div className="nm-inset rounded-xl px-3 py-2 text-center text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">

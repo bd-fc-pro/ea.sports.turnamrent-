@@ -26,6 +26,24 @@ export const MIN_ACTIVE_SQUAD_FLOOR = 5;
 export const STARTING_BUDGET = 5000;
 export const QUICK_RELEASE_RATE = 0.8;
 
+export type MatchdayFormatSize = 5 | 6 | 7;
+
+export function getFormatLineupSplit(formatSize: MatchdayFormatSize): {
+  active: number;
+  bench: number;
+  total: number;
+  label: string;
+} {
+  const active = Math.max(5, Math.min(MAX_SQUAD_SIZE, formatSize));
+  const bench = Math.max(0, MAX_SQUAD_SIZE - active);
+  return {
+    active,
+    bench,
+    total: MAX_SQUAD_SIZE,
+    label: `${active}v${active}`,
+  };
+}
+
 export function formatMoney(amount: number): string {
   const abs = Math.abs(amount);
   const rounded = Math.round(abs * 100) / 100;
@@ -36,10 +54,16 @@ export function formatMoney(amount: number): string {
 }
 
 export function getClubBenchIds(club: Club): string[] {
+  const maxAllowedBench = Math.max(0, Math.min(MAX_BENCH_SIZE, MAX_SQUAD_SIZE - club.activePlayerIds.length));
   if (Array.isArray(club.benchPlayerIds)) {
-    return Array.from(new Set(club.benchPlayerIds.filter(Boolean))).slice(0, MAX_BENCH_SIZE);
+    return Array.from(
+      new Set(club.benchPlayerIds.filter((id) => Boolean(id) && !club.activePlayerIds.includes(id)))
+    ).slice(0, maxAllowedBench);
   }
-  return club.benchPlayerId ? [club.benchPlayerId] : [];
+  if (club.benchPlayerId && !club.activePlayerIds.includes(club.benchPlayerId) && maxAllowedBench > 0) {
+    return [club.benchPlayerId];
+  }
+  return [];
 }
 
 export function getClubRosterIds(club: Club): string[] {
@@ -348,10 +372,20 @@ export function syncPlayersFromTournamentLegs(
     const legStats = aggByPlayerId.get(player.id);
     if (!legStats || legStats.played === 0) return player;
     syncedCount += 1;
-    const wins = Math.max(player.wins || 0, legStats.won);
-    const draws = Math.max(player.draws || 0, legStats.drawn);
-    const losses = Math.max(player.losses || 0, legStats.lost);
-    const matchesPlayed = Math.max(player.matchesPlayed, legStats.played);
+
+    const prevWins = player.wins || 0;
+    const prevDraws = player.draws || 0;
+    const prevLosses = player.losses || 0;
+    const prevTracked = prevWins + prevDraws + prevLosses;
+
+    // Prefer the complete tournament ledger when it covers at least as many games,
+    // avoiding mismatched W/D/L totals when syncing across multiple cups.
+    const useTournamentLedger = legStats.played >= prevTracked;
+    const wins = useTournamentLedger ? legStats.won : Math.max(prevWins, legStats.won);
+    const draws = useTournamentLedger ? legStats.drawn : Math.max(prevDraws, legStats.drawn);
+    const losses = useTournamentLedger ? legStats.lost : Math.max(prevLosses, legStats.lost);
+    const trackedTotal = wins + draws + losses;
+    const matchesPlayed = Math.max(player.matchesPlayed, trackedTotal, legStats.played);
     const goals = Math.max(player.goals, legStats.goals);
 
     const floorValue = Math.max(50, Math.round(player.baseValue * 0.5));
@@ -378,7 +412,7 @@ export function syncPlayersFromTournamentLegs(
       wins,
       draws,
       losses,
-      form: legStats.form,
+      form: legStats.form.length > 0 ? legStats.form : player.form,
       winRate: progression.winRate,
       starRating: progression.starRating,
       tier: progression.tier,
@@ -446,6 +480,11 @@ export function computeMatchSimulation(
     awayGoalScorerIds: string[];
   }
 ): { nextState: LeagueState; impact: MatchImpactSummary; updatedMatch: Match; newsItem: NewsItem } {
+  const existingMatch = params.matchId ? state.matches.find((m) => m.id === params.matchId) : undefined;
+  if (existingMatch && existingMatch.status === 'COMPLETED') {
+    throw new Error('This match has already been recorded as completed.');
+  }
+
   const homeClub = state.clubs.find((c) => c.id === params.homeClubId);
   const awayClub = state.clubs.find((c) => c.id === params.awayClubId);
 
@@ -540,7 +579,8 @@ export function computeMatchSimulation(
   params.homeGoalScorerIds.forEach((pid) => applyGoal(pid, homeClub));
   params.awayGoalScorerIds.forEach((pid) => applyGoal(pid, awayClub));
 
-  // Active 5 appearances, win/giant-killer bonus, anti-inflation loss-streak cooling & auto card stats
+  // Active 6 appearances, win/giant-killer bonus, anti-inflation loss-streak cooling & auto card stats
+  const processedAppearanceIds = new Set<string>();
   const applyAppearanceAndDynamicBalance = (
     club: Club,
     result: FormResult,
@@ -554,6 +594,7 @@ export function computeMatchSimulation(
     club.activePlayerIds.forEach((pid) => {
       const player = playerMap.get(pid);
       if (!player) return;
+      processedAppearanceIds.add(pid);
       const isCaptain = club.captainId === pid;
       player.matchesPlayed += 1;
       player.wins = (player.wins || 0) + (won ? 1 : 0);
@@ -592,6 +633,25 @@ export function computeMatchSimulation(
   applyAppearanceAndDynamicBalance(homeClub, homeResult, homeGiantKiller);
   applyAppearanceAndDynamicBalance(awayClub, awayResult, awayGiantKiller);
 
+  // Also update appearance & card progression for any substitute/bench goalscorer
+  goalsPerPlayerInMatch.forEach((_, pid) => {
+    if (processedAppearanceIds.has(pid)) return;
+    const player = playerMap.get(pid);
+    if (!player) return;
+    const isHomeScorer = player.clubId === homeClub.id;
+    const result: FormResult = isHomeScorer ? homeResult : awayResult;
+    player.matchesPlayed += 1;
+    player.wins = (player.wins || 0) + (result === 'W' ? 1 : 0);
+    player.draws = (player.draws || 0) + (result === 'D' ? 1 : 0);
+    player.losses = (player.losses || 0) + (result === 'L' ? 1 : 0);
+    player.form = [...(player.form || []), result].slice(-5);
+    const progression = computePlayerCardProgression(player);
+    player.winRate = progression.winRate;
+    player.starRating = progression.starRating;
+    player.tier = progression.tier;
+    player.recentPriceDelta = valueChangesMap.get(player.id)?.delta ?? 0;
+  });
+
   const updatedClubs = state.clubs.map((club) => {
     if (club.id === homeClub.id) {
       return {
@@ -624,7 +684,6 @@ export function computeMatchSimulation(
     return club;
   });
 
-  const existingMatch = params.matchId ? state.matches.find((m) => m.id === params.matchId) : undefined;
   const resolvedMatchId = existingMatch ? existingMatch.id : `m-${Date.now()}`;
   const updatedMatch: Match = {
     id: resolvedMatchId,
@@ -660,7 +719,7 @@ export function computeMatchSimulation(
         );
       }
       if (info.hatTrickBonus) parts.push('Hat-Trick +৳100');
-      if (info.wonBonus) parts.push('Win Active 5');
+      if (info.wonBonus) parts.push(`Win Active ${MAX_ACTIVE_SIZE}`);
       if (info.giantKillerBonus) parts.push('Giant-Killer +৳75');
       if (info.coolingApplied) parts.push('Form Dip -৳40');
       return {

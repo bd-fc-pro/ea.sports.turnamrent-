@@ -1152,8 +1152,12 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         if (tournament.isSandbox) setSandboxStoreTick((n) => n + 1);
         await openTournamentHub(tournament.id);
         await refreshAllDetails();
-        // Auto-sync stats & auto-distribute prizes if tournament just crowned a Champion!
-        syncStatsFromTournamentMatches(det.matches, true);
+        // Auto-sync stats across all tournament matches & auto-distribute prizes if tournament just crowned a Champion!
+        const mergedForSync = new Map<string, TournamentMatchRecord>();
+        [...allMatchesIndex, ...selectedMatches, ...det.matches].forEach((m) =>
+          mergedForSync.set(`${m.tournamentId}:${m.id}`, m)
+        );
+        syncStatsFromTournamentMatches(Array.from(mergedForSync.values()), true);
         if (res.summary.toLowerCase().includes('champion')) {
           await distributeTournamentPrizes(tournament, det.matches);
         }
@@ -1166,7 +1170,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         );
       }
     },
-    [authUser?.uid, distributeTournamentPrizes, leagueState.players, openTournamentHub, pushToast, refreshAllDetails, syncStatsFromTournamentMatches]
+    [allMatchesIndex, authUser?.uid, distributeTournamentPrizes, leagueState.players, openTournamentHub, pushToast, refreshAllDetails, selectedMatches, syncStatsFromTournamentMatches]
   );
 
   const startKnockoutStage = useCallback(
@@ -1289,7 +1293,11 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         setSelectedMatches((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
         setAllMatchesIndex((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
         if (action === 'confirm') {
-          syncStatsFromTournamentMatches([updated], true);
+          const mergedForSync = new Map<string, TournamentMatchRecord>();
+          [...allMatchesIndex, ...selectedMatches, updated].forEach((m) =>
+            mergedForSync.set(`${m.tournamentId}:${m.id}`, m)
+          );
+          syncStatsFromTournamentMatches(Array.from(mergedForSync.values()), true);
         }
         pushToast(
           action === 'confirm' ? 'success' : 'info',
@@ -1304,7 +1312,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         return false;
       }
     },
-    [authUser?.uid, pushToast, syncStatsFromTournamentMatches]
+    [allMatchesIndex, authUser?.uid, pushToast, selectedMatches, syncStatsFromTournamentMatches]
   );
 
   const resolvePlayerLegAsAdmin = useCallback(
@@ -1326,7 +1334,11 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         if (match.isSandbox) setSandboxStoreTick((n) => n + 1);
         setSelectedMatches((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
         setAllMatchesIndex((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
-        syncStatsFromTournamentMatches([updated], true);
+        const mergedForSync = new Map<string, TournamentMatchRecord>();
+        [...allMatchesIndex, ...selectedMatches, updated].forEach((m) =>
+          mergedForSync.set(`${m.tournamentId}:${m.id}`, m)
+        );
+        syncStatsFromTournamentMatches(Array.from(mergedForSync.values()), true);
         pushToast('success', `Official leg score locked (${homeScore}-${awayScore}) & player stats synced!`);
         return true;
       } catch (err) {
@@ -1335,7 +1347,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
         return false;
       }
     },
-    [authUser?.uid, pushToast, syncStatsFromTournamentMatches]
+    [allMatchesIndex, authUser?.uid, pushToast, selectedMatches, syncStatsFromTournamentMatches]
   );
 
   const updateTournamentConfig = useCallback(

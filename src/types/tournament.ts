@@ -127,7 +127,7 @@ export interface PlayerTournamentStanding {
 export const DEFAULT_TOURNAMENT_RULES: string[] = [
   'Only registered clubs enrolled by a Club Manager or Admin may compete. 16 clubs are divided into 4 balanced groups (Group A, B, C, D) of 4 clubs each.',
   'Each Club-vs-Club tie uses the configured squad size (e.g., 6v6). Every paired player plays 2 legs (Leg 1 Home & Leg 2 Away) against their opponent, totaling 12 matches in a 6v6 tie.',
-  'Group table points and goal tallies are counted under the Club name: 3 points for a club tie win, 1 point for a draw, and 0 for a loss, ranked by Points, Goal Difference (GD), and Goals Scored (GF).',
+  'Group table points are earned from every individual player match: 3 points for each player win, 1 point for a draw, and 0 for a loss. Goals are added by net margin only (e.g. a 3–2 win adds +1 net goal after opponent goals are deducted), ranked by Points, Net GD, and Net GF.',
   'Individual player points (3 pts per leg win, 1 pt per leg draw) are tracked inside each Club roster profile throughout the tournament.',
   'Top 2 clubs from each group qualify for the Knockout Stage (Quarter-Finals, Semi-Finals, 3rd Place Bronze Match, and Grand Final).',
   'All results must include valid match score verification. Disputes are reviewed and finalized by Official Referees or Tournament Admins.',

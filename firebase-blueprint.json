@@ -352,11 +352,11 @@
         },
         "activePlayerIds": {
           "type": "array",
-          "description": "Up to 5 active matchday player IDs."
+          "description": "Up to 7 active matchday player IDs depending on format (5 for 5v5, 6 for 6v6, 7 for 7v7)."
         },
         "benchPlayerIds": {
           "type": "array",
-          "description": "Up to 2 bench/reserve player IDs (7-player squad cap)."
+          "description": "Up to 2 reserve bench player IDs within the strict 7-player club cap (2 bench for 5v5, 1 for 6v6, 0 for 7v7)."
         },
         "benchPlayerId": {
           "type": "string",

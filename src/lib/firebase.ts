@@ -25,7 +25,8 @@ function createPersistentFirestore(): Firestore {
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
+        experimentalLongPollingOptions: { timeoutSeconds: 25 },
       },
       firebaseConfig.firestoreDatabaseId
     );
@@ -34,7 +35,8 @@ function createPersistentFirestore(): Firestore {
       return initializeFirestore(
         app,
         {
-          experimentalAutoDetectLongPolling: true,
+          experimentalForceLongPolling: true,
+          experimentalLongPollingOptions: { timeoutSeconds: 25 },
         },
         firebaseConfig.firestoreDatabaseId
       );
@@ -152,6 +154,11 @@ if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
     void enableNetwork(db).catch(() => {});
     void testConnection();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+      void enableNetwork(db).catch(() => {});
+    }
   });
 }
 

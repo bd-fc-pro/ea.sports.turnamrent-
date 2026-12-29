@@ -34,6 +34,8 @@ import {
   getClubBenchIds,
   getClubSquadCount,
   getClubTotalSquadValue,
+  getFormatLineupSplit,
+  MatchdayFormatSize,
   MAX_ACTIVE_SIZE,
   MAX_BENCH_SIZE,
   MAX_SQUAD_SIZE,
@@ -178,6 +180,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
     swapBenchWithActive,
     promoteBenchToActive,
     moveActiveToBench,
+    setClubMatchdaySplit,
     toggleListForSale,
     quickReleasePlayer,
     respondToOffer,
@@ -305,16 +308,41 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
     }
   };
 
-  const activePlayers = displayedClub.activePlayerIds
+  const [matchdayFormat, setMatchdayFormat] = useState<MatchdayFormatSize>(() =>
+    displayedClub.activePlayerIds.length >= 7
+      ? 7
+      : displayedClub.activePlayerIds.length === 6
+      ? 6
+      : 5
+  );
+
+  useEffect(() => {
+    const inferred: MatchdayFormatSize =
+      displayedClub.activePlayerIds.length >= 7
+        ? 7
+        : displayedClub.activePlayerIds.length === 6
+        ? 6
+        : 5;
+    setMatchdayFormat(inferred);
+  }, [displayedClub.id, displayedClub.activePlayerIds.length]);
+
+  const formatSplit = getFormatLineupSplit(matchdayFormat);
+
+  const rawActivePlayers = displayedClub.activePlayerIds
     .map((id) => state.players.find((p) => p.id === id))
     .filter((p): p is Player => Boolean(p));
 
   const benchIds = getClubBenchIds(displayedClub);
-  const benchPlayers = benchIds
+  const rawBenchPlayers = benchIds
     .map((id) => state.players.find((p) => p.id === id))
     .filter((p): p is Player => Boolean(p));
 
-  const squadPlayers = [...activePlayers, ...benchPlayers];
+  const squadPlayers = [...rawActivePlayers, ...rawBenchPlayers].slice(0, MAX_SQUAD_SIZE);
+  const activePlayers = squadPlayers.slice(0, formatSplit.active);
+  const benchPlayers =
+    formatSplit.bench > 0
+      ? squadPlayers.slice(formatSplit.active, formatSplit.active + formatSplit.bench)
+      : [];
   const squadCount = getClubSquadCount(displayedClub);
   const totalSquadValue = getClubTotalSquadValue(displayedClub.id, state.players);
   const currentCaptain = displayedClub.captainId
@@ -344,9 +372,16 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
   const outgoingOffers = state.offers.filter((o) => o.fromClubId === displayedClub.id);
   const pendingIncomingCount = incomingOffers.filter((o) => o.status === 'PENDING').length;
 
+  const handleSelectMatchdayFormat = (nextFormat: MatchdayFormatSize) => {
+    setMatchdayFormat(nextFormat);
+    if (canManageDisplayedClub) {
+      setClubMatchdaySplit(displayedClub.id, nextFormat);
+    }
+  };
+
   const handleBenchSwap = (benchPlayerId: string) => {
-    if (activePlayers.length < MAX_ACTIVE_SIZE) {
-      promoteBenchToActive(displayedClub.id, benchPlayerId);
+    if (displayedClub.activePlayerIds.length < formatSplit.active) {
+      promoteBenchToActive(displayedClub.id, benchPlayerId, formatSplit.active);
       return;
     }
     const targetId = swapTargets[benchPlayerId] || activePlayers[0]?.id;
@@ -1046,7 +1081,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                             : squadPlayers[0]?.id || ''
                         }
                         onChange={(e) => setCaptainPlayerInput(e.target.value)}
-                        aria-label="Select 1 of 7 squad players as Captain"
+                        aria-label={`Select 1 of ${MAX_SQUAD_SIZE} squad players as Captain`}
                         className="h-9 px-2.5 rounded-xl nm-input text-[10px] font-bold cursor-pointer max-w-[155px]"
                       >
                         {squadPlayers.map((p) => (
@@ -1087,7 +1122,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                       Sign Into {displayedClub.name}
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Players signed into this club join its 5 Active + 2 Bench lineup and save directly to cloud storage.
+                      Each club holds up to {MAX_SQUAD_SIZE} players total — 5v5 (5 Active + 2 Bench), 6v6 (6 Active + 1 Bench), or 7v7 (7 Active + 0 Bench).
                     </p>
                   </div>
 
@@ -1166,8 +1201,8 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                         className="w-full h-11 px-3 rounded-xl nm-input text-xs font-bold cursor-pointer"
                       >
                         <option value="AUTO">Auto Slot</option>
-                        <option value="ACTIVE">Active 5</option>
-                        <option value="BENCH">Bench 2</option>
+                        <option value="ACTIVE">Active {MAX_ACTIVE_SIZE}</option>
+                        <option value="BENCH">Bench {MAX_BENCH_SIZE}</option>
                       </select>
                     </div>
                     <div className="lg:col-span-2">
@@ -1229,21 +1264,41 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
         );
       })()}
 
-      {/* Active 5 Matchday Tactical Pitch */}
-      <section aria-label="Active 5 tactical pitch" className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      {/* Dynamic Matchday Tactical Pitch (5v5 / 6v6 / 7v7 from 7-player squad) */}
+      <section aria-label={`Active ${formatSplit.active} tactical pitch`} className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <span className="text-[10px] font-black uppercase tracking-widest text-emerald-600 dark:text-emerald-400">
-              Matchday Starting Five
+              {formatSplit.label} Matchday Format · {formatSplit.active} Active + {formatSplit.bench} Bench
             </span>
             <h2 className="text-2xl font-black uppercase italic tracking-tight text-slate-900 dark:text-slate-50">
-              Active 5 Lineup
+              Active {formatSplit.active} Lineup
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Starting 5 starters out of your {MAX_SQUAD_SIZE}-player squad. Captain [C] earns 1.5x goal value growth.
+              Strict {MAX_SQUAD_SIZE}-player club roster: 5v5 uses 2 bench, 6v6 uses 1 bench, and 7v7 starts all 7 players (0 bench).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <div className="nm-inset rounded-xl p-1 inline-flex items-center gap-1" role="group" aria-label="Tournament matchday format">
+              {([5, 6, 7] as const).map((fmt) => {
+                const split = getFormatLineupSplit(fmt);
+                const selected = matchdayFormat === fmt;
+                return (
+                  <button
+                    key={fmt}
+                    type="button"
+                    onClick={() => handleSelectMatchdayFormat(fmt)}
+                    className={`px-2.5 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                      selected
+                        ? 'bg-gradient-to-r from-indigo-600 to-violet-600 dark:from-[#ff7a45] dark:to-[#ec4899] text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {split.label} ({split.active}+{split.bench})
+                  </button>
+                );
+              })}
+            </div>
             <StatusBadge tone="amber">
               {squadPlayers.reduce(
                 (sum, p) => sum + (playerTournamentStatsMap[p.id]?.points ?? 0),
@@ -1252,7 +1307,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
               Squad Cup Pts
             </StatusBadge>
             <StatusBadge tone="emerald">
-              {activePlayers.length}/{MAX_ACTIVE_SIZE} Active Starters
+              {activePlayers.length}/{formatSplit.active} Active Starters
             </StatusBadge>
           </div>
         </div>
@@ -1284,7 +1339,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                   actions={
                     canManageDisplayedClub ? (
                     <div className="w-full space-y-2">
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className={`grid ${formatSplit.bench > 0 ? 'grid-cols-2' : 'grid-cols-1'} gap-1.5`}>
                         <Button
                           size="xs"
                           variant={isCaptain ? 'premium' : 'secondary'}
@@ -1295,19 +1350,21 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                           <Crown className="w-3 h-3 shrink-0" />
                           {isCaptain ? 'Captain' : 'Make [C]'}
                         </Button>
-                        <Button
-                          size="xs"
-                          variant="secondary"
-                          onClick={() =>
-                            benchPlayers.length >= MAX_BENCH_SIZE
-                              ? swapBenchWithActive(displayedClub.id, player.id, benchPlayers[0].id)
-                              : moveActiveToBench(displayedClub.id, player.id)
-                          }
-                          className="w-full px-2"
-                        >
-                          <ArrowLeftRight className="w-3 h-3 shrink-0" />
-                          Bench
-                        </Button>
+                        {formatSplit.bench > 0 && (
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            onClick={() =>
+                              benchPlayers.length >= formatSplit.bench && benchPlayers[0]
+                                ? swapBenchWithActive(displayedClub.id, player.id, benchPlayers[0].id)
+                                : moveActiveToBench(displayedClub.id, player.id)
+                            }
+                            className="w-full px-2"
+                          >
+                            <ArrowLeftRight className="w-3 h-3 shrink-0" />
+                            Bench
+                          </Button>
+                        )}
                       </div>
 
                       <div className="grid grid-cols-2 gap-1.5">
@@ -1351,8 +1408,8 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
               );
             })}
 
-            {/* Empty Active Slot Placeholders if < 5 */}
-            {Array.from({ length: Math.max(0, MAX_ACTIVE_SIZE - activePlayers.length) }).map(
+            {/* Empty Active Slot Placeholders */}
+            {Array.from({ length: Math.max(0, formatSplit.active - activePlayers.length) }).map(
               (_, i) => (
                 <div
                   key={`empty-active-${i}`}
@@ -1372,17 +1429,17 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
         </div>
       </section>
 
-      {/* Bench Reserves (2 Slots) + Transfer Offers Inbox */}
+      {/* Bench Reserves (Dynamic: 2 in 5v5, 1 in 6v6, 0 in 7v7) + Transfer Offers Inbox */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Reserve Bench Slots */}
         <SurfaceCard className="lg:col-span-12 p-5 sm:p-6 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div>
               <span className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
-                Reserve Substitutions
+                Reserve Substitutions · {formatSplit.label} Mode
               </span>
               <h2 className="text-xl font-black uppercase italic tracking-tight text-slate-900 dark:text-slate-50">
-                Bench Slots ({benchPlayers.length}/{MAX_BENCH_SIZE})
+                Bench Slots ({benchPlayers.length}/{formatSplit.bench})
               </h2>
             </div>
             <StatusBadge tone="indigo">
@@ -1391,124 +1448,135 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
           </div>
 
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Each club holds up to {MAX_BENCH_SIZE} bench reserves alongside 5 active starters ({MAX_SQUAD_SIZE} total). Club Managers can appoint any of the 7 players as Captain [C].
+            Strict {MAX_SQUAD_SIZE}-player club cap: <strong>5v5</strong> has 2 bench players, <strong>6v6</strong> has 1 bench player, and <strong>7v7</strong> has 0 bench players (all {MAX_SQUAD_SIZE} start active).
           </p>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-            {benchPlayers.map((benchPlayer) => {
-              const isCaptain = displayedClub.captainId === benchPlayer.id;
-              return (
-                <PlayerCard
-                  key={benchPlayer.id}
-                  player={benchPlayer}
-                  club={displayedClub}
-                  isCaptain={isCaptain}
-                  isBench
-                  compact
-                  actions={
-                    canManageDisplayedClub ? (
-                    <div className="w-full space-y-2">
-                      {activePlayers.length >= MAX_ACTIVE_SIZE && (
-                        <select
-                          value={swapTargets[benchPlayer.id] || activePlayers[0]?.id || ''}
-                          onChange={(e) =>
-                            setSwapTargets((prev) => ({
-                              ...prev,
-                              [benchPlayer.id]: e.target.value,
-                            }))
-                          }
-                          aria-label={`Select Active 5 player to swap with ${benchPlayer.shortName}`}
-                          className="w-full h-9 px-2.5 rounded-xl nm-input text-[10px] font-bold cursor-pointer"
-                        >
-                          {activePlayers.map((ap) => (
-                            <option key={ap.id} value={ap.id}>
-                              Swap {ap.shortName} ({ap.ovr})
-                            </option>
-                          ))}
-                        </select>
-                      )}
-
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <Button
-                          size="xs"
-                          variant={isCaptain ? 'premium' : 'secondary'}
-                          disabled={isCaptain}
-                          onClick={() => setCaptain(displayedClub.id, benchPlayer.id)}
-                          className="w-full px-2"
-                        >
-                          <Crown className="w-3 h-3 shrink-0" />
-                          {isCaptain ? 'Captain' : 'Make [C]'}
-                        </Button>
-                        <Button
-                          size="xs"
-                          variant="primary"
-                          onClick={() => handleBenchSwap(benchPlayer.id)}
-                          className="w-full px-2"
-                        >
-                          <ArrowLeftRight className="w-3 h-3 shrink-0" />
-                          Active
-                        </Button>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <Button
-                          size="xs"
-                          variant={benchPlayer.listedForSale ? 'premium' : 'outline'}
-                          disabled={!state.transferWindowOpen}
-                          onClick={() => openListModal(benchPlayer)}
-                          className="w-full px-2"
-                        >
-                          <Tag className="w-3 h-3 shrink-0" />
-                          {benchPlayer.listedForSale ? 'Unlist' : 'List'}
-                        </Button>
-                        {benchPlayer.loanFromClubId ? (
-                          <Button
-                            size="xs"
-                            variant="secondary"
-                            onClick={() => returnLoanedPlayer(benchPlayer.id)}
-                            className="w-full px-2"
-                          >
-                            <RotateCcw className="w-3 h-3 shrink-0" />
-                            Return Loan
-                          </Button>
-                        ) : (
-                          <Button
-                            size="xs"
-                            variant="danger"
-                            disabled={!state.transferWindowOpen}
-                            onClick={() => setReleaseCandidate(benchPlayer)}
-                            className="w-full px-2"
-                          >
-                            <Trash2 className="w-3 h-3 shrink-0" />
-                            Release
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                    ) : undefined
-                  }
-                />
-              );
-            })}
-
-            {Array.from({ length: Math.max(0, MAX_BENCH_SIZE - benchPlayers.length) }).map((_, i) => (
-              <div
-                key={`empty-bench-${i}`}
-                className="nm-inset rounded-[1.75rem] p-6 text-center flex flex-col items-center justify-center gap-3 min-h-[210px]"
-              >
-                <div className="text-sm font-black uppercase italic text-slate-700 dark:text-slate-200">
-                  Bench Slot #{benchPlayers.length + i + 1} Open
-                </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Buy players from the Market using your {formatMoney(displayedClub.budget)} club treasury.
-                </p>
-                <Button size="xs" variant="primary" onClick={() => onNavigate('market')}>
-                  <UserPlus className="w-3.5 h-3.5" />
-                  Open Market
-                </Button>
+          {formatSplit.bench === 0 ? (
+            <div className="nm-inset rounded-2xl p-5 text-center space-y-1.5">
+              <div className="text-sm font-black uppercase italic text-emerald-600 dark:text-emerald-400">
+                No Bench in 7v7 Format (7 Active · 0 Bench)
               </div>
-            ))}
-          </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                All {MAX_SQUAD_SIZE} club squad members start on the pitch in 7v7 tournaments. Switch to 5v5 or 6v6 above to assign bench reserves.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+              {benchPlayers.map((benchPlayer) => {
+                const isCaptain = displayedClub.captainId === benchPlayer.id;
+                return (
+                  <PlayerCard
+                    key={benchPlayer.id}
+                    player={benchPlayer}
+                    club={displayedClub}
+                    isCaptain={isCaptain}
+                    isBench
+                    compact
+                    actions={
+                      canManageDisplayedClub ? (
+                      <div className="w-full space-y-2">
+                        {activePlayers.length >= formatSplit.active && (
+                          <select
+                            value={swapTargets[benchPlayer.id] || activePlayers[0]?.id || ''}
+                            onChange={(e) =>
+                              setSwapTargets((prev) => ({
+                                ...prev,
+                                [benchPlayer.id]: e.target.value,
+                              }))
+                            }
+                            aria-label={`Select Active ${formatSplit.active} player to swap with ${benchPlayer.shortName}`}
+                            className="w-full h-9 px-2.5 rounded-xl nm-input text-[10px] font-bold cursor-pointer"
+                          >
+                            {activePlayers.map((ap) => (
+                              <option key={ap.id} value={ap.id}>
+                                Swap {ap.shortName} ({ap.ovr})
+                              </option>
+                            ))}
+                          </select>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <Button
+                            size="xs"
+                            variant={isCaptain ? 'premium' : 'secondary'}
+                            disabled={isCaptain}
+                            onClick={() => setCaptain(displayedClub.id, benchPlayer.id)}
+                            className="w-full px-2"
+                          >
+                            <Crown className="w-3 h-3 shrink-0" />
+                            {isCaptain ? 'Captain' : 'Make [C]'}
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="primary"
+                            onClick={() => handleBenchSwap(benchPlayer.id)}
+                            className="w-full px-2"
+                          >
+                            <ArrowLeftRight className="w-3 h-3 shrink-0" />
+                            Active
+                          </Button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <Button
+                            size="xs"
+                            variant={benchPlayer.listedForSale ? 'premium' : 'outline'}
+                            disabled={!state.transferWindowOpen}
+                            onClick={() => openListModal(benchPlayer)}
+                            className="w-full px-2"
+                          >
+                            <Tag className="w-3 h-3 shrink-0" />
+                            {benchPlayer.listedForSale ? 'Unlist' : 'List'}
+                          </Button>
+                          {benchPlayer.loanFromClubId ? (
+                            <Button
+                              size="xs"
+                              variant="secondary"
+                              onClick={() => returnLoanedPlayer(benchPlayer.id)}
+                              className="w-full px-2"
+                            >
+                              <RotateCcw className="w-3 h-3 shrink-0" />
+                              Return Loan
+                            </Button>
+                          ) : (
+                            <Button
+                              size="xs"
+                              variant="danger"
+                              disabled={!state.transferWindowOpen}
+                              onClick={() => setReleaseCandidate(benchPlayer)}
+                              className="w-full px-2"
+                            >
+                              <Trash2 className="w-3 h-3 shrink-0" />
+                              Release
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      ) : undefined
+                    }
+                  />
+                );
+              })}
+
+              {Array.from({ length: Math.max(0, formatSplit.bench - benchPlayers.length) }).map((_, i) => (
+                <div
+                  key={`empty-bench-${i}`}
+                  className="nm-inset rounded-[1.75rem] p-6 text-center flex flex-col items-center justify-center gap-3 min-h-[210px]"
+                >
+                  <div className="text-sm font-black uppercase italic text-slate-700 dark:text-slate-200">
+                    Bench Slot #{benchPlayers.length + i + 1} Open
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Buy players from the Market using your {formatMoney(displayedClub.budget)} club treasury.
+                  </p>
+                  <Button size="xs" variant="primary" onClick={() => onNavigate('market')}>
+                    <UserPlus className="w-3.5 h-3.5" />
+                    Open Market
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
         </SurfaceCard>
 
         {/* Incoming / Outgoing Transfer Offers Inbox */}

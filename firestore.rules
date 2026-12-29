@@ -123,6 +123,10 @@ service cloud.firestore {
         get(/databases/$(database)/documents/leagues/$(leagueId)).data.ownerId == request.auth.uid;
     }
 
+    function isGlobalLeague(leagueId) {
+      return leagueId == 'bd-fc-pro-global';
+    }
+
     // Master Gate: Single get() lookup on parent tournament workspace
     function tournamentData(tournamentId) {
       return get(/databases/$(database)/documents/tournaments/$(tournamentId)).data;
@@ -320,11 +324,12 @@ service cloud.firestore {
         data.managerName is string && data.managerName.size() >= 1 && data.managerName.size() <= 60 &&
         data.accentColor is string && data.accentColor.size() >= 4 && data.accentColor.size() <= 16 && data.accentColor.matches('^#[0-9A-Fa-f]{6}$') &&
         data.budget is number && data.budget >= 0 && data.budget <= 100000 &&
-        data.activePlayerIds is list && data.activePlayerIds.size() <= 5 &&
+        data.activePlayerIds is list && data.activePlayerIds.size() <= 7 &&
         (data.activePlayerIds.size() == 0 || isValidShortId(data.activePlayerIds[0])) &&
         (!('benchPlayerIds' in data) || (
           data.benchPlayerIds is list &&
           data.benchPlayerIds.size() <= 2 &&
+          (data.activePlayerIds.size() + data.benchPlayerIds.size()) <= 7 &&
           (data.benchPlayerIds.size() == 0 || isValidShortId(data.benchPlayerIds[0])) &&
           (data.benchPlayerIds.size() < 2 || isValidShortId(data.benchPlayerIds[1]))
         )) &&
@@ -984,9 +989,10 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // Root League Workspaces (strictly isolated per ownerId, or Master Admin)
+    // Root League Workspaces (Shared Global League 'bd-fc-pro-global' + legacy per-user workspaces)
     match /leagues/{leagueId} {
       allow get: if isValidId(leagueId) && isSignedIn() && (
+        isGlobalLeague(leagueId) ||
         leagueId == ('league-' + request.auth.uid) ||
         (resource != null && existing().ownerId == request.auth.uid) ||
         isAdmin()
@@ -997,7 +1003,8 @@ service cloud.firestore {
         isValidLeague(incoming()) &&
         incoming().ownerId == request.auth.uid &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        (!isGlobalLeague(leagueId) || isLeagueAdmin());
       allow update: if isSignedIn() &&
         isValidId(leagueId) &&
         isValidLeague(incoming()) &&
@@ -1006,6 +1013,15 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
+          (isGlobalLeague(leagueId) && isLeagueAdmin() && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['transferWindowOpen', 'revisions', 'lastClientId', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['transferWindowOpen', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['revisions', 'lastClientId', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['currentMatchday', 'transferWindowOpen', 'userClubId', 'seasonName', 'shardId', 'revisions', 'lastClientId', 'updatedAt'])
+          )) ||
+          (isGlobalLeague(leagueId) && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['revisions', 'lastClientId', 'updatedAt'])
+          )) ||
           (existing().ownerId == request.auth.uid && (
             incoming().diff(existing()).affectedKeys().hasOnly(['userClubId', 'lastClientId', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['userClubId', 'updatedAt']) ||
@@ -1015,11 +1031,20 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['currentMatchday', 'transferWindowOpen', 'userClubId', 'seasonName', 'shardId', 'revisions', 'lastClientId', 'updatedAt'])
           ))
         );
-      allow delete: if isSignedIn() && isValidId(leagueId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && isValidId(leagueId) && (
+        isAdmin() ||
+        (!isGlobalLeague(leagueId) && existing().ownerId == request.auth.uid)
+      );
 
       match /clubs/{clubId} {
-        allow get: if isValidId(leagueId) && isValidId(clubId) && (isLeagueOwner(leagueId) || isAdmin());
-        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow get: if isValidId(leagueId) && isValidId(clubId) && isSignedIn() && (
+          isGlobalLeague(leagueId) || isLeagueOwner(leagueId) || isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          (isGlobalLeague(leagueId) && resource.data.ownerId is string) ||
+          resource.data.ownerId == request.auth.uid ||
+          isAdmin()
+        );
         allow create: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(clubId) &&
@@ -1027,7 +1052,7 @@ service cloud.firestore {
           incoming().ownerId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isLeagueOwner(leagueId) || isAdmin());
+          (isAdmin() || isLeagueOwner(leagueId) || (isGlobalLeague(leagueId) && isClubManagerOrAdmin()));
         allow update: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(clubId) &&
@@ -1037,6 +1062,27 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           (
             isAdmin() ||
+            (isGlobalLeague(leagueId) && isLeagueAdmin() && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'captainUid', 'captainMode', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['managerName', 'ownerUid', 'captainUid', 'captainMode', 'captainId', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'managerName', 'ownerUid', 'captainUid', 'captainMode', 'captainId', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'fixedPricePlayerId', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'trophies', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'played', 'won', 'drawn', 'lost', 'gf', 'ga', 'points', 'form', 'updatedAt'])
+            )) ||
+            (isGlobalLeague(leagueId) && isClubManagerOrAdmin() && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'captainUid', 'captainMode', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['managerName', 'ownerUid', 'captainUid', 'captainMode', 'captainId', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'managerName', 'ownerUid', 'captainUid', 'captainMode', 'captainId', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'fixedPricePlayerId', 'updatedAt'])
+            )) ||
+            (isGlobalLeague(leagueId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'updatedAt'])
+            ) ||
             (isLeagueOwner(leagueId) && (
               incoming().diff(existing()).affectedKeys().hasOnly(['activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['activePlayerIds', 'benchPlayerIds', 'benchPlayerId', 'captainId', 'captainUid', 'captainMode', 'updatedAt']) ||
@@ -1048,12 +1094,20 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly(['budget', 'played', 'won', 'drawn', 'lost', 'gf', 'ga', 'points', 'form', 'updatedAt'])
             ))
           );
-        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(clubId) && (isLeagueOwner(leagueId) || isAdmin());
+        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(clubId) && (
+          isAdmin() || (!isGlobalLeague(leagueId) && isLeagueOwner(leagueId))
+        );
       }
 
       match /players/{playerId} {
-        allow get: if isValidId(leagueId) && isValidId(playerId) && (isLeagueOwner(leagueId) || isAdmin());
-        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow get: if isValidId(leagueId) && isValidId(playerId) && isSignedIn() && (
+          isGlobalLeague(leagueId) || isLeagueOwner(leagueId) || isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          (isGlobalLeague(leagueId) && resource.data.ownerId is string) ||
+          resource.data.ownerId == request.auth.uid ||
+          isAdmin()
+        );
         allow create: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(playerId) &&
@@ -1061,7 +1115,14 @@ service cloud.firestore {
           incoming().ownerId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isLeagueOwner(leagueId) || isAdmin());
+          (
+            isAdmin() ||
+            isLeagueOwner(leagueId) ||
+            (isGlobalLeague(leagueId) && (
+              isLeagueAdmin() ||
+              ('linkedUid' in incoming() && incoming().linkedUid == request.auth.uid)
+            ))
+          );
         allow update: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(playerId) &&
@@ -1071,6 +1132,19 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           (
             isAdmin() ||
+            (isGlobalLeague(leagueId) && isLeagueAdmin() && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['listedForSale', 'askingPrice', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['clubId', 'listedForSale', 'askingPrice', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['clubId', 'marketValue', 'listedForSale', 'askingPrice', 'signingMode', 'fixedPrice', 'loanFromClubId', 'loanReturnMatchday', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['marketValue', 'goals', 'matchesPlayed', 'wins', 'draws', 'losses', 'form', 'recentPriceDelta', 'winRate', 'starRating', 'tier', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['photoUrl', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'ovr', 'starRating', 'winRate', 'marketValue', 'photoUrl', 'updatedAt'])
+            )) ||
+            (isGlobalLeague(leagueId) && isClubManagerOrAdmin() && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['listedForSale', 'askingPrice', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['clubId', 'listedForSale', 'askingPrice', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['clubId', 'marketValue', 'listedForSale', 'askingPrice', 'signingMode', 'fixedPrice', 'loanFromClubId', 'loanReturnMatchday', 'updatedAt'])
+            )) ||
             (isLeagueOwner(leagueId) && (
               incoming().diff(existing()).affectedKeys().hasOnly(['listedForSale', 'askingPrice', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly(['clubId', 'listedForSale', 'askingPrice', 'updatedAt']) ||
@@ -1080,12 +1154,20 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'ovr', 'starRating', 'winRate', 'marketValue', 'photoUrl', 'updatedAt'])
             ))
           );
-        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(playerId) && (isLeagueOwner(leagueId) || isAdmin());
+        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(playerId) && (
+          isAdmin() || (!isGlobalLeague(leagueId) && isLeagueOwner(leagueId))
+        );
       }
 
       match /matches/{matchId} {
-        allow get: if isValidId(leagueId) && isValidId(matchId) && (isLeagueOwner(leagueId) || isAdmin());
-        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow get: if isValidId(leagueId) && isValidId(matchId) && isSignedIn() && (
+          isGlobalLeague(leagueId) || isLeagueOwner(leagueId) || isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          (isGlobalLeague(leagueId) && resource.data.ownerId is string) ||
+          resource.data.ownerId == request.auth.uid ||
+          isAdmin()
+        );
         allow create: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(matchId) &&
@@ -1093,7 +1175,7 @@ service cloud.firestore {
           incoming().ownerId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isLeagueOwner(leagueId) || isAdmin());
+          (isAdmin() || isLeagueOwner(leagueId) || (isGlobalLeague(leagueId) && isLeagueAdmin()));
         allow update: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(matchId) &&
@@ -1103,18 +1185,26 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           (
             isAdmin() ||
-            (isLeagueOwner(leagueId) &&
+            ((isLeagueOwner(leagueId) || (isGlobalLeague(leagueId) && isLeagueAdmin())) &&
               existing().status == 'UPCOMING' &&
               incoming().status == 'COMPLETED' &&
               incoming().diff(existing()).affectedKeys().hasOnly(['homeScore', 'awayScore', 'status', 'goalscorers', 'playedAt', 'homePrize', 'awayPrize', 'updatedAt'])
             )
           );
-        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(matchId) && (isLeagueOwner(leagueId) || isAdmin());
+        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(matchId) && (
+          isAdmin() || (!isGlobalLeague(leagueId) && isLeagueOwner(leagueId))
+        );
       }
 
       match /offers/{offerId} {
-        allow get: if isValidId(leagueId) && isValidId(offerId) && (isLeagueOwner(leagueId) || isAdmin());
-        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow get: if isValidId(leagueId) && isValidId(offerId) && isSignedIn() && (
+          isGlobalLeague(leagueId) || isLeagueOwner(leagueId) || isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          (isGlobalLeague(leagueId) && resource.data.ownerId is string) ||
+          resource.data.ownerId == request.auth.uid ||
+          isAdmin()
+        );
         allow create: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(offerId) &&
@@ -1122,7 +1212,7 @@ service cloud.firestore {
           incoming().ownerId == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isLeagueOwner(leagueId) || isAdmin());
+          (isAdmin() || isLeagueOwner(leagueId) || (isGlobalLeague(leagueId) && isClubManagerOrAdmin()));
         allow update: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(offerId) &&
@@ -1132,53 +1222,75 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           (
             isAdmin() ||
-            (isLeagueOwner(leagueId) &&
+            ((isLeagueOwner(leagueId) || (isGlobalLeague(leagueId) && isClubManagerOrAdmin())) &&
               existing().status == 'PENDING' &&
               incoming().status in ['ACCEPTED', 'REJECTED'] &&
               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
             )
           );
-        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(offerId) && (isLeagueOwner(leagueId) || isAdmin());
+        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(offerId) && (
+          isAdmin() || (!isGlobalLeague(leagueId) && isLeagueOwner(leagueId))
+        );
       }
 
       match /news/{newsId} {
-        allow get: if isValidId(leagueId) && isValidId(newsId) && (isLeagueOwner(leagueId) || isAdmin());
-        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow get: if isValidId(leagueId) && isValidId(newsId) && isSignedIn() && (
+          isGlobalLeague(leagueId) || isLeagueOwner(leagueId) || isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          (isGlobalLeague(leagueId) && resource.data.ownerId is string) ||
+          resource.data.ownerId == request.auth.uid ||
+          isAdmin()
+        );
         allow create: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(newsId) &&
           isValidNews(incoming()) &&
           incoming().ownerId == request.auth.uid &&
           incoming().createdAt == request.time &&
-          (isLeagueOwner(leagueId) || isAdmin());
+          (isAdmin() || isLeagueOwner(leagueId) || (isGlobalLeague(leagueId) && isClubManagerOrAdmin()));
         allow update: if isVerified() && isValidId(leagueId) && isValidId(newsId) && isValidNews(incoming()) && isAdmin();
-        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(newsId) && (isLeagueOwner(leagueId) || isAdmin());
+        allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(newsId) && (
+          isAdmin() || (!isGlobalLeague(leagueId) && isLeagueOwner(leagueId))
+        );
       }
 
       match /ledger/{txId} {
-        allow get: if isValidId(leagueId) && isValidId(txId) && (isLeagueOwner(leagueId) || isAdmin());
-        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow get: if isValidId(leagueId) && isValidId(txId) && isSignedIn() && (
+          isGlobalLeague(leagueId) || isLeagueOwner(leagueId) || isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          (isGlobalLeague(leagueId) && resource.data.ownerId is string) ||
+          resource.data.ownerId == request.auth.uid ||
+          isAdmin()
+        );
         allow create: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(txId) &&
           isValidLedgerTx(incoming()) &&
           incoming().ownerId == request.auth.uid &&
           incoming().createdAt == request.time &&
-          (isLeagueOwner(leagueId) || isAdmin());
+          (isAdmin() || isLeagueOwner(leagueId) || (isGlobalLeague(leagueId) && isClubManagerOrAdmin()));
         allow update: if false;
         allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(txId) && isAdmin();
       }
 
       match /archives/{archiveId} {
-        allow get: if isValidId(leagueId) && isValidId(archiveId) && (isLeagueOwner(leagueId) || isAdmin());
-        allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow get: if isValidId(leagueId) && isValidId(archiveId) && isSignedIn() && (
+          isGlobalLeague(leagueId) || isLeagueOwner(leagueId) || isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          (isGlobalLeague(leagueId) && resource.data.ownerId is string) ||
+          resource.data.ownerId == request.auth.uid ||
+          isAdmin()
+        );
         allow create: if isSignedIn() &&
           isValidId(leagueId) &&
           isValidId(archiveId) &&
           isValidSeasonArchive(incoming(), archiveId) &&
           incoming().ownerId == request.auth.uid &&
           incoming().createdAt == request.time &&
-          (isLeagueOwner(leagueId) || isAdmin());
+          (isAdmin() || isLeagueOwner(leagueId) || (isGlobalLeague(leagueId) && isLeagueAdmin()));
         allow update: if false;
         allow delete: if isSignedIn() && isValidId(leagueId) && isValidId(archiveId) && isAdmin();
       }

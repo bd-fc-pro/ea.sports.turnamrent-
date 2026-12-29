@@ -529,7 +529,7 @@ export async function downloadGroupStandingsPng(params: {
   ctx.font = '700 20px Inter, system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(
-    `${visibleRows.length} CLUBS  ·  ${totalPlayed} TIES PLAYED  ·  ${totalGoals} TOTAL GOALS`,
+    `${visibleRows.length} CLUBS  ·  ${totalPlayed} PLAYER MATCHES  ·  ${totalGoals} NET GOALS`,
     w / 2,
     252
   );

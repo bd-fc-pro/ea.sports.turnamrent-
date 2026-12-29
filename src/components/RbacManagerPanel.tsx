@@ -35,8 +35,10 @@ import {
   UserRole,
 } from '../types/infrastructure';
 import { CLUB_CREST_PRESETS, isValidFbOrMessengerUrl } from '../types/tournament';
+import { isGalleryPhotoRef } from '../data/playerPhotoGallery';
 import { processPlayerPortraitFile } from '../utils/imageUpload';
 import { EsportsPlayerCard } from './PlayerCard';
+import { PlayerPhotoGalleryPicker } from './PlayerPhotoGalleryPicker';
 import { Button, ModalShell, StatusBadge, SurfaceCard } from './ui/Primitives';
 
 const ALL_ROLES: UserRole[] = PRIMARY_ROLE_HIERARCHY;
@@ -719,8 +721,8 @@ export function RbacManagerPanel() {
                   </div>
                 </div>
 
-                {/* Portrait Upload */}
-                <div className="nm-inset rounded-2xl p-3 space-y-2">
+                {/* Portrait Selection: Local HD Gallery + Upload / URL Fallback */}
+                <div className="nm-inset rounded-2xl p-3 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                       <Camera className="w-3.5 h-3.5 text-sky-500" />
@@ -736,7 +738,15 @@ export function RbacManagerPanel() {
                       </button>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+
+                  <PlayerPhotoGalleryPicker
+                    value={editPhotoUrl}
+                    onSelect={(galleryRef) => setEditPhotoUrl(galleryRef)}
+                    onClear={() => setEditPhotoUrl('')}
+                    compact
+                  />
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-200/70 dark:border-white/10">
                     <input
                       ref={photoInputRef}
                       type="file"
@@ -761,7 +771,11 @@ export function RbacManagerPanel() {
                     <input
                       type="url"
                       placeholder="Or paste HTTPS portrait URL..."
-                      value={editPhotoUrl.startsWith('data:') ? '' : editPhotoUrl}
+                      value={
+                        editPhotoUrl.startsWith('data:') || isGalleryPhotoRef(editPhotoUrl)
+                          ? ''
+                          : editPhotoUrl
+                      }
                       onChange={(e) => setEditPhotoUrl(e.target.value)}
                       className="flex-1 min-w-[150px] h-9 px-3 rounded-xl nm-input text-xs font-medium"
                     />

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Award,
@@ -139,29 +139,45 @@ export function TournamentHubModal() {
     mode: 'report' | 'resolve';
   } | null>(null);
 
+  const lastTournamentIdRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!selectedTournament) return;
-    setTab(selectedTournament.format === 'knockout' ? 'brackets' : 'groups');
-    setMatchSearch(preselectedMatchCode || '');
-    setEditingRules(false);
-    setEditingSupport(false);
-    setDraftRules(
-      selectedTournament.rules && selectedTournament.rules.length > 0
-        ? [...selectedTournament.rules]
-        : [...DEFAULT_TOURNAMENT_RULES]
-    );
-    setDraftSupport({
-      messengerLink: selectedTournament.messengerLink || '',
-      whatsappLink: selectedTournament.whatsappLink || '',
-      discordLink: selectedTournament.discordLink || '',
-      telegramLink: selectedTournament.telegramLink || '',
-      otherSocialLink: selectedTournament.otherSocialLink || '',
-      supportNotice: selectedTournament.supportNotice || '',
-    });
+    if (!selectedTournament) {
+      lastTournamentIdRef.current = null;
+      return;
+    }
+    const isDifferentTournament = lastTournamentIdRef.current !== selectedTournament.id;
+    if (isDifferentTournament) {
+      lastTournamentIdRef.current = selectedTournament.id;
+      setTab(selectedTournament.format === 'knockout' ? 'brackets' : 'groups');
+      setMatchSearch(preselectedMatchCode || '');
+      setEditingRules(false);
+      setEditingSupport(false);
+    } else if (preselectedMatchCode) {
+      setMatchSearch(preselectedMatchCode);
+    }
+
+    if (isDifferentTournament || !editingRules) {
+      setDraftRules(
+        selectedTournament.rules && selectedTournament.rules.length > 0
+          ? [...selectedTournament.rules]
+          : [...DEFAULT_TOURNAMENT_RULES]
+      );
+    }
+    if (isDifferentTournament || !editingSupport) {
+      setDraftSupport({
+        messengerLink: selectedTournament.messengerLink || '',
+        whatsappLink: selectedTournament.whatsappLink || '',
+        discordLink: selectedTournament.discordLink || '',
+        telegramLink: selectedTournament.telegramLink || '',
+        otherSocialLink: selectedTournament.otherSocialLink || '',
+        supportNotice: selectedTournament.supportNotice || '',
+      });
+    }
     if (preselectedMatchCode) {
       clearPreselectedMatchCode();
     }
-  }, [clearPreselectedMatchCode, preselectedMatchCode, selectedTournament]);
+  }, [clearPreselectedMatchCode, editingRules, editingSupport, preselectedMatchCode, selectedTournament]);
 
   const isPrivilegedAdmin = canManageSystem || canManageTournaments;
 
@@ -1185,9 +1201,24 @@ export function TournamentHubModal() {
                     <span className="text-center">W</span>
                     <span className="text-center">D</span>
                     <span className="text-center">L</span>
-                    <span className="hidden md:block text-center">GF</span>
-                    <span className="hidden md:block text-center">GA</span>
-                    <span className="text-center">GD</span>
+                    <span
+                      className="hidden md:block text-center"
+                      title="Net Goals earned from player leg wins (opponent goals deducted, e.g. 3-2 = +1)"
+                    >
+                      GF
+                    </span>
+                    <span
+                      className="hidden md:block text-center"
+                      title="Net Goals conceded from player leg losses"
+                    >
+                      GA
+                    </span>
+                    <span
+                      className="text-center"
+                      title="Net Goal Difference across all player matches"
+                    >
+                      GD
+                    </span>
                     <span className="text-right text-slate-700 dark:text-slate-200">PTS</span>
                   </div>
 
@@ -1266,14 +1297,13 @@ export function TournamentHubModal() {
                   </div>
 
                   {/* Compact Legend Footer */}
-                  <div className="pt-2 px-1.5 sm:px-2 flex items-center justify-between gap-2 text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                    <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                  <div className="pt-2 px-1.5 sm:px-2 flex flex-wrap items-center justify-between gap-2 text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
                       <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 dark:bg-[#ff7a45] shrink-0" />
-                      <span className="truncate">Top 2 qualify for knockout</span>
+                      <span>Top 2 qualify · Per-Player Leg Scoring (W: 3 · D: 1 · L: 0)</span>
                     </span>
-                    <span className="font-mono shrink-0 hidden sm:inline">
-                      <span className="md:hidden">P · W · D · L · GD · PTS</span>
-                      <span className="hidden md:inline">P · W · D · L · GF · GA · GD · PTS</span>
+                    <span className="font-mono shrink-0">
+                      Net Goals (e.g. 3–2 = +1)
                     </span>
                   </div>
                 </div>

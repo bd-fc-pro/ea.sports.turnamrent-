@@ -19,9 +19,11 @@ import {
   USER_ROLE_LABELS,
 } from '../types/infrastructure';
 import { CLUB_CREST_PRESETS, isValidFbOrMessengerUrl } from '../types/tournament';
+import { isGalleryPhotoRef } from '../data/playerPhotoGallery';
 import { processPlayerPortraitFile } from '../utils/imageUpload';
 import { ClubCrest } from './ClubCrest';
 import { EsportsPlayerCard } from './PlayerCard';
+import { PlayerPhotoGalleryPicker } from './PlayerPhotoGalleryPicker';
 import { Button, ModalShell, StatusBadge } from './ui/Primitives';
 
 export function ProfileSetupModal() {
@@ -29,6 +31,7 @@ export function ProfileSetupModal() {
     authUser,
     userProfile,
     userRole,
+    canManageSystem,
     canEditOwnProfile,
     profileModalOpen,
     setProfileModalOpen,
@@ -297,8 +300,8 @@ export function ProfileSetupModal() {
               </div>
             </div>
 
-            {/* Portrait Photo Upload */}
-            <div className="nm-inset rounded-2xl p-3 space-y-2">
+            {/* Portrait Photo Selection */}
+            <div className="nm-inset rounded-2xl p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                   <Camera className="w-3.5 h-3.5 text-sky-500" />
@@ -315,6 +318,16 @@ export function ProfileSetupModal() {
                   </button>
                 )}
               </div>
+
+              {canManageSystem && (
+                <PlayerPhotoGalleryPicker
+                  value={photoUrl}
+                  onSelect={(galleryRef) => setPhotoUrl(galleryRef)}
+                  onClear={() => setPhotoUrl('')}
+                  compact
+                />
+              )}
+
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   ref={photoFileInputRef}
@@ -340,7 +353,7 @@ export function ProfileSetupModal() {
                 <input
                   type="url"
                   placeholder="Or paste HTTPS portrait URL..."
-                  value={photoUrl.startsWith('data:') ? '' : photoUrl}
+                  value={photoUrl.startsWith('data:') || isGalleryPhotoRef(photoUrl) ? '' : photoUrl}
                   onChange={(e) => setPhotoUrl(e.target.value)}
                   className="flex-1 min-w-[160px] h-9 px-3 rounded-xl nm-input text-xs font-medium"
                 />

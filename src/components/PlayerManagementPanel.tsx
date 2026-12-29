@@ -1,11 +1,20 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Camera, Crown, Search, ShieldCheck, Trash2, Upload, UserPlus, Users } from 'lucide-react';
+import { Camera, Crown, Images, Search, ShieldCheck, Trash2, Upload, UserPlus, Users } from 'lucide-react';
 import { CardTier, SigningMode } from '../types/league';
 import { DEMO_PLAYER_IDS } from '../data/seedData';
+import {
+  extractGalleryPhotoId,
+  isGalleryPhotoRef,
+  resolvePlayerPhotoUrl,
+} from '../data/playerPhotoGallery';
 import { useLeague } from '../context/LeagueContext';
 import { formatMoney, getClubSquadCount, MAX_SQUAD_SIZE } from '../utils/leagueEngine';
 import { processPlayerPortraitFile } from '../utils/imageUpload';
 import { ClubCrest } from './ClubCrest';
+import {
+  PlayerPhotoGalleryModal,
+  PlayerPhotoGalleryPicker,
+} from './PlayerPhotoGalleryPicker';
 import { Button, StatusBadge, SurfaceCard } from './ui/Primitives';
 
 const TIERS: CardTier[] = ['ICON', 'TOTY', 'PRO'];
@@ -13,6 +22,7 @@ const TIERS: CardTier[] = ['ICON', 'TOTY', 'PRO'];
 export function PlayerManagementPanel() {
   const {
     state,
+    canManageSystem,
     canManageTournaments,
     adminAddPlayerToPool,
     adminAssignPlayerToClub,
@@ -41,6 +51,7 @@ export function PlayerManagementPanel() {
   const createFileRef = useRef<HTMLInputElement>(null);
   const rowFileInputRef = useRef<HTMLInputElement>(null);
   const [rowUploadPlayerId, setRowUploadPlayerId] = useState<string | null>(null);
+  const [galleryModalPlayerId, setGalleryModalPlayerId] = useState<string | null>(null);
 
   const [search, setSearch] = useState('');
   const [clubFilter, setClubFilter] = useState<string>('ALL');
@@ -329,12 +340,24 @@ export function PlayerManagementPanel() {
             </div>
           </div>
 
+          {canManageSystem && (
+            <PlayerPhotoGalleryPicker
+              value={photoUrl}
+              onSelect={(galleryRef, photo) => {
+                setPhotoUrl(galleryRef);
+                pushToast('success', `Selected gallery photo ${photo.id} (${photo.label}).`);
+              }}
+              onClear={() => setPhotoUrl('')}
+              compact
+            />
+          )}
+
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pt-1">
             <div className="flex flex-wrap items-center gap-3 flex-1">
               <div className="w-12 h-12 rounded-2xl nm-inset overflow-hidden flex items-center justify-center shrink-0">
-                {photoUrl ? (
+                {resolvePlayerPhotoUrl(photoUrl) ? (
                   <img
-                    src={photoUrl}
+                    src={resolvePlayerPhotoUrl(photoUrl)!}
                     alt="New player preview"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover object-top"
@@ -362,7 +385,7 @@ export function PlayerManagementPanel() {
               <input
                 type="url"
                 placeholder="Or paste HTTPS image URL..."
-                value={photoUrl.startsWith('data:') ? '' : photoUrl}
+                value={photoUrl.startsWith('data:') || isGalleryPhotoRef(photoUrl) ? '' : photoUrl}
                 onChange={(e) => setPhotoUrl(e.target.value)}
                 aria-label="Player portrait URL"
                 className="h-9 px-3 rounded-xl nm-input text-xs font-medium flex-1 min-w-[180px]"
@@ -436,15 +459,17 @@ export function PlayerManagementPanel() {
           {filteredPlayers.map((p) => {
             const club = state.clubs.find((c) => c.id === p.clubId);
             const isCap = club?.captainId === p.id;
+            const resolvedRowPhoto = resolvePlayerPhotoUrl(p.photoUrl);
+            const rowGalleryId = extractGalleryPhotoId(p.photoUrl);
             return (
               <div
                 key={p.id}
                 className="nm-inset rounded-2xl p-3.5 flex items-center justify-between gap-2.5"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  {p.photoUrl ? (
+                  {resolvedRowPhoto ? (
                     <img
-                      src={p.photoUrl}
+                      src={resolvedRowPhoto}
                       alt={p.name}
                       referrerPolicy="no-referrer"
                       className="w-9 h-9 rounded-xl object-cover object-top border border-slate-300/60 dark:border-white/15 shrink-0"
@@ -465,6 +490,11 @@ export function PlayerManagementPanel() {
                     <div className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1 truncate">
                       {isCap && <Crown className="w-3 h-3 text-amber-500 shrink-0" />}
                       <span className="truncate">{p.name}</span>
+                      {canManageSystem && rowGalleryId && (
+                        <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-[9px] font-mono font-black shrink-0">
+                          {rowGalleryId}
+                        </span>
+                      )}
                     </div>
                     <div className="text-[10px] font-mono text-slate-400">
                       {p.ovr} OVR · {formatMoney(p.marketValue)}
@@ -476,6 +506,17 @@ export function PlayerManagementPanel() {
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {canManageSystem && (
+                    <button
+                      type="button"
+                      title="Pick portrait from Local Player Photo Gallery"
+                      aria-label={`Select gallery photo for ${p.name}`}
+                      onClick={() => setGalleryModalPlayerId(p.id)}
+                      className="w-9 h-9 rounded-xl nm-chip-btn flex items-center justify-center text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/10 cursor-pointer"
+                    >
+                      <Images className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     title={p.photoUrl ? 'Replace portrait photo' : 'Upload portrait photo'}
@@ -536,6 +577,28 @@ export function PlayerManagementPanel() {
           })}
         </div>
       </SurfaceCard>
+
+      {canManageSystem && (() => {
+        const targetPlayer = galleryModalPlayerId
+          ? state.players.find((pl) => pl.id === galleryModalPlayerId) || null
+          : null;
+        return (
+          <PlayerPhotoGalleryModal
+            open={Boolean(targetPlayer)}
+            title={targetPlayer ? `Gallery Photo · ${targetPlayer.name}` : 'Select Player Photo'}
+            value={targetPlayer?.photoUrl}
+            onSelect={(galleryRef) => {
+              if (!targetPlayer) return;
+              updatePlayerPhoto(targetPlayer.id, galleryRef);
+            }}
+            onClear={() => {
+              if (!targetPlayer) return;
+              updatePlayerPhoto(targetPlayer.id, null);
+            }}
+            onClose={() => setGalleryModalPlayerId(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

@@ -1,44 +1,46 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
-  CheckCircle2,
+  ArrowRight,
+  Building2,
   Cloud,
-  Crown,
   Database,
-  Dices,
   History,
+  LayoutDashboard,
   Lock,
   Megaphone,
-  Minus,
-  Play,
-  Plus,
   RefreshCw,
   RotateCcw,
-  ShieldAlert,
   ShieldCheck,
-  Swords,
-  TrendingUp,
   Unlock,
   Users,
 } from 'lucide-react';
-import { MatchImpactSummary, Player } from '../types/league';
 import { USER_ROLE_LABELS } from '../types/infrastructure';
 import { useLeague } from '../context/LeagueContext';
 import { useTournaments } from '../context/TournamentContext';
-import { formatMoney } from '../utils/leagueEngine';
+import { formatMoney, getClubSquadCount, MAX_SQUAD_SIZE } from '../utils/leagueEngine';
 import { AnnouncementsPanel } from '../components/AnnouncementsPanel';
 import { ClubCrest } from '../components/ClubCrest';
 import { DatabaseClusterPanel } from '../components/DatabaseClusterPanel';
 import { PlayerManagementPanel } from '../components/PlayerManagementPanel';
 import { RbacManagerPanel } from '../components/RbacManagerPanel';
-import { Button, StatusBadge, SurfaceCard } from '../components/ui/Primitives';
+import { Button, SurfaceCard } from '../components/ui/Primitives';
 
 interface AdminPanelViewProps {
   preselectedMatchId?: string | null;
   onClearPreselectedMatch?: () => void;
 }
 
-type AdminSubTab = 'engine' | 'players' | 'cluster' | 'rbac' | 'alerts' | 'audit';
+type AdminSubTab = 'overview' | 'rbac' | 'players' | 'alerts' | 'cluster' | 'audit';
+
+interface NavSectionItem {
+  id: AdminSubTab;
+  label: string;
+  description: string;
+  icon: React.ComponentType<{ className?: string }>;
+  group: 'Operations' | 'System';
+  badge?: string | number;
+}
 
 export function AdminPanelView({
   preselectedMatchId,
@@ -52,196 +54,125 @@ export function AdminPanelView({
     cloudBusy,
     activeShard,
     syncLoader,
-    canSimulateMatches,
     canToggleWindow,
     canManageSystem,
     setAuthModalOpen,
     signInWithGoogle,
     saveLeagueToCloudNow,
     toggleTransferWindow,
-    recordMatchResult,
     archiveCurrentSeason,
     auditLogs,
     undoAdminAuditLog,
     resetDemoData,
   } = useLeague();
-  const { syncSelectedTournamentStats } = useTournaments();
+  const { allTournaments, syncSelectedTournamentStats } = useTournaments();
 
-  const [subTab, setSubTab] = useState<AdminSubTab>('engine');
+  const [subTab, setSubTab] = useState<AdminSubTab>('overview');
   const [nextSeasonName, setNextSeasonName] = useState('Season 2 · 2026');
   const [archiving, setArchiving] = useState(false);
   const [confirmNewSeason, setConfirmNewSeason] = useState(false);
-
-  const upcomingMatches = useMemo(
-    () =>
-      state.matches
-        .filter((m) => m.status === 'UPCOMING')
-        .sort((a, b) => a.matchday - b.matchday || a.id.localeCompare(b.id)),
-    [state.matches]
-  );
-
-  const [selectedFixtureId, setSelectedFixtureId] = useState<string>(
-    preselectedMatchId || upcomingMatches[0]?.id || 'CUSTOM'
-  );
-  const [homeClubId, setHomeClubId] = useState<string>(state.clubs[0]?.id || '');
-  const [awayClubId, setAwayClubId] = useState<string>(state.clubs[1]?.id || '');
-  const [homeScore, setHomeScore] = useState<number>(2);
-  const [awayScore, setAwayScore] = useState<number>(1);
-  const [homeScorers, setHomeScorers] = useState<string[]>([]);
-  const [awayScorers, setAwayScorers] = useState<string[]>([]);
-  const [lastImpact, setLastImpact] = useState<MatchImpactSummary | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
-  // Sync preselected fixture from Standings / Arena Home
+  // Clear any legacy preselected match ID silently
   useEffect(() => {
     if (preselectedMatchId) {
-      const found = upcomingMatches.find((m) => m.id === preselectedMatchId);
-      if (found) {
-        setSelectedFixtureId(found.id);
-        setSubTab('engine');
-      }
       onClearPreselectedMatch?.();
     }
-  }, [onClearPreselectedMatch, preselectedMatchId, upcomingMatches]);
+  }, [onClearPreselectedMatch, preselectedMatchId]);
 
-  // Keep selectedFixtureId valid after a fixture completes
-  useEffect(() => {
-    if (
-      selectedFixtureId !== 'CUSTOM' &&
-      !upcomingMatches.some((m) => m.id === selectedFixtureId)
-    ) {
-      setSelectedFixtureId(upcomingMatches[0]?.id || 'CUSTOM');
-    }
-  }, [selectedFixtureId, upcomingMatches]);
+  const leagueMetrics = useMemo(() => {
+    const totalPlayers = state.players.length;
+    const freeAgents = state.players.filter((p) => p.clubId === null).length;
+    const assignedPlayers = totalPlayers - freeAgents;
+    const totalClubs = state.clubs.length;
+    const totalCapacity = totalClubs * MAX_SQUAD_SIZE;
+    const managedClubs = state.clubs.filter((c) => Boolean(c.ownerUid)).length;
+    const totalTreasury = state.clubs.reduce((sum, c) => sum + (c.budget || 0), 0);
+    const activeTournaments = allTournaments.filter((t) => t.status !== 'COMPLETED').length;
 
-  // Sync clubs when fixture selection changes
-  useEffect(() => {
-    if (selectedFixtureId !== 'CUSTOM') {
-      const fixture = upcomingMatches.find((m) => m.id === selectedFixtureId);
-      if (fixture) {
-        setHomeClubId(fixture.homeClubId);
-        setAwayClubId(fixture.awayClubId);
-      }
-    }
-  }, [selectedFixtureId, upcomingMatches]);
-
-  const homeClub = state.clubs.find((c) => c.id === homeClubId) || state.clubs[0];
-  const awayClub =
-    state.clubs.find((c) => c.id === awayClubId && c.id !== homeClub?.id) ||
-    state.clubs.find((c) => c.id !== homeClub?.id) ||
-    state.clubs[1];
-
-  const homeActivePlayers = useMemo(
-    () =>
-      (homeClub?.activePlayerIds || [])
-        .map((id) => state.players.find((p) => p.id === id))
-        .filter((p): p is Player => Boolean(p)),
-    [homeClub, state.players]
-  );
-
-  const awayActivePlayers = useMemo(
-    () =>
-      (awayClub?.activePlayerIds || [])
-        .map((id) => state.players.find((p) => p.id === id))
-        .filter((p): p is Player => Boolean(p)),
-    [awayClub, state.players]
-  );
-
-  // Resize scorer arrays cleanly when scores or clubs change
-  useEffect(() => {
-    const defaultHome = homeClub?.captainId || homeActivePlayers[0]?.id || '';
-    setHomeScorers((prev) => {
-      const next: string[] = [];
-      for (let i = 0; i < homeScore; i++) {
-        const candidate = prev[i];
-        next.push(
-          candidate && homeActivePlayers.some((p) => p.id === candidate)
-            ? candidate
-            : defaultHome
-        );
-      }
-      return next;
-    });
-  }, [homeActivePlayers, homeClub?.captainId, homeScore]);
-
-  useEffect(() => {
-    const defaultAway = awayClub?.captainId || awayActivePlayers[0]?.id || '';
-    setAwayScorers((prev) => {
-      const next: string[] = [];
-      for (let i = 0; i < awayScore; i++) {
-        const candidate = prev[i];
-        next.push(
-          candidate && awayActivePlayers.some((p) => p.id === candidate)
-            ? candidate
-            : defaultAway
-        );
-      }
-      return next;
-    });
-  }, [awayActivePlayers, awayClub?.captainId, awayScore]);
-
-  const handleAutoPickScorers = () => {
-    const pickWeighted = (players: Player[], count: number): string[] => {
-      if (players.length === 0) return [];
-      const attackers = players.filter((p) => p.position === 'ATT' || p.position === 'MID');
-      const pool = attackers.length > 0 ? attackers : players;
-      return Array.from({ length: count }, () => pool[Math.floor(Math.random() * pool.length)].id);
+    return {
+      totalPlayers,
+      freeAgents,
+      assignedPlayers,
+      totalClubs,
+      totalCapacity,
+      managedClubs,
+      totalTreasury,
+      activeTournaments,
     };
-    setHomeScorers(pickWeighted(homeActivePlayers, homeScore));
-    setAwayScorers(pickWeighted(awayActivePlayers, awayScore));
-  };
+  }, [allTournaments, state.clubs, state.players]);
 
-  const handleSubmitMatch = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!homeClub || !awayClub || homeClub.id === awayClub.id) return;
+  const navItems: NavSectionItem[] = useMemo(
+    () => [
+      {
+        id: 'overview',
+        label: 'Overview',
+        description: 'System controls & club status',
+        icon: LayoutDashboard,
+        group: 'Operations',
+      },
+      {
+        id: 'rbac',
+        label: 'Roles & Access',
+        description: 'Gmail roles, managers & profiles',
+        icon: ShieldCheck,
+        group: 'Operations',
+      },
+      {
+        id: 'players',
+        label: 'Player Pool',
+        description: 'Roster, photos & market pricing',
+        icon: Users,
+        group: 'Operations',
+        badge: leagueMetrics.totalPlayers,
+      },
+      {
+        id: 'alerts',
+        label: 'Global Alerts',
+        description: 'League-wide announcements',
+        icon: Megaphone,
+        group: 'Operations',
+      },
+      {
+        id: 'cluster',
+        label: 'Database',
+        description: 'Shards, sync & cache controls',
+        icon: Database,
+        group: 'System',
+      },
+      {
+        id: 'audit',
+        label: 'Season & Audit',
+        description: 'Archives, stat sync & undo log',
+        icon: History,
+        group: 'System',
+        badge: auditLogs.length > 0 ? auditLogs.length : undefined,
+      },
+    ],
+    [auditLogs.length, leagueMetrics.totalPlayers]
+  );
 
-    const fixture =
-      selectedFixtureId !== 'CUSTOM'
-        ? upcomingMatches.find((m) => m.id === selectedFixtureId)
-        : undefined;
-
-    const res = recordMatchResult({
-      matchId: fixture?.id,
-      matchday: fixture ? fixture.matchday : state.currentMatchday,
-      homeClubId: homeClub.id,
-      awayClubId: awayClub.id,
-      homeScore,
-      awayScore,
-      homeGoalScorerIds: homeScorers,
-      awayGoalScorerIds: awayScorers,
-    });
-
-    if (res.ok && res.impact) {
-      setLastImpact(res.impact);
-    }
-  };
-
-  const previewHomePrize =
-    (homeScore > awayScore ? 5 : homeScore === awayScore ? 2 : 0) + homeScore;
-  const previewAwayPrize =
-    (awayScore > homeScore ? 5 : homeScore === awayScore ? 2 : 0) + awayScore;
+  const activeNavItem = navItems.find((item) => item.id === subTab) || navItems[0];
 
   if (!canManageSystem) {
     return (
       <SurfaceCard className="p-8 sm:p-10 text-center space-y-4 max-w-xl mx-auto">
-        <div className="w-14 h-14 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center mx-auto">
+        <div className="w-14 h-14 rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
           <Lock className="w-7 h-7" />
         </div>
         <div className="space-y-1.5">
-          <span className="text-[10px] font-black uppercase tracking-widest text-amber-600 dark:text-amber-400">
+          <p className="text-xs font-semibold tracking-wide text-amber-600 dark:text-amber-400">
             Restricted Area
-          </span>
-          <h1 className="text-2xl sm:text-3xl font-black uppercase italic tracking-tight text-slate-900 dark:text-white">
+          </p>
+          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 dark:text-white">
             Master Admin Access Only
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-            Website Control Panel tools (Match Engine, Player Pool, Database, User Roles, and Global Alerts) are restricted exclusively to the Master Admin.
+            Control Panel operations including User Roles, Player Pool, Database management, Global Alerts, and Season Archives are restricted exclusively to Master Admin.
           </p>
         </div>
-        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-          <StatusBadge tone="slate">
-            Current Role: {authUser ? USER_ROLE_LABELS[userRole] : 'Guest (Player)'}
-          </StatusBadge>
+        <div className="text-xs font-medium text-slate-500 dark:text-slate-400 pt-1">
+          Current Role: <span className="font-bold text-slate-800 dark:text-slate-200">{authUser ? USER_ROLE_LABELS[userRole] : 'Guest (Player)'}</span>
         </div>
         {!authUser && (
           <div className="pt-2">
@@ -255,827 +186,679 @@ export function AdminPanelView({
   }
 
   return (
-    <div className="space-y-7">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-[#ff7a45]">
-            Master Admin Control Console
-          </span>
-          <h1 className="text-3xl sm:text-4xl font-black uppercase italic tracking-tighter text-slate-900 dark:text-slate-50 mt-0.5">
-            Control Panel &amp; RBAC
+    <div className="space-y-6">
+      {/* Executive Header */}
+      <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-200/80 dark:border-white/10">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+            <span className="text-indigo-600 dark:text-[#ff7a45] font-bold">Master Admin</span>
+            <span aria-hidden="true">/</span>
+            <span>{activeNavItem.label}</span>
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 dark:text-slate-50 [text-wrap:balance]">
+            League Control Console
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Master Admin controls website operations: Match Engine, Player Pool, Database &amp; Cache, User Role Assignments, and Global Alerts.
-          </p>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+            <span>{state.seasonName}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums">Matchday {state.currentMatchday}</span>
+            <span aria-hidden="true">·</span>
+            <span>{activeShard.name}</span>
+            <span aria-hidden="true">·</span>
+            <span>{syncLoader.cacheSource.replace('_', ' ')}</span>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge tone={canManageSystem ? 'amber' : 'indigo'}>
-            {authUser ? USER_ROLE_LABELS[userRole] : 'Guest Mode'}
-          </StatusBadge>
-          <StatusBadge tone="emerald">
-            {activeShard.name} · {syncLoader.cacheSource.replace('_', ' ')}
-          </StatusBadge>
-          <StatusBadge tone="slate">Matchday {state.currentMatchday}</StatusBadge>
+
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <Button
+            size="sm"
+            variant={state.transferWindowOpen ? 'outline' : 'success'}
+            disabled={!canToggleWindow}
+            onClick={toggleTransferWindow}
+          >
+            {state.transferWindowOpen ? (
+              <>
+                <Lock className="w-3.5 h-3.5" />
+                Close Transfer Window
+              </>
+            ) : (
+              <>
+                <Unlock className="w-3.5 h-3.5" />
+                Open Transfer Window
+              </>
+            )}
+          </Button>
+          {authUser ? (
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={cloudBusy}
+              onClick={saveLeagueToCloudNow}
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              {cloudBusy ? 'Syncing...' : 'Sync Cloud'}
+            </Button>
+          ) : (
+            <Button size="sm" variant="primary" disabled={cloudBusy} onClick={signInWithGoogle}>
+              <Cloud className="w-3.5 h-3.5" />
+              Connect Cloud
+            </Button>
+          )}
         </div>
-      </div>
+      </header>
 
-      {/* Console Section Switcher */}
-      <div className="nm-inset rounded-2xl p-1.5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 max-w-4xl">
-        <button
-          type="button"
-          onClick={() => setSubTab('engine')}
-          className={`py-2.5 px-3 rounded-xl text-[10px] font-black uppercase tracking-widest inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            subTab === 'engine'
-              ? 'bg-white dark:bg-gradient-to-r dark:from-[#ff7a45] dark:via-[#ec4899] dark:to-[#8b5cf6] text-indigo-600 dark:text-white shadow-sm'
-              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Swords className="w-3.5 h-3.5" />
-          Match Engine
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('players')}
-          className={`py-2.5 px-3 rounded-xl text-[10px] font-black uppercase tracking-widest inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            subTab === 'players'
-              ? 'bg-white dark:bg-gradient-to-r dark:from-[#ff7a45] dark:via-[#ec4899] dark:to-[#8b5cf6] text-indigo-600 dark:text-white shadow-sm'
-              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Users className="w-3.5 h-3.5" />
-          Player Pool
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('cluster')}
-          className={`py-2.5 px-3 rounded-xl text-[10px] font-black uppercase tracking-widest inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            subTab === 'cluster'
-              ? 'bg-white dark:bg-gradient-to-r dark:from-[#ff7a45] dark:via-[#ec4899] dark:to-[#8b5cf6] text-indigo-600 dark:text-white shadow-sm'
-              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Database className="w-3.5 h-3.5" />
-          Database
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('rbac')}
-          className={`py-2.5 px-3 rounded-xl text-[10px] font-black uppercase tracking-widest inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            subTab === 'rbac'
-              ? 'bg-white dark:bg-gradient-to-r dark:from-[#ff7a45] dark:via-[#ec4899] dark:to-[#8b5cf6] text-indigo-600 dark:text-white shadow-sm'
-              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <ShieldCheck className="w-3.5 h-3.5" />
-          Master RBAC
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('alerts')}
-          className={`py-2.5 px-3 rounded-xl text-[10px] font-black uppercase tracking-widest inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            subTab === 'alerts'
-              ? 'bg-white dark:bg-gradient-to-r dark:from-[#ff7a45] dark:via-[#ec4899] dark:to-[#8b5cf6] text-indigo-600 dark:text-white shadow-sm'
-              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Megaphone className="w-3.5 h-3.5" />
-          Alerts
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('audit')}
-          className={`py-2.5 px-3 rounded-xl text-[10px] font-black uppercase tracking-widest inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            subTab === 'audit'
-              ? 'bg-white dark:bg-gradient-to-r dark:from-[#ff7a45] dark:via-[#ec4899] dark:to-[#8b5cf6] text-indigo-600 dark:text-white shadow-sm'
-              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <History className="w-3.5 h-3.5" />
-          Audit &amp; Archive
-        </button>
-      </div>
-
-      {subTab === 'players' && <PlayerManagementPanel />}
-      {subTab === 'cluster' && <DatabaseClusterPanel />}
-      {subTab === 'rbac' && <RbacManagerPanel />}
-      {subTab === 'alerts' && <AnnouncementsPanel />}
-
-      {subTab === 'audit' && (
-        <div className="space-y-6">
-          {/* Season Archive & Live Card Sync */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <SurfaceCard className="p-6 space-y-4">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl nm-chip-btn flex items-center justify-center text-amber-500">
-                  <Archive className="w-4 h-4" />
-                </div>
-                <div>
-                  <span className="text-[9.5px] font-black uppercase tracking-widest text-amber-600 dark:text-amber-300">
-                    Hall of Fame &amp; Rollover
-                  </span>
-                  <h2 className="text-lg font-black uppercase italic text-slate-900 dark:text-white leading-none">
-                    Season Archive
-                  </h2>
-                </div>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                Save a permanent Hall of Fame record of{' '}
-                <strong className="text-slate-900 dark:text-white">{state.seasonName}</strong>{' '}
-                (Champion, Runner-Up, Golden Boot, MVP &amp; Top Standings). You can save a snapshot without resetting or archive and roll over into a fresh season.
-              </p>
-
-              <div className="space-y-2">
-                <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                  Next Season Title (For Rollover)
-                </label>
-                <input
-                  type="text"
-                  value={nextSeasonName}
-                  onChange={(e) => setNextSeasonName(e.target.value)}
-                  placeholder="Season 2 · 2026"
-                  className="w-full h-11 px-3.5 rounded-2xl nm-input text-xs font-bold"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={archiving}
-                  onClick={async () => {
-                    setArchiving(true);
-                    try {
-                      await archiveCurrentSeason(undefined, false);
-                    } finally {
-                      setArchiving(false);
-                    }
-                  }}
+      {/* Mobile & Tablet Horizontal Navigation */}
+      <nav
+        aria-label="Admin console sections"
+        className="lg:hidden flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1"
+      >
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = subTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setSubTab(item.id)}
+              className={`px-3.5 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer border ${
+                active
+                  ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-950 dark:border-white shadow-sm'
+                  : 'bg-white/75 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-white/10 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{item.label}</span>
+              {item.badge !== undefined && (
+                <span
+                  className={`font-mono text-[10px] tabular-nums ${
+                    active ? 'opacity-80' : 'text-slate-400'
+                  }`}
                 >
-                  <Archive className="w-3.5 h-3.5" />
-                  Save Hall of Fame Snapshot
-                </Button>
+                  {item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
 
-                {!confirmNewSeason ? (
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    disabled={archiving}
-                    onClick={() => setConfirmNewSeason(true)}
+      {/* Desktop Workspace Canvas: 240px Sidebar + Spacious Main Panel */}
+      <div className="grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] gap-6 items-start">
+        {/* Left Navigation Rail */}
+        <aside
+          aria-label="Master Admin navigation"
+          className="hidden lg:block sticky top-24 rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-slate-900/60 backdrop-blur-md p-3 space-y-5"
+        >
+          {(['Operations', 'System'] as const).map((group) => (
+            <div key={group} className="space-y-1">
+              <div className="px-3 pb-1 text-[11px] font-bold tracking-wide text-slate-400 dark:text-slate-500">
+                {group}
+              </div>
+              {navItems
+                .filter((item) => item.group === group)
+                .map((item) => {
+                  const Icon = item.icon;
+                  const active = subTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setSubTab(item.id)}
+                      className={`w-full px-3 py-2.5 rounded-xl text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span className="text-xs font-bold truncate">{item.label}</span>
+                      </span>
+                      {item.badge !== undefined && (
+                        <span
+                          className={`font-mono text-[11px] font-semibold tabular-nums shrink-0 ${
+                            active ? 'opacity-80' : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+            </div>
+          ))}
+
+          {/* Quiet Session Summary Footer */}
+          <div className="pt-3 border-t border-slate-200/80 dark:border-white/10 px-3 space-y-1">
+            <div className="text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+              Signed-in Admin
+            </div>
+            <div className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
+              {authUser?.email || USER_ROLE_LABELS[userRole]}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              {cloudSynced ? 'Cloud Synced' : 'Local Mode'} · {state.transferWindowOpen ? 'Window Open' : 'Window Closed'}
+            </div>
+          </div>
+        </aside>
+
+        {/* Main Workspace Content */}
+        <div className="min-w-0 space-y-6">
+          {subTab === 'overview' && (
+            <div className="space-y-6">
+              {/* 4-Column Executive KPI Strip */}
+              <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+                <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-slate-900/60 p-4 space-y-1.5">
+                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Registered Players
+                  </div>
+                  <div className="font-mono text-2xl font-black text-slate-900 dark:text-white tabular-nums">
+                    {leagueMetrics.totalPlayers}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    {leagueMetrics.assignedPlayers} in clubs · {leagueMetrics.freeAgents} free agents
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-slate-900/60 p-4 space-y-1.5">
+                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Clubs &amp; Managers
+                  </div>
+                  <div className="font-mono text-2xl font-black text-slate-900 dark:text-white tabular-nums">
+                    {leagueMetrics.totalClubs}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    {leagueMetrics.managedClubs} assigned managers · max {MAX_SQUAD_SIZE}/club
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-slate-900/60 p-4 space-y-1.5">
+                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Transfer Window
+                  </div>
+                  <div
+                    className={`text-2xl font-black tracking-tight ${
+                      state.transferWindowOpen
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
                   >
-                    Archive &amp; Launch New Season
-                  </Button>
-                ) : (
-                  <div className="flex items-center gap-1.5">
+                    {state.transferWindowOpen ? 'Open' : 'Closed'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    {leagueMetrics.activeTournaments} active tournaments
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-slate-900/60 p-4 space-y-1.5">
+                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    League Treasury
+                  </div>
+                  <div className="font-mono text-2xl font-black text-slate-900 dark:text-white tabular-nums">
+                    {formatMoney(leagueMetrics.totalTreasury)}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {cloudSynced ? 'Firebase Synced' : 'Local Backup Mode'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Core Operational Controls */}
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-slate-900/60 p-5 flex flex-col justify-between gap-4">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                        Transfer Window Governance
+                      </h2>
+                      <span
+                        className={`text-xs font-bold ${
+                          state.transferWindowOpen
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {state.transferWindowOpen ? 'Active · Open' : 'Locked · Closed'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                      Closing the window immediately locks Free Agent signings, club transfer offers, sale listings, and player releases across the entire league.
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-200/70 dark:border-white/10">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Squad cap enforced at {MAX_SQUAD_SIZE} players per club
+                    </span>
                     <Button
-                      size="xs"
-                      variant="danger"
+                      size="sm"
+                      variant={state.transferWindowOpen ? 'danger' : 'success'}
+                      disabled={!canToggleWindow}
+                      onClick={toggleTransferWindow}
+                    >
+                      {state.transferWindowOpen ? 'Close Window' : 'Open Window'}
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-slate-900/60 p-5 flex flex-col justify-between gap-4">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                        Cloud Sync &amp; League Reset
+                      </h2>
+                      <span
+                        className={`text-xs font-bold ${
+                          cloudSynced
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {cloudSynced ? 'Cloud Connected' : 'Local Only'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                      {cloudSynced && authUser
+                        ? `Synchronized with Firebase Firestore (${authUser.email}) with automatic local backup.`
+                        : 'Running on local browser storage. Sign in with your Master Admin Gmail to synchronize with Firebase Cloud Firestore.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200/70 dark:border-white/10">
+                    <div className="flex items-center gap-2">
+                      {!authUser ? (
+                        <Button size="sm" variant="primary" disabled={cloudBusy} onClick={signInWithGoogle}>
+                          Sync Cloud
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={cloudBusy}
+                          onClick={saveLeagueToCloudNow}
+                        >
+                          Push to Cloud
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => syncSelectedTournamentStats()}
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Sync Card Stats
+                      </Button>
+                    </div>
+
+                    {!confirmReset ? (
+                      <Button size="sm" variant="outline" onClick={() => setConfirmReset(true)}>
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Reset League
+                      </Button>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          size="xs"
+                          variant="danger"
+                          onClick={async () => {
+                            await resetDemoData();
+                            setConfirmReset(false);
+                          }}
+                        >
+                          Confirm Reset
+                        </Button>
+                        <Button size="xs" variant="outline" onClick={() => setConfirmReset(false)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Quick Workspace Shortcuts */}
+              <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-slate-900/60 overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-200/70 dark:border-white/10 flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                      Administration Modules
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Jump directly to role assignments, player profiles, alerts, or system tools.
+                    </p>
+                  </div>
+                </div>
+                <div className="divide-y divide-slate-200/70 dark:divide-white/10">
+                  {navItems
+                    .filter((item) => item.id !== 'overview')
+                    .map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setSubTab(item.id)}
+                          className="w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left hover:bg-slate-50/90 dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <Icon className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold text-slate-900 dark:text-white">
+                                {item.label}
+                              </div>
+                              <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                {item.description}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0 text-slate-400">
+                            {item.badge !== undefined && (
+                              <span className="font-mono text-xs font-semibold tabular-nums text-slate-600 dark:text-slate-300">
+                                {item.badge}
+                              </span>
+                            )}
+                            <ArrowRight className="w-4 h-4" />
+                          </div>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+
+              {/* Club Roster & Budget Directory */}
+              <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-slate-900/60 overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-200/70 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <Building2 className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                        Club Capacity &amp; Budget Ledger
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Live roster counts (max {MAX_SQUAD_SIZE} players) and manager assignment status.
+                      </p>
+                    </div>
+                  </div>
+                  <Button size="xs" variant="outline" onClick={() => setSubTab('rbac')}>
+                    Assign Managers
+                  </Button>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200/70 dark:border-white/10 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                        <th className="py-3 px-5">Club</th>
+                        <th className="py-3 px-4">Manager</th>
+                        <th className="py-3 px-4 text-right">Squad</th>
+                        <th className="py-3 px-5 text-right">Budget</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200/60 dark:divide-white/5 text-xs">
+                      {state.clubs.map((club) => {
+                        const count = getClubSquadCount(club);
+                        const isFull = count >= MAX_SQUAD_SIZE;
+                        return (
+                          <tr
+                            key={club.id}
+                            className="hover:bg-slate-50/80 dark:hover:bg-white/[0.03] transition-colors"
+                          >
+                            <td className="py-3 px-5">
+                              <div className="flex items-center gap-2.5">
+                                <ClubCrest
+                                  shortCode={club.shortCode}
+                                  accentColor={club.accentColor}
+                                  size="sm"
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-bold text-slate-900 dark:text-white truncate">
+                                    {club.name}
+                                  </div>
+                                  <div className="text-[11px] text-slate-400 font-mono">
+                                    {club.shortCode}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4">
+                              {club.managerName ? (
+                                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                  {club.managerName}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">Unassigned</span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums">
+                              <span
+                                className={
+                                  isFull
+                                    ? 'font-bold text-emerald-600 dark:text-emerald-400'
+                                    : 'font-semibold text-slate-700 dark:text-slate-300'
+                                }
+                              >
+                                {count}/{MAX_SQUAD_SIZE}
+                              </span>
+                            </td>
+                            <td className="py-3 px-5 text-right font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                              {formatMoney(club.budget)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {subTab === 'rbac' && <RbacManagerPanel />}
+          {subTab === 'players' && <PlayerManagementPanel />}
+          {subTab === 'alerts' && <AnnouncementsPanel />}
+          {subTab === 'cluster' && <DatabaseClusterPanel />}
+
+          {subTab === 'audit' && (
+            <div className="space-y-6">
+              {/* Season Archive & Live Card Sync */}
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-slate-900/60 p-5 space-y-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                        Season Archive &amp; Rollover
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                        Save a permanent Hall of Fame record of{' '}
+                        <strong className="text-slate-900 dark:text-white">{state.seasonName}</strong>{' '}
+                        (Champion, Runner-Up, Golden Boot, MVP &amp; standings) or roll over into a fresh season.
+                      </p>
+                    </div>
+                    <Archive className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="next-season-title"
+                      className="block text-xs font-semibold text-slate-600 dark:text-slate-300"
+                    >
+                      Next Season Title
+                    </label>
+                    <input
+                      id="next-season-title"
+                      type="text"
+                      value={nextSeasonName}
+                      onChange={(e) => setNextSeasonName(e.target.value)}
+                      placeholder="Season 2 · 2026"
+                      className="w-full h-10 px-3.5 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-slate-950/60 text-xs font-semibold text-slate-900 dark:text-white outline-none focus:border-indigo-500 dark:focus:border-[#ff7a45]"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <Button
+                      size="sm"
+                      variant="secondary"
                       disabled={archiving}
                       onClick={async () => {
                         setArchiving(true);
                         try {
-                          await archiveCurrentSeason(nextSeasonName.trim() || 'New Season', true);
-                          setConfirmNewSeason(false);
+                          await archiveCurrentSeason(undefined, false);
                         } finally {
                           setArchiving(false);
                         }
                       }}
                     >
-                      Confirm Rollover
+                      <Archive className="w-3.5 h-3.5" />
+                      Save Snapshot
                     </Button>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      onClick={() => setConfirmNewSeason(false)}
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-                )}
-              </div>
-            </SurfaceCard>
 
-            <SurfaceCard className="p-6 space-y-4">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl nm-chip-btn flex items-center justify-center text-indigo-600 dark:text-[#ff7a45]">
-                  <RefreshCw className="w-4 h-4" />
-                </div>
-                <div>
-                  <span className="text-[9.5px] font-black uppercase tracking-widest text-indigo-600 dark:text-[#ff7a45]">
-                    Card Progression Engine
-                  </span>
-                  <h2 className="text-lg font-black uppercase italic text-slate-900 dark:text-white leading-none">
-                    Live Tournament Stat Sync
-                  </h2>
-                </div>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                Synchronize all confirmed tournament player legs straight to Player Cards — recalculating live Win Rate %, Star Rating, Form pills, and Card Tier automatically.
-              </p>
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => syncSelectedTournamentStats()}
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Sync All Tournament Stats to Cards
-                </Button>
-                <StatusBadge tone="slate">
-                  {(state.archives || []).length} Archived Seasons
-                </StatusBadge>
-              </div>
-            </SurfaceCard>
-          </div>
-
-          {/* Admin Audit Log & Safe Undo */}
-          <SurfaceCard className="p-6 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl nm-chip-btn flex items-center justify-center text-emerald-600 dark:text-emerald-400">
-                  <History className="w-4 h-4" />
-                </div>
-                <div>
-                  <span className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
-                    Accountability Trail
-                  </span>
-                  <h2 className="text-xl font-black uppercase italic text-slate-900 dark:text-white leading-none">
-                    Admin Audit Log &amp; Safe Undo
-                  </h2>
-                </div>
-              </div>
-              <StatusBadge tone="indigo">{auditLogs.length} Events</StatusBadge>
-            </div>
-
-            {auditLogs.length === 0 ? (
-              <div className="nm-inset rounded-2xl py-10 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
-                No admin actions recorded yet. Match updates, transfer window toggles, player edits, prize awards, and archives appear here with Safe Undo.
-              </div>
-            ) : (
-              <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
-                {auditLogs.map((log) => (
-                  <div
-                    key={log.id}
-                    className="nm-inset rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <StatusBadge tone={log.undone ? 'slate' : 'indigo'}>
-                          {log.action.replace(/_/g, ' ')}
-                        </StatusBadge>
-                        {log.undone && <StatusBadge tone="amber">UNDONE</StatusBadge>}
-                        <span className="text-[10.5px] font-mono text-slate-400">
-                          {new Date(log.createdAtMs).toLocaleString()}
-                        </span>
-                      </div>
-                      <div className="font-bold text-slate-900 dark:text-white">
-                        {log.summary}
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        By {log.actorName}
-                      </div>
-                    </div>
-
-                    {log.canUndo && !log.undone && (
+                    {!confirmNewSeason ? (
                       <Button
-                        size="xs"
-                        variant="outline"
-                        className="shrink-0"
-                        onClick={() => undoAdminAuditLog(log.id)}
+                        size="sm"
+                        variant="danger"
+                        disabled={archiving}
+                        onClick={() => setConfirmNewSeason(true)}
                       >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        Safe Undo
+                        Archive &amp; New Season
                       </Button>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          size="xs"
+                          variant="danger"
+                          disabled={archiving}
+                          onClick={async () => {
+                            setArchiving(true);
+                            try {
+                              await archiveCurrentSeason(nextSeasonName.trim() || 'New Season', true);
+                              setConfirmNewSeason(false);
+                            } finally {
+                              setArchiving(false);
+                            }
+                          }}
+                        >
+                          Confirm Rollover
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => setConfirmNewSeason(false)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
                     )}
                   </div>
-                ))}
-              </div>
-            )}
-          </SurfaceCard>
-        </div>
-      )}
-
-      {subTab === 'engine' && (
-        <>
-          {/* Top Control Cards: Transfer Window + Cloud Sync & Demo Reset */}
-          <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <SurfaceCard className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2.5">
-              <div
-                className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
-                  state.transferWindowOpen
-                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
-                    : 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
-                }`}
-              >
-                {state.transferWindowOpen ? (
-                  <Unlock className="w-4 h-4" />
-                ) : (
-                  <Lock className="w-4 h-4" />
-                )}
-              </div>
-              <div>
-                <h2 className="text-lg font-black uppercase italic tracking-tight text-slate-900 dark:text-slate-50 leading-none">
-                  Transfer Window
-                </h2>
-                <div className="mt-1">
-                  <StatusBadge tone={state.transferWindowOpen ? 'emerald' : 'rose'}>
-                    {state.transferWindowOpen ? 'Open' : 'Closed'}
-                  </StatusBadge>
-                </div>
-              </div>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Closing locks all Free Agent signings, transfer offers, player listings, and quick releases league-wide.
-            </p>
-          </div>
-
-          <Button
-            size="sm"
-            variant={state.transferWindowOpen ? 'danger' : 'success'}
-            disabled={!canToggleWindow}
-            onClick={toggleTransferWindow}
-            className="shrink-0"
-          >
-            {state.transferWindowOpen ? 'Close Window' : 'Open Window'}
-          </Button>
-        </SurfaceCard>
-
-        <SurfaceCard className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-2xl bg-indigo-500/12 dark:bg-sky-400/15 text-indigo-600 dark:text-sky-300 flex items-center justify-center shrink-0">
-                <Cloud className="w-4 h-4" />
-              </div>
-              <div>
-                <h2 className="text-lg font-black uppercase italic tracking-tight text-slate-900 dark:text-slate-50 leading-none">
-                  Cloud Sync & Reset
-                </h2>
-                <div className="mt-1">
-                  <StatusBadge tone={cloudSynced ? 'emerald' : 'slate'}>
-                    {cloudSynced ? 'Firebase Synced' : 'Local Mode'}
-                  </StatusBadge>
-                </div>
-              </div>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              {cloudSynced && authUser
-                ? `Synced to Firebase (${authUser.email}) with localStorage backup.`
-                : 'Saved locally in your browser. Sign in with Google to sync to Firebase Cloud Firestore.'}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {!authUser ? (
-              <Button size="sm" variant="primary" disabled={cloudBusy} onClick={signInWithGoogle}>
-                Sync Cloud
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={cloudBusy}
-                onClick={saveLeagueToCloudNow}
-              >
-                Push Cloud
-              </Button>
-            )}
-
-            {!confirmReset ? (
-              <Button size="sm" variant="outline" onClick={() => setConfirmReset(true)}>
-                <RotateCcw className="w-3.5 h-3.5" />
-                Reset League
-              </Button>
-            ) : (
-              <div className="flex items-center gap-1.5">
-                <Button
-                  size="xs"
-                  variant="danger"
-                  onClick={async () => {
-                    await resetDemoData();
-                    setLastImpact(null);
-                    setConfirmReset(false);
-                  }}
-                >
-                  Confirm
-                </Button>
-                <Button size="xs" variant="outline" onClick={() => setConfirmReset(false)}>
-                  Cancel
-                </Button>
-              </div>
-            )}
-          </div>
-        </SurfaceCard>
-      </section>
-
-      {/* Main Match Simulator + Engine Impact Report */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <SurfaceCard className="lg:col-span-7 p-6">
-          <form onSubmit={handleSubmitMatch} className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200/80 dark:border-white/10">
-              <div>
-                <span className="text-[9.5px] font-black uppercase tracking-widest text-indigo-600 dark:text-[#ff7a45]">
-                  Live Match Simulator
-                </span>
-                <h2 className="text-xl font-black uppercase italic tracking-tight text-slate-900 dark:text-slate-50">
-                  Record Match Result
-                </h2>
-              </div>
-              <Button size="xs" variant="secondary" onClick={handleAutoPickScorers}>
-                <Dices className="w-3.5 h-3.5" />
-                Auto-Pick Scorers
-              </Button>
-            </div>
-
-            {/* Fixture Picker */}
-            <div className="space-y-2">
-              <label
-                htmlFor="fixture-select"
-                className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400"
-              >
-                Match Fixture
-              </label>
-              <select
-                id="fixture-select"
-                value={selectedFixtureId}
-                onChange={(e) => setSelectedFixtureId(e.target.value)}
-                className="w-full h-14 px-4 rounded-2xl nm-input text-sm font-bold cursor-pointer"
-              >
-                {upcomingMatches.map((m) => {
-                  const h = state.clubs.find((c) => c.id === m.homeClubId);
-                  const a = state.clubs.find((c) => c.id === m.awayClubId);
-                  return (
-                    <option key={m.id} value={m.id}>
-                      Matchday {m.matchday}: {h?.name} vs {a?.name}
-                    </option>
-                  );
-                })}
-                <option value="CUSTOM">Custom Exhibition / Extra League Match</option>
-              </select>
-            </div>
-
-            {/* Club Selectors */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <label
-                  htmlFor="home-club-select"
-                  className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400"
-                >
-                  Home Club
-                </label>
-                <select
-                  id="home-club-select"
-                  value={homeClub?.id || ''}
-                  disabled={selectedFixtureId !== 'CUSTOM'}
-                  onChange={(e) => {
-                    const nextHome = e.target.value;
-                    setHomeClubId(nextHome);
-                    if (nextHome === awayClubId) {
-                      const alt = state.clubs.find((c) => c.id !== nextHome);
-                      if (alt) setAwayClubId(alt.id);
-                    }
-                  }}
-                  className="w-full h-14 px-4 rounded-2xl nm-input text-sm font-bold disabled:opacity-75 cursor-pointer"
-                >
-                  {state.clubs.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.shortCode})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-2">
-                <label
-                  htmlFor="away-club-select"
-                  className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400"
-                >
-                  Away Club
-                </label>
-                <select
-                  id="away-club-select"
-                  value={awayClub?.id || ''}
-                  disabled={selectedFixtureId !== 'CUSTOM'}
-                  onChange={(e) => setAwayClubId(e.target.value)}
-                  className="w-full h-14 px-4 rounded-2xl nm-input text-sm font-bold disabled:opacity-75 cursor-pointer"
-                >
-                  {state.clubs
-                    .filter((c) => c.id !== homeClub?.id)
-                    .map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.shortCode})
-                      </option>
-                    ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Inset Scoreboard with Tactile +/- Steppers */}
-            {homeClub && awayClub && (
-              <div className="nm-inset rounded-[1.75rem] p-5 grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-center gap-5">
-                {/* Home Score */}
-                <div className="flex flex-col items-center gap-3">
-                  <div className="flex items-center gap-2">
-                    <ClubCrest
-                      shortCode={homeClub.shortCode}
-                      accentColor={homeClub.accentColor}
-                      size="sm"
-                    />
-                    <span className="text-base font-black uppercase italic text-slate-900 dark:text-white">
-                      {homeClub.shortCode}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      aria-label="Decrease home score"
-                      onClick={() => setHomeScore((s) => Math.max(0, s - 1))}
-                      className="w-10 h-10 rounded-2xl nm-chip-btn flex items-center justify-center text-slate-700 dark:text-slate-100 cursor-pointer active:scale-95"
-                    >
-                      <Minus className="w-4 h-4" />
-                    </button>
-                    <span className="w-12 text-center font-mono text-3xl font-black text-slate-900 dark:text-white tabular-nums">
-                      {homeScore}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label="Increase home score"
-                      onClick={() => setHomeScore((s) => Math.min(12, s + 1))}
-                      className="w-10 h-10 rounded-2xl nm-chip-btn flex items-center justify-center text-slate-700 dark:text-slate-100 cursor-pointer active:scale-95"
-                    >
-                      <Plus className="w-4 h-4" />
-                    </button>
-                  </div>
-                  <StatusBadge tone="emerald">
-                    Prize +{formatMoney(previewHomePrize)}
-                  </StatusBadge>
                 </div>
 
-                <div className="text-2xl font-black uppercase italic text-slate-400 text-center">
-                  VS
-                </div>
-
-                {/* Away Score */}
-                <div className="flex flex-col items-center gap-3">
-                  <div className="flex items-center gap-2">
-                    <ClubCrest
-                      shortCode={awayClub.shortCode}
-                      accentColor={awayClub.accentColor}
-                      size="sm"
-                    />
-                    <span className="text-base font-black uppercase italic text-slate-900 dark:text-white">
-                      {awayClub.shortCode}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      aria-label="Decrease away score"
-                      onClick={() => setAwayScore((s) => Math.max(0, s - 1))}
-                      className="w-10 h-10 rounded-2xl nm-chip-btn flex items-center justify-center text-slate-700 dark:text-slate-100 cursor-pointer active:scale-95"
-                    >
-                      <Minus className="w-4 h-4" />
-                    </button>
-                    <span className="w-12 text-center font-mono text-3xl font-black text-slate-900 dark:text-white tabular-nums">
-                      {awayScore}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label="Increase away score"
-                      onClick={() => setAwayScore((s) => Math.min(12, s + 1))}
-                      className="w-10 h-10 rounded-2xl nm-chip-btn flex items-center justify-center text-slate-700 dark:text-slate-100 cursor-pointer active:scale-95"
-                    >
-                      <Plus className="w-4 h-4" />
-                    </button>
-                  </div>
-                  <StatusBadge tone="emerald">
-                    Prize +{formatMoney(previewAwayPrize)}
-                  </StatusBadge>
-                </div>
-              </div>
-            )}
-
-            {/* Goalscorer Pickers (Active 5 Only) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-              <div className="space-y-2.5">
-                <div className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                  {homeClub?.shortCode} Goalscorers (Active 5)
-                </div>
-                {homeScore === 0 ? (
-                  <p className="text-xs text-slate-400 py-2">No goals for {homeClub?.shortCode}.</p>
-                ) : (
+                <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-slate-900/60 p-5 flex flex-col justify-between gap-4">
                   <div className="space-y-2">
-                    {homeScorers.map((scorerId, idx) => (
-                      <div key={`hs-${idx}`} className="flex items-center gap-2">
-                        <span className="font-mono text-[10px] font-black text-slate-400 w-6">
-                          #{idx + 1}
-                        </span>
-                        <select
-                          value={scorerId}
-                          onChange={(e) =>
-                            setHomeScorers((prev) =>
-                              prev.map((id, i) => (i === idx ? e.target.value : id))
-                            )
-                          }
-                          aria-label={`Home goal ${idx + 1} scorer`}
-                          className="flex-1 h-12 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
-                        >
-                          {homeActivePlayers.map((p) => {
-                            const isCap = homeClub?.captainId === p.id;
-                            return (
-                              <option key={p.id} value={p.id}>
-                                {p.name} ({p.ovr} OVR) {isCap ? '[C · +$2.25M]' : '(+$1.5M)'}
-                              </option>
-                            );
-                          })}
-                        </select>
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                          Live Tournament Stat Sync
+                        </h2>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                          Recalculate and push all confirmed tournament leg results directly to Player Cards — updating Win Rate %, Star Rating, Form, and Card Tier automatically.
+                        </p>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="space-y-2.5">
-                <div className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                  {awayClub?.shortCode} Goalscorers (Active 5)
-                </div>
-                {awayScore === 0 ? (
-                  <p className="text-xs text-slate-400 py-2">No goals for {awayClub?.shortCode}.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {awayScorers.map((scorerId, idx) => (
-                      <div key={`as-${idx}`} className="flex items-center gap-2">
-                        <span className="font-mono text-[10px] font-black text-slate-400 w-6">
-                          #{idx + 1}
-                        </span>
-                        <select
-                          value={scorerId}
-                          onChange={(e) =>
-                            setAwayScorers((prev) =>
-                              prev.map((id, i) => (i === idx ? e.target.value : id))
-                            )
-                          }
-                          aria-label={`Away goal ${idx + 1} scorer`}
-                          className="flex-1 h-12 px-3 rounded-2xl nm-input text-xs font-bold cursor-pointer"
-                        >
-                          {awayActivePlayers.map((p) => {
-                            const isCap = awayClub?.captainId === p.id;
-                            return (
-                              <option key={p.id} value={p.id}>
-                                {p.name} ({p.ovr} OVR) {isCap ? '[C · +$2.25M]' : '(+$1.5M)'}
-                              </option>
-                            );
-                          })}
-                        </select>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <Button
-              type="submit"
-              fullWidth
-              size="lg"
-              variant="primary"
-              disabled={!canSimulateMatches}
-            >
-              <Play className="w-4 h-4" />
-              {canSimulateMatches
-                ? 'Submit Match & Run Engine'
-                : `Restricted to Admin (${USER_ROLE_LABELS[userRole]})`}
-            </Button>
-          </form>
-        </SurfaceCard>
-
-        {/* Right: Post-Match Impact Report or Engine Rules */}
-        <div className="lg:col-span-5 space-y-5">
-          {lastImpact ? (
-            <SurfaceCard className="p-6 border-emerald-400/45 dark:border-emerald-400/35 space-y-4">
-              <div className="flex items-center gap-2.5 text-emerald-600 dark:text-emerald-400">
-                <CheckCircle2 className="w-5 h-5" />
-                <h3 className="text-xl font-black uppercase italic tracking-tight text-slate-900 dark:text-white">
-                  Match Impact Applied
-                </h3>
-              </div>
-
-              <div className="nm-inset rounded-2xl p-4 space-y-2">
-                <div className="text-lg font-black uppercase italic text-slate-900 dark:text-white text-center">
-                  {lastImpact.homeClubName} {lastImpact.homeScore} - {lastImpact.awayScore}{' '}
-                  {lastImpact.awayClubName}
-                </div>
-                <div className="flex items-center justify-between text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 pt-2 border-t border-slate-200/80 dark:border-white/10 tabular-nums">
-                  <span>Home +{formatMoney(lastImpact.homePrize)}</span>
-                  <span>Away +{formatMoney(lastImpact.awayPrize)}</span>
-                </div>
-              </div>
-
-              <div className="space-y-2.5">
-                <div className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                  <TrendingUp className="w-4 h-4 text-emerald-500" />
-                  Market Value Surges ({lastImpact.valueChanges.length})
-                </div>
-                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                  {lastImpact.valueChanges.map((vc, idx) => (
-                    <div
-                      key={idx}
-                      className="nm-inset rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5 truncate">
-                          {vc.isCaptain && <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
-                          <span className="truncate">{vc.playerName}</span>
-                          <span className="font-mono text-[10px] text-slate-400">
-                            ({vc.clubShortCode})
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {vc.reason}
-                        </div>
-                      </div>
-                      <div className="text-right font-mono shrink-0 tabular-nums">
-                        <div className="text-emerald-600 dark:text-emerald-400 font-black">
-                          +{formatMoney(vc.delta)}
-                        </div>
-                        <div className="text-[10px] text-slate-400">
-                          Now {formatMoney(vc.newValue)}
-                        </div>
-                      </div>
+                      <RefreshCw className="w-4 h-4 text-indigo-600 dark:text-[#ff7a45] shrink-0 mt-0.5" />
                     </div>
-                  ))}
-                </div>
-              </div>
-            </SurfaceCard>
-          ) : (
-            <SurfaceCard className="p-6 space-y-4">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl nm-chip-btn flex items-center justify-center text-indigo-600 dark:text-[#ff7a45]">
-                  <ShieldAlert className="w-4 h-4" />
-                </div>
-                <div>
-                  <span className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">
-                    Simulation Spec
-                  </span>
-                  <h3 className="text-xl font-black uppercase italic tracking-tight text-slate-900 dark:text-slate-50 leading-none">
-                    Engine Rules
-                  </h3>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200/70 dark:border-white/10">
+                    <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      {(state.archives || []).length} Archived Seasons
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => syncSelectedTournamentStats()}
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Sync Tournament Stats
+                    </Button>
+                  </div>
                 </div>
               </div>
 
-              <div className="space-y-3 text-xs">
-                <div className="nm-inset rounded-2xl p-3.5">
-                  <div className="font-black uppercase tracking-tight text-slate-900 dark:text-white">
-                    1. League Standings Update
+              {/* Admin Audit Log & Safe Undo */}
+              <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-slate-900/60 overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-200/70 dark:border-white/10 flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                      Admin Audit Log &amp; Safe Undo
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Accountability history for transfer window toggles, player edits, prize awards, and season archives.
+                    </p>
                   </div>
-                  <p className="text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                    Awards 3 pts for a Win, 1 pt for a Draw, 0 for a Loss, updates GF/GA/GD, and appends Last 5 Form.
-                  </p>
+                  <span className="font-mono text-xs font-semibold tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                    {auditLogs.length} events
+                  </span>
                 </div>
-                <div className="nm-inset rounded-2xl p-3.5">
-                  <div className="font-black uppercase tracking-tight text-slate-900 dark:text-white">
-                    2. Automated Prize Money
+
+                {auditLogs.length === 0 ? (
+                  <div className="py-12 px-5 text-center text-xs text-slate-500 dark:text-slate-400">
+                    No admin actions recorded yet. Actions taken inside the console will appear here with Safe Undo support.
                   </div>
-                  <p className="text-emerald-600 dark:text-emerald-400 mt-1 font-mono font-bold">
-                    Win: +৳500 · Draw: +৳200 · Goal: +৳100
-                  </p>
-                </div>
-                <div className="nm-inset rounded-2xl p-3.5">
-                  <div className="font-black uppercase tracking-tight text-slate-900 dark:text-white">
-                    3. Dynamic Market Value Growth
+                ) : (
+                  <div className="divide-y divide-slate-200/70 dark:divide-white/10 max-h-[460px] overflow-y-auto">
+                    {auditLogs.map((log) => (
+                      <div
+                        key={log.id}
+                        className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs hover:bg-slate-50/70 dark:hover:bg-white/[0.02] transition-colors"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span
+                              className={`font-bold ${
+                                log.undone
+                                  ? 'text-amber-600 dark:text-amber-400'
+                                  : 'text-indigo-600 dark:text-[#ff7a45]'
+                              }`}
+                            >
+                              {log.action.replace(/_/g, ' ')}
+                            </span>
+                            {log.undone && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-bold text-amber-600 dark:text-amber-400">
+                                  Undone
+                                </span>
+                              </>
+                            )}
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums">
+                              {new Date(log.createdAtMs).toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {log.summary}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            By {log.actorName}
+                          </div>
+                        </div>
+
+                        {log.canUndo && !log.undone && (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            className="shrink-0"
+                            onClick={() => undoAdminAuditLog(log.id)}
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            Safe Undo
+                          </Button>
+                        )}
+                      </div>
+                    ))}
                   </div>
-                  <p className="text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                    Goalscorers gain{' '}
-                    <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                      +৳150
-                    </span>{' '}
-                    per goal, or{' '}
-                    <span className="font-mono font-bold text-amber-600 dark:text-amber-300">
-                      +৳225
-                    </span>{' '}
-                    (1.5x) if Captain [C]. Winning Active 5 players gain{' '}
-                    <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                      +৳50
-                    </span>{' '}
-                    each.
-                  </p>
-                </div>
-                <div className="nm-inset rounded-2xl p-3.5">
-                  <div className="font-black uppercase tracking-tight text-slate-900 dark:text-white">
-                    4. Arena News Feed Log
-                  </div>
-                  <p className="text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                    Publishes final scoreline, prize payouts, and top market value riser directly to Arena Home.
-                  </p>
-                </div>
+                )}
               </div>
-            </SurfaceCard>
+            </div>
           )}
         </div>
-      </section>
-        </>
-      )}
+      </div>
     </div>
   );
 }

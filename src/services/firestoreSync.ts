@@ -102,8 +102,14 @@ export interface CloudLeagueMeta {
   revisions: LeagueRevisions;
 }
 
-export function getLeagueDocId(uid: string): string {
+export const GLOBAL_LEAGUE_ID = 'bd-fc-pro-global';
+
+export function getLegacyLeagueDocId(uid: string): string {
   return sanitizeId(`league-${uid}`, BLUEPRINT_LIMITS.ID_MAX);
+}
+
+export function getLeagueDocId(_uid?: string): string {
+  return GLOBAL_LEAGUE_ID;
 }
 
 export function normalizeRevisions(raw: unknown): LeagueRevisions {
@@ -154,9 +160,23 @@ async function loadSubcollection<T>(
   const pageSize = 100;
   const collected: T[] = [];
   let cursorDoc: DocumentSnapshot<DocumentData> | null = null;
+  const isGlobal = leagueId === GLOBAL_LEAGUE_ID;
   try {
     while (true) {
-      const q: Query<DocumentData> = cursorDoc
+      const q: Query<DocumentData> = isGlobal
+        ? cursorDoc
+          ? query(
+              collection(targetDb, 'leagues', leagueId, sub),
+              orderBy(documentId()),
+              startAfter(cursorDoc),
+              limit(pageSize)
+            )
+          : query(
+              collection(targetDb, 'leagues', leagueId, sub),
+              orderBy(documentId()),
+              limit(pageSize)
+            )
+        : cursorDoc
         ? query(
             collection(targetDb, 'leagues', leagueId, sub),
             where('ownerId', '==', uid),
@@ -184,9 +204,10 @@ async function loadSubcollection<T>(
 export async function fetchCloudLeague(
   uid: string,
   targetDb: Firestore = primaryDb
-): Promise<{ state: LeagueState; meta: CloudLeagueMeta } | null> {
-  const leagueId = getLeagueDocId(uid);
-  const leaguePath = `leagues/${leagueId}`;
+): Promise<{ state: LeagueState; meta: CloudLeagueMeta; migratedFromLegacy?: boolean } | null> {
+  let leagueId = getLeagueDocId(uid);
+  let leaguePath = `leagues/${leagueId}`;
+  let migratedFromLegacy = false;
 
   let leagueSnap;
   try {
@@ -195,8 +216,23 @@ export async function fetchCloudLeague(
     handleFirestoreError(error, OperationType.GET, leaguePath);
   }
 
+  // Seamless one-time fallback: if the shared global league does not exist yet,
+  // check the user's legacy per-user workspace so existing clubs/players aren't lost.
   if (!leagueSnap.exists()) {
-    return null;
+    const legacyId = getLegacyLeagueDocId(uid);
+    try {
+      const legacySnap = await getDoc(doc(targetDb, 'leagues', legacyId));
+      if (legacySnap.exists()) {
+        leagueSnap = legacySnap;
+        leagueId = legacyId;
+        leaguePath = `leagues/${legacyId}`;
+        migratedFromLegacy = true;
+      } else {
+        return null;
+      }
+    } catch {
+      return null;
+    }
   }
 
   const leagueData = leagueSnap.data();
@@ -224,6 +260,7 @@ export async function fetchCloudLeague(
 
   return {
     state,
+    migratedFromLegacy,
     meta: {
       seasonName: state.seasonName,
       currentMatchday: state.currentMatchday,
@@ -271,7 +308,7 @@ export async function fetchLeagueSubcollectionsDelta(
     seasonName: meta.seasonName,
     currentMatchday: meta.currentMatchday,
     transferWindowOpen: meta.transferWindowOpen,
-    userClubId: meta.userClubId,
+    userClubId: cachedState.userClubId || meta.userClubId,
     clubs: changedKeys.includes('clubs') ? mergeWithOfficial16Clubs(clubs) : cachedState.clubs,
     players: changedKeys.includes('players') ? players : cachedState.players,
     matches: [...matches].sort((a, b) => a.matchday - b.matchday || a.id.localeCompare(b.id)),
@@ -540,11 +577,14 @@ export async function saveFullLeagueToCloud(
     const subPath = `leagues/${leagueId}/${sub}`;
     try {
       while (true) {
-        const q = query(
-          collection(targetDb, 'leagues', leagueId, sub),
-          where('ownerId', '==', uid),
-          limit(200)
-        );
+        const q =
+          leagueId === GLOBAL_LEAGUE_ID
+            ? query(collection(targetDb, 'leagues', leagueId, sub), limit(200))
+            : query(
+                collection(targetDb, 'leagues', leagueId, sub),
+                where('ownerId', '==', uid),
+                limit(200)
+              );
         const snap = await getDocs(q);
         if (snap.empty) break;
         const deleteOps = snap.docs.map((d) => (batch: ReturnType<typeof writeBatch>) => {

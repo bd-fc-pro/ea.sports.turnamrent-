@@ -2956,36 +2956,51 @@ export function computeGroupStandings(
         };
       }
 
-      if (m.status !== 'completed' || !homeKey || !awayKey) return;
+      if (!homeKey || !awayKey) return;
       const home = table[homeKey];
       const away = table[awayKey];
       if (!home || !away) return;
 
-      const hs = m.homeScore ?? 0;
-      const as = m.awayScore ?? 0;
+      const applyPlayerMatch = (hs: number, as: number) => {
+        home.played += 1;
+        away.played += 1;
 
-      home.played += 1;
-      away.played += 1;
-      home.gf += hs;
-      home.ga += as;
-      away.gf += as;
-      away.ga += hs;
-      home.gd = home.gf - home.ga;
-      away.gd = away.gf - away.ga;
+        if (hs > as) {
+          const netGoal = hs - as;
+          home.won += 1;
+          home.points += 3;
+          home.gf += netGoal;
+          away.lost += 1;
+          away.ga += netGoal;
+        } else if (as > hs) {
+          const netGoal = as - hs;
+          away.won += 1;
+          away.points += 3;
+          away.gf += netGoal;
+          home.lost += 1;
+          home.ga += netGoal;
+        } else {
+          // Equal goals cancel each other out (0 net goals added)
+          home.drawn += 1;
+          away.drawn += 1;
+          home.points += 1;
+          away.points += 1;
+        }
 
-      if (hs > as) {
-        home.won += 1;
-        home.points += 3;
-        away.lost += 1;
-      } else if (as > hs) {
-        away.won += 1;
-        away.points += 3;
-        home.lost += 1;
-      } else {
-        home.drawn += 1;
-        away.drawn += 1;
-        home.points += 1;
-        away.points += 1;
+        home.gd = home.gf - home.ga;
+        away.gd = away.gf - away.ga;
+      };
+
+      const legs = m.playerLegs || [];
+      if (legs.length > 0) {
+        // Points table updates per individual completed player match (leg)
+        legs.forEach((leg) => {
+          if (leg.status !== 'completed') return;
+          applyPlayerMatch(leg.homeScore ?? 0, leg.awayScore ?? 0);
+        });
+      } else if (m.status === 'completed') {
+        // Legacy / direct aggregate match fallback without player legs
+        applyPlayerMatch(m.homeScore ?? 0, m.awayScore ?? 0);
       }
     });
 

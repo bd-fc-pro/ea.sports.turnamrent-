@@ -248,7 +248,7 @@ export function MyMatchesView() {
             Matchday Ties & H2H
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Captains deploy 4v4, 5v5, 6v6, or 7v7 club lineups from 7-player squads; assigned Referees oversee fair results.
+            Captains deploy 5v5 (2 bench), 6v6 (1 bench), or 7v7 (0 bench) lineups from strict 7-player club squads; assigned Referees oversee fair results.
           </p>
         </div>
 

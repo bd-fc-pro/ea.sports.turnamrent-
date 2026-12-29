@@ -7,21 +7,33 @@ import {
   Clock,
   Gavel,
   History,
+  Images,
   Lock,
   Plus,
+  RefreshCw,
   Repeat,
   Search,
   Send,
   Tag,
   UserPlus,
+  Users,
   XCircle,
   Zap,
 } from 'lucide-react';
-import { NavTab, Player, TransferOfferType } from '../types/league';
+import { CardTier, NavTab, Player, Position, SigningMode, TransferOfferType } from '../types/league';
+import { UserProfileRecord } from '../types/infrastructure';
 import { DEMO_PLAYER_IDS } from '../data/seedData';
+import { listUserProfiles } from '../services/rbacService';
 import { useLeague } from '../context/LeagueContext';
 import { formatMoney, getClubRosterIds, getClubSquadCount, MAX_SQUAD_SIZE } from '../utils/leagueEngine';
+import {
+  extractGalleryPhotoId,
+  isGalleryPhotoRef,
+  resolvePlayerPhotoUrl,
+  type PlayerGalleryPhoto,
+} from '../data/playerPhotoGallery';
 import { PlayerCard } from '../components/PlayerCard';
+import { PlayerPhotoGalleryPicker } from '../components/PlayerPhotoGalleryPicker';
 import { ClubCrest } from '../components/ClubCrest';
 import { Button, ModalShell, StatusBadge, SurfaceCard } from '../components/ui/Primitives';
 
@@ -69,7 +81,9 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
     getLockedAuctionBudget,
     getAvailableBudget,
     sendTransferOffer,
+    adminAddPlayerToPool,
     loadDemoPlayers,
+    pushToast,
   } = useLeague();
   const hasMissingDemoPlayers = DEMO_PLAYER_IDS.some(
     (id) => !state.players.some((p) => p.id === id)
@@ -106,6 +120,142 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
   const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
+  // Master Admin: Add Player directly to Transfer Market (from Signed-In Users or Local Gallery)
+  const [addMarketModalOpen, setAddMarketModalOpen] = useState(false);
+  const [addSourceTab, setAddSourceTab] = useState<'USERS' | 'GALLERY'>('USERS');
+  const [signedInUsers, setSignedInUsers] = useState<UserProfileRecord[]>([]);
+  const [loadingSignedInUsers, setLoadingSignedInUsers] = useState(false);
+  const [userSearchQuery, setUserSearchQuery] = useState('');
+  const [newPlayerName, setNewPlayerName] = useState('');
+  const [newPlayerShortName, setNewPlayerShortName] = useState('');
+  const [newPlayerOvr, setNewPlayerOvr] = useState(108);
+  const [newPlayerStar, setNewPlayerStar] = useState(25);
+  const [newPlayerWinRate, setNewPlayerWinRate] = useState(80);
+  const [newPlayerValue, setNewPlayerValue] = useState(500);
+  const [newPlayerFixedPrice, setNewPlayerFixedPrice] = useState(600);
+  const [newPlayerSigningMode, setNewPlayerSigningMode] = useState<SigningMode>('OPEN');
+  const [newPlayerTier, setNewPlayerTier] = useState<CardTier>('TOTY');
+  const [newPlayerPos, setNewPlayerPos] = useState<Position>('ATT');
+  const [newPlayerLinkedUid, setNewPlayerLinkedUid] = useState<string | null>(null);
+  const [newPlayerLinkedEmail, setNewPlayerLinkedEmail] = useState<string | null>(null);
+  const [newPlayerPhotoUrl, setNewPlayerPhotoUrl] = useState<string | null>(null);
+
+  const loadSignedInUsersForMarket = async () => {
+    setLoadingSignedInUsers(true);
+    try {
+      const res = await listUserProfiles(null, 60);
+      setSignedInUsers(res.items);
+    } catch (err) {
+      console.error(err);
+      pushToast('error', 'Could not load signed-in users right now.');
+    } finally {
+      setLoadingSignedInUsers(false);
+    }
+  };
+
+  const openAddMarketPlayerModal = () => {
+    setAddMarketModalOpen(true);
+    setAddSourceTab('USERS');
+    setUserSearchQuery('');
+    if (signedInUsers.length === 0) {
+      loadSignedInUsersForMarket();
+    }
+  };
+
+  const handleSelectSignedInUserForMarket = (u: UserProfileRecord) => {
+    const derivedName = (u.displayName || u.inGameName || 'Arena Player').trim();
+    const derivedShort = (u.inGameName || derivedName.split(/\s+/).slice(-1)[0] || derivedName).slice(0, 18);
+    const derivedOvr = Math.max(50, Math.min(130, Math.round(u.ovr ?? 108)));
+    const derivedVal = Math.max(50, Math.round(u.playerPrice && u.playerPrice > 0 ? u.playerPrice : 500));
+    setNewPlayerName(derivedName);
+    setNewPlayerShortName(derivedShort);
+    setNewPlayerOvr(derivedOvr);
+    setNewPlayerStar(Math.max(0, Math.min(500, Math.round(u.starRating ?? 25))));
+    setNewPlayerWinRate(Math.max(0, Math.min(100, Math.round(u.winRate ?? 80))));
+    setNewPlayerValue(derivedVal);
+    setNewPlayerFixedPrice(derivedVal);
+    setNewPlayerTier(derivedOvr >= 112 ? 'ICON' : derivedOvr >= 105 ? 'TOTY' : 'PRO');
+    setNewPlayerLinkedUid(u.uid);
+    setNewPlayerLinkedEmail(u.email || null);
+    setNewPlayerPhotoUrl(u.photoUrl || null);
+  };
+
+  const handleSelectGalleryPhotoForMarket = (galleryRef: string, photo: PlayerGalleryPhoto) => {
+    setNewPlayerPhotoUrl(galleryRef);
+    if (!newPlayerName.trim() && photo?.label) {
+      setNewPlayerName(photo.label);
+      setNewPlayerShortName(photo.label.split(/\s+/).slice(-1)[0].slice(0, 18));
+    }
+  };
+
+  const filteredSignedInUsers = useMemo(() => {
+    const q = userSearchQuery.trim().toLowerCase();
+    return signedInUsers.filter((u) => {
+      if (!q) return true;
+      return (
+        (u.displayName || '').toLowerCase().includes(q) ||
+        (u.inGameName || '').toLowerCase().includes(q) ||
+        (u.email || '').toLowerCase().includes(q)
+      );
+    });
+  }, [signedInUsers, userSearchQuery]);
+
+  const existingLinkedPlayerInLeague = useMemo(() => {
+    if (!newPlayerLinkedUid) return null;
+    return state.players.find((p) => p.linkedUid === newPlayerLinkedUid) || null;
+  }, [newPlayerLinkedUid, state.players]);
+
+  const handleAddPlayerToMarketSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPlayerName.trim()) {
+      pushToast('error', 'Enter a player name or pick a signed-in user first.');
+      return;
+    }
+    if (existingLinkedPlayerInLeague) {
+      pushToast(
+        'error',
+        `${existingLinkedPlayerInLeague.name} is already registered in the league (${
+          existingLinkedPlayerInLeague.clubId ? 'under club contract' : 'in Transfer Market'
+        }).`
+      );
+      return;
+    }
+    const cleanShort = (
+      newPlayerShortName.trim() ||
+      newPlayerName.trim().split(/\s+/).slice(-1)[0] ||
+      newPlayerName.trim()
+    ).slice(0, 18);
+
+    const res = adminAddPlayerToPool({
+      name: newPlayerName.trim(),
+      shortName: cleanShort,
+      ovr: Number(newPlayerOvr) || 105,
+      starRating: Math.max(0, Math.min(500, Number(newPlayerStar) || 0)),
+      winRate: Math.max(0, Math.min(100, Number(newPlayerWinRate) || 0)),
+      position: newPlayerPos,
+      nationality: 'BD',
+      marketValue: Math.max(1, Number(newPlayerValue) || 500),
+      tier: newPlayerTier,
+      clubId: null,
+      linkedUid: newPlayerLinkedUid,
+      photoUrl: newPlayerPhotoUrl,
+      signingMode: newPlayerSigningMode,
+      fixedPrice:
+        newPlayerSigningMode === 'FIXED'
+          ? Math.max(1, Number(newPlayerFixedPrice) || Number(newPlayerValue) || 500)
+          : null,
+    });
+    if (res.ok) {
+      setNewPlayerName('');
+      setNewPlayerShortName('');
+      setNewPlayerLinkedUid(null);
+      setNewPlayerLinkedEmail(null);
+      setNewPlayerPhotoUrl(null);
+      setAddMarketModalOpen(false);
+    }
+  };
+
+  const canActAsClubManagerInMarket = canManageClubOps && !canManageSystem;
   const squadCount = getClubSquadCount(userClub);
   const squadFull = squadCount >= MAX_SQUAD_SIZE;
   const lockedEscrow = getLockedAuctionBudget(userClub.id);
@@ -280,7 +430,19 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
           </p>
         </div>
 
-        <SurfaceCard className="px-5 py-3.5 rounded-[1.75rem] flex flex-wrap items-center gap-4 sm:gap-5 self-start lg:self-auto">
+        <div className="flex flex-wrap items-center gap-3 self-start lg:self-auto">
+          {canManageSystem && (
+            <Button
+              size="md"
+              variant="primary"
+              onClick={openAddMarketPlayerModal}
+              className="h-12 px-5 shadow-md"
+            >
+              <UserPlus className="w-4 h-4" />
+              Add Player
+            </Button>
+          )}
+          <SurfaceCard className="px-5 py-3.5 rounded-[1.75rem] flex flex-wrap items-center gap-4 sm:gap-5">
           <div>
             <span className="text-[9.5px] font-black uppercase tracking-widest text-slate-400 block">
               {userClub.shortCode} Available
@@ -335,6 +497,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
             </span>
           </div>
         </SurfaceCard>
+        </div>
       </div>
 
       {/* Closed Window Warning */}
@@ -588,15 +751,33 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                 );
                 const historyEntries = auc.bidHistory || [];
                 const historyOpen = expandedHistoryId === auc.id;
+                const linkedPlayer = state.players.find((p) => p.id === auc.playerId);
+                const resolvedAuctionPhoto = resolvePlayerPhotoUrl(
+                  auc.playerPhotoUrl || linkedPlayer?.photoUrl
+                );
 
                 return (
                   <SurfaceCard key={auc.id} className="p-5 sm:p-6 space-y-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-700 text-white flex flex-col items-center justify-center shrink-0">
-                          <span className="text-sm font-black leading-none">{auc.playerOvr}</span>
-                          <span className="text-[8.5px] font-mono uppercase">OVR</span>
-                        </div>
+                        {resolvedAuctionPhoto ? (
+                          <div className="relative w-14 h-14 rounded-2xl overflow-hidden bg-slate-900 border border-indigo-400/35 shrink-0 shadow-md">
+                            <img
+                              src={resolvedAuctionPhoto}
+                              alt={auc.playerName}
+                              className="w-full h-full object-cover object-top"
+                              referrerPolicy="no-referrer"
+                            />
+                            <span className="absolute bottom-0 inset-x-0 bg-slate-950/85 text-white text-[9px] font-mono font-black text-center leading-tight py-0.5 tabular-nums">
+                              {auc.playerOvr} OVR
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-700 text-white flex flex-col items-center justify-center shrink-0">
+                            <span className="text-sm font-black leading-none">{auc.playerOvr}</span>
+                            <span className="text-[8.5px] font-mono uppercase">OVR</span>
+                          </div>
+                        )}
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <StatusBadge tone={countdown.ended ? 'rose' : countdown.urgent ? 'amber' : 'emerald'}>
@@ -654,7 +835,7 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                       )}
                     </div>
 
-                    {canManageClubOps && state.transferWindowOpen && !countdown.ended && (
+                    {canActAsClubManagerInMarket && state.transferWindowOpen && !countdown.ended && (
                       <div className="flex flex-wrap items-center gap-2">
                         <input
                           type="number"
@@ -894,39 +1075,54 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
                       Bid in Live Auction
                     </Button>
                   ) : (
-                    <Button
-                      fullWidth
-                      size="sm"
-                      variant={player.clubId === null ? 'primary' : 'secondary'}
-                      disabled={
-                        !state.transferWindowOpen ||
-                        (isFixedFreeAgent && hasUsedFixedSlot)
-                      }
-                      onClick={() => openActionModal(player)}
-                    >
-                      {player.clubId === null ? (
-                        isFixedFreeAgent ? (
-                          hasUsedFixedSlot ? (
-                            'Fixed-Price Slot Used (1/1)'
+                    canActAsClubManagerInMarket ? (
+                      <Button
+                        fullWidth
+                        size="sm"
+                        variant={player.clubId === null ? 'primary' : 'secondary'}
+                        disabled={
+                          !state.transferWindowOpen ||
+                          (isFixedFreeAgent && hasUsedFixedSlot)
+                        }
+                        onClick={() => openActionModal(player)}
+                      >
+                        {player.clubId === null ? (
+                          isFixedFreeAgent ? (
+                            hasUsedFixedSlot ? (
+                              'Fixed-Price Slot Used (1/1)'
+                            ) : (
+                              <>
+                                <Tag className="w-3.5 h-3.5" />
+                                Sign Fixed-Price · {formatMoney(player.fixedPrice || player.marketValue)}
+                              </>
+                            )
                           ) : (
                             <>
-                              <Tag className="w-3.5 h-3.5" />
-                              Sign Fixed-Price · {formatMoney(player.fixedPrice || player.marketValue)}
+                              <UserPlus className="w-3.5 h-3.5" />
+                              Sign Free Agent
                             </>
                           )
                         ) : (
                           <>
-                            <UserPlus className="w-3.5 h-3.5" />
-                            Sign Free Agent
+                            <Send className="w-3.5 h-3.5" />
+                            Make Offer
                           </>
-                        )
-                      ) : (
-                        <>
-                          <Send className="w-3.5 h-3.5" />
-                          Make Offer
-                        </>
-                      )}
-                    </Button>
+                        )}
+                      </Button>
+                    ) : canManageSystem ? (
+                      <Button
+                        fullWidth
+                        size="sm"
+                        variant="outline"
+                        onClick={() => onNavigate('admin')}
+                      >
+                        Master Admin · Manage Roster
+                      </Button>
+                    ) : (
+                      <Button fullWidth size="sm" variant="outline" disabled>
+                        Club Manager Action Only
+                      </Button>
+                    )
                   )
                 }
               />
@@ -1213,6 +1409,383 @@ export function TransferMarketView({ onNavigate }: TransferMarketViewProps) {
           </div>
         )}
       </ModalShell>
+      {/* Master Admin: Add Player to Transfer Market Modal */}
+      {canManageSystem && (
+        <ModalShell
+          open={addMarketModalOpen}
+          onClose={() => setAddMarketModalOpen(false)}
+          title="Add Player to Transfer Market"
+          subtitle="Pick a signed-in user or choose a portrait from the local Photo Gallery to list on the Market"
+          maxWidthClass="max-w-2xl"
+        >
+          <div className="space-y-5">
+            {/* Source Switcher: Signed-In Users vs Local Photo Gallery */}
+            <div className="nm-inset rounded-2xl p-1 grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => setAddSourceTab('USERS')}
+                className={`py-2.5 px-3 rounded-xl text-[11px] font-black uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  addSourceTab === 'USERS'
+                    ? 'bg-gradient-to-r from-indigo-600 to-violet-600 dark:from-[#ff7a45] dark:to-[#ec4899] text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                Signed-In Users ({signedInUsers.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddSourceTab('GALLERY')}
+                className={`py-2.5 px-3 rounded-xl text-[11px] font-black uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  addSourceTab === 'GALLERY'
+                    ? 'bg-gradient-to-r from-indigo-600 to-violet-600 dark:from-[#ff7a45] dark:to-[#ec4899] text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Images className="w-3.5 h-3.5" />
+                Player Photo Gallery
+              </button>
+            </div>
+
+            {addSourceTab === 'USERS' ? (
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={userSearchQuery}
+                      onChange={(e) => setUserSearchQuery(e.target.value)}
+                      placeholder="Search signed-in users by name, IGN, or Gmail..."
+                      className="w-full h-10 pl-9 pr-3 rounded-xl nm-input text-xs font-semibold"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="secondary"
+                    disabled={loadingSignedInUsers}
+                    onClick={loadSignedInUsersForMarket}
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loadingSignedInUsers ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </Button>
+                </div>
+
+                <div className="nm-inset rounded-2xl p-2.5 max-h-52 overflow-y-auto space-y-1.5">
+                  {loadingSignedInUsers ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-6">
+                      Loading signed-in users...
+                    </p>
+                  ) : filteredSignedInUsers.length === 0 ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-6">
+                      No signed-in users matched your search.
+                    </p>
+                  ) : (
+                    filteredSignedInUsers.map((u) => {
+                      const existingPl = state.players.find((p) => p.linkedUid === u.uid);
+                      const existingClub = existingPl?.clubId
+                        ? state.clubs.find((c) => c.id === existingPl.clubId)
+                        : null;
+                      const isSelected = newPlayerLinkedUid === u.uid;
+                      const resolvedAvatar = resolvePlayerPhotoUrl(u.photoUrl);
+
+                      return (
+                        <button
+                          key={u.uid}
+                          type="button"
+                          onClick={() => handleSelectSignedInUserForMarket(u)}
+                          className={`w-full p-2.5 rounded-xl flex items-center justify-between gap-3 text-left transition-all cursor-pointer border ${
+                            isSelected
+                              ? 'bg-indigo-500/12 dark:bg-[#ff7a45]/15 border-indigo-500/60 dark:border-[#ff7a45]/60'
+                              : 'bg-white/70 dark:bg-white/[0.03] border-slate-200/70 dark:border-white/10 hover:border-indigo-300 dark:hover:border-white/25'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {resolvedAvatar ? (
+                              <img
+                                src={resolvedAvatar}
+                                alt={u.displayName}
+                                className="w-10 h-10 rounded-xl object-cover object-top shrink-0 border border-slate-200/70 dark:border-white/15"
+                                referrerPolicy="no-referrer"
+                              />
+                            ) : (
+                              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white font-black text-xs flex items-center justify-center shrink-0">
+                                {(u.displayName || 'P').slice(0, 2).toUpperCase()}
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-xs font-black text-slate-900 dark:text-white truncate">
+                                {u.displayName}
+                                {u.inGameName && u.inGameName !== u.displayName ? (
+                                  <span className="ml-1.5 text-[10px] font-mono text-indigo-600 dark:text-[#ff7a45]">
+                                    ({u.inGameName})
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                                {u.email || 'Gmail account'} · {u.ovr ?? 108} OVR ·{' '}
+                                {formatMoney(u.playerPrice || 500)}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="shrink-0">
+                            {existingPl ? (
+                              <StatusBadge tone={existingClub ? 'indigo' : 'amber'}>
+                                {existingClub ? `In ${existingClub.shortCode}` : 'In Market'}
+                              </StatusBadge>
+                            ) : (
+                              <StatusBadge tone={isSelected ? 'emerald' : 'slate'}>
+                                {isSelected ? 'Selected' : 'Select'}
+                              </StatusBadge>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="nm-inset rounded-2xl p-3">
+                <PlayerPhotoGalleryPicker
+                  value={newPlayerPhotoUrl}
+                  onSelect={handleSelectGalleryPhotoForMarket}
+                  onClear={() => setNewPlayerPhotoUrl(null)}
+                  compact
+                />
+              </div>
+            )}
+
+            {/* Market Listing Form */}
+            <form onSubmit={handleAddPlayerToMarketSubmit} className="space-y-4 pt-3 border-t border-slate-200/80 dark:border-white/10">
+              {/* Selected Portrait & Account Preview */}
+              <div className="p-3 rounded-2xl bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  {resolvePlayerPhotoUrl(newPlayerPhotoUrl) ? (
+                    <img
+                      src={resolvePlayerPhotoUrl(newPlayerPhotoUrl)!}
+                      alt={newPlayerName || 'Preview'}
+                      className="w-12 h-12 rounded-xl object-cover object-top border border-indigo-400/40 shrink-0"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 rounded-xl bg-slate-200 dark:bg-white/10 flex items-center justify-center text-slate-400 shrink-0">
+                      <Images className="w-5 h-5" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-xs font-black text-slate-900 dark:text-white truncate">
+                      {newPlayerName.trim() || 'Select a signed-in user or enter player details'}
+                    </div>
+                    <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                      {newPlayerLinkedUid
+                        ? `Linked Gmail: ${newPlayerLinkedEmail || newPlayerLinkedUid}`
+                        : 'Not linked to a Gmail account (optional)'}
+                      {newPlayerPhotoUrl && isGalleryPhotoRef(newPlayerPhotoUrl)
+                        ? ` · Photo ID: ${extractGalleryPhotoId(newPlayerPhotoUrl)}`
+                        : ''}
+                    </div>
+                  </div>
+                </div>
+                {newPlayerLinkedUid && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => {
+                      setNewPlayerLinkedUid(null);
+                      setNewPlayerLinkedEmail(null);
+                    }}
+                  >
+                    Unlink
+                  </Button>
+                )}
+              </div>
+
+              {existingLinkedPlayerInLeague && (
+                <div className="rounded-xl border border-amber-400/50 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>{existingLinkedPlayerInLeague.name}</strong> is already registered in the league (
+                    {existingLinkedPlayerInLeague.clubId
+                      ? `signed to ${
+                          state.clubs.find((c) => c.id === existingLinkedPlayerInLeague.clubId)?.name || 'a club'
+                        }`
+                      : 'already listed on the Transfer Market'}
+                    ). Pick another user or click Unlink to add a separate card.
+                  </span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                    Player Full Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={50}
+                    placeholder="e.g., Md Bashar"
+                    value={newPlayerName}
+                    onChange={(e) => setNewPlayerName(e.target.value)}
+                    className="w-full h-11 px-3.5 rounded-xl nm-input text-xs font-bold"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                    Short Name / IGN
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={18}
+                    placeholder="Auto from name"
+                    value={newPlayerShortName}
+                    onChange={(e) => setNewPlayerShortName(e.target.value)}
+                    className="w-full h-11 px-3.5 rounded-xl nm-input text-xs font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                    OVR
+                  </label>
+                  <input
+                    type="number"
+                    min={50}
+                    max={130}
+                    value={newPlayerOvr}
+                    onChange={(e) => setNewPlayerOvr(Number(e.target.value))}
+                    className="w-full h-11 px-3 rounded-xl nm-input font-mono text-xs font-black"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                    Stars
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    value={newPlayerStar}
+                    onChange={(e) => setNewPlayerStar(Number(e.target.value))}
+                    className="w-full h-11 px-3 rounded-xl nm-input font-mono text-xs font-black"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                    Win Rate %
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={newPlayerWinRate}
+                    onChange={(e) => setNewPlayerWinRate(Number(e.target.value))}
+                    className="w-full h-11 px-3 rounded-xl nm-input font-mono text-xs font-black"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                    Market Price (৳)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50000}
+                    step={50}
+                    value={newPlayerValue}
+                    onChange={(e) => setNewPlayerValue(Number(e.target.value))}
+                    className="w-full h-11 px-3 rounded-xl nm-input font-mono text-xs font-black"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                    Market Pool
+                  </label>
+                  <select
+                    value={newPlayerSigningMode}
+                    onChange={(e) => setNewPlayerSigningMode(e.target.value as SigningMode)}
+                    className="w-full h-11 px-3 rounded-xl nm-input text-xs font-bold cursor-pointer"
+                  >
+                    <option value="OPEN">Open Free Agent</option>
+                    <option value="FIXED">Fixed-Price (1/Club)</option>
+                    <option value="AUCTION">Auction Pool</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                    Card Tier
+                  </label>
+                  <select
+                    value={newPlayerTier}
+                    onChange={(e) => setNewPlayerTier(e.target.value as CardTier)}
+                    className="w-full h-11 px-3 rounded-xl nm-input text-xs font-bold cursor-pointer"
+                  >
+                    <option value="ICON">ICON</option>
+                    <option value="TOTY">TOTY</option>
+                    <option value="PRO">PRO</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                    {newPlayerSigningMode === 'FIXED' ? 'Fixed Price (৳)' : 'Position'}
+                  </label>
+                  {newPlayerSigningMode === 'FIXED' ? (
+                    <input
+                      type="number"
+                      min={1}
+                      max={50000}
+                      step={50}
+                      value={newPlayerFixedPrice}
+                      onChange={(e) => setNewPlayerFixedPrice(Number(e.target.value))}
+                      className="w-full h-11 px-3 rounded-xl nm-input font-mono text-xs font-black"
+                    />
+                  ) : (
+                    <select
+                      value={newPlayerPos}
+                      onChange={(e) => setNewPlayerPos(e.target.value as Position)}
+                      className="w-full h-11 px-3 rounded-xl nm-input text-xs font-bold cursor-pointer"
+                    >
+                      <option value="ATT">ATT (Forward)</option>
+                      <option value="MID">MID (Midfielder)</option>
+                      <option value="DEF">DEF (Defender)</option>
+                      <option value="GK">GK (Goalkeeper)</option>
+                    </select>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setAddMarketModalOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="primary"
+                  disabled={!newPlayerName.trim() || Boolean(existingLinkedPlayerInLeague)}
+                >
+                  <UserPlus className="w-4 h-4" />
+                  Add to Transfer Market
+                </Button>
+              </div>
+            </form>
+          </div>
+        </ModalShell>
+      )}
     </div>
   );
 }

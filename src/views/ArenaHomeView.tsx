@@ -619,9 +619,9 @@ export function ArenaHomeView({ onNavigate }: ArenaHomeViewProps) {
                         <Button
                           size="xs"
                           variant="secondary"
-                          onClick={() => onNavigate('admin', m.id)}
+                          onClick={() => onNavigate('tournaments')}
                         >
-                          Simulate
+                          Manage
                         </Button>
                       ) : (
                         <StatusBadge tone="slate">MD {m.matchday}</StatusBadge>

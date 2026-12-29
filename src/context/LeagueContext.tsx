@@ -135,7 +135,6 @@ import {
   syncClubOwnershipUpdate,
   syncClubRewardsAndTrophies,
   syncDemoPlayersBatch,
-  syncLeagueSettings,
   syncMatchResult,
   syncNewOffer,
   syncOfferRejection,
@@ -324,8 +323,9 @@ interface LeagueContextValue {
   adminAssignPlayerToClub: (playerId: string, targetClubId: string | null) => ActionResult;
   setCaptain: (clubId: string, playerId: string) => ActionResult;
   swapBenchWithActive: (clubId: string, activePlayerId: string, benchPlayerId?: string) => ActionResult;
-  promoteBenchToActive: (clubId: string, benchPlayerId?: string) => ActionResult;
+  promoteBenchToActive: (clubId: string, benchPlayerId?: string, activeCap?: number) => ActionResult;
   moveActiveToBench: (clubId: string, activePlayerId: string) => ActionResult;
+  setClubMatchdaySplit: (clubId: string, formatSize: 5 | 6 | 7) => ActionResult;
   toggleListForSale: (playerId: string, askingPrice?: number) => ActionResult;
   quickReleasePlayer: (playerId: string) => ActionResult;
   signFreeAgent: (playerId: string) => ActionResult;
@@ -682,15 +682,17 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
             const cloud = await fetchCloudLeague(uid, activeDb);
             if (cancelled) return;
             if (cloud && isValid16ClubLeague(cloud.state)) {
+              const localClubId = stateRef.current.userClubId || cloud.state.userClubId;
+              const syncedState: LeagueState = { ...cloud.state, userClubId: localClubId };
               revisionsRef.current = cloud.meta.revisions;
-              setState(cloud.state);
+              setState(syncedState);
               setCloudSynced(true);
               await writeCachedLeague({
                 cacheKey,
                 shardId: activeShard.shardId,
                 revisions: cloud.meta.revisions,
                 updatedAt: Date.now(),
-                state: cloud.state,
+                state: syncedState,
               });
               setSyncLoader((prev) => ({
                 ...prev,
@@ -713,7 +715,6 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         const rootMetaChanged =
           cachedSnap.state.currentMatchday !== meta.currentMatchday ||
           cachedSnap.state.transferWindowOpen !== meta.transferWindowOpen ||
-          cachedSnap.state.userClubId !== meta.userClubId ||
           cachedSnap.state.seasonName !== meta.seasonName;
 
         // If revisions match local IndexedDB cache, serve from cache with ZERO subcollection reads!
@@ -740,15 +741,19 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
             cachedSnap.state
           );
           if (cancelled) return;
+          const preservedState: LeagueState = {
+            ...mergedState,
+            userClubId: stateRef.current.userClubId || mergedState.userClubId,
+          };
           revisionsRef.current = meta.revisions;
-          setState(mergedState);
+          setState(preservedState);
           setCloudSynced(true);
           await writeCachedLeague({
             cacheKey,
             shardId: activeShard.shardId,
             revisions: meta.revisions,
             updatedAt: Date.now(),
-            state: mergedState,
+            state: preservedState,
           });
           const avoided = 5 - changedKeys.length;
           setSyncLoader((prev) => ({
@@ -786,53 +791,94 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       const resolved = await resolveAndSyncUserRole(user, stateRef.current.userClubId);
       setUserProfile(resolved);
       setRoleReady(true);
+      const canInitializeGlobalLeague =
+        resolved.role === 'SUPER_ADMIN' || resolved.role === 'LEAGUE_ADMIN';
       const existing = await fetchCloudLeague(user.uid, activeDb);
       const cacheKey = getCacheKey(user.uid);
       if (existing && isValid16ClubLeague(existing.state)) {
+        const preferredClubId =
+          resolved.assignedClubId ||
+          resolved.selectedClubId ||
+          stateRef.current.userClubId ||
+          existing.state.userClubId;
+        const hydratedState: LeagueState = {
+          ...existing.state,
+          userClubId: preferredClubId,
+        };
         revisionsRef.current = existing.meta.revisions;
-        setState(existing.state);
+        setState(hydratedState);
         setCloudSynced(true);
+
+        if (existing.migratedFromLegacy && canInitializeGlobalLeague) {
+          saveInFlightRef.current = true;
+          try {
+            const migratedRev = await saveFullLeagueToCloud(
+              user.uid,
+              hydratedState,
+              activeDb,
+              activeShard.shardId,
+              existing.meta.revisions
+            );
+            revisionsRef.current = migratedRev;
+          } finally {
+            saveInFlightRef.current = false;
+          }
+        }
+
         await writeCachedLeague({
           cacheKey,
           shardId: activeShard.shardId,
-          revisions: existing.meta.revisions,
+          revisions: revisionsRef.current,
           updatedAt: Date.now(),
-          state: existing.state,
+          state: hydratedState,
         });
         pushToast(
           'success',
           `Signed in as ${user.displayName || user.email} (${resolved.role.replace('_', ' ')}).`
         );
       } else {
-        const seedOrCurrent = isValid16ClubLeague(stateRef.current)
+        const baseSeed = isValid16ClubLeague(stateRef.current)
           ? stateRef.current
           : createInitialSeedState();
+        const seedOrCurrent: LeagueState = {
+          ...baseSeed,
+          userClubId:
+            resolved.assignedClubId || resolved.selectedClubId || baseSeed.userClubId,
+        };
         setState(seedOrCurrent);
-        saveInFlightRef.current = true;
-        try {
-          const nextRev = await saveFullLeagueToCloud(
-            user.uid,
-            seedOrCurrent,
-            activeDb,
-            activeShard.shardId,
-            revisionsRef.current
+        if (canInitializeGlobalLeague) {
+          saveInFlightRef.current = true;
+          try {
+            const nextRev = await saveFullLeagueToCloud(
+              user.uid,
+              seedOrCurrent,
+              activeDb,
+              activeShard.shardId,
+              revisionsRef.current
+            );
+            revisionsRef.current = nextRev;
+            setCloudSynced(true);
+            await writeCachedLeague({
+              cacheKey,
+              shardId: activeShard.shardId,
+              revisions: nextRev,
+              updatedAt: Date.now(),
+              state: seedOrCurrent,
+            });
+          } finally {
+            saveInFlightRef.current = false;
+          }
+          pushToast(
+            'success',
+            `Signed in (${resolved.role.replace('_', ' ')}) & initialized shared 16-club league.`
           );
-          revisionsRef.current = nextRev;
+        } else {
           setCloudSynced(true);
-          await writeCachedLeague({
-            cacheKey,
-            shardId: activeShard.shardId,
-            revisions: nextRev,
-            updatedAt: Date.now(),
-            state: seedOrCurrent,
-          });
-        } finally {
-          saveInFlightRef.current = false;
+          pushToast(
+            'success',
+            `Signed in as ${user.displayName || user.email} (${resolved.role.replace('_', ' ')}).`
+          );
         }
-        pushToast(
-          'success',
-          `Signed in (${resolved.role.replace('_', ' ')}) & synced 16 clubs to bd-fc-pro-1.`
-        );
       }
     },
     [activeDb, activeShard.shardId, getCacheKey, pushToast]
@@ -1266,16 +1312,15 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       }
       if (!state.clubs.some((c) => c.id === clubId)) return;
       setState((prev) => ({ ...prev, userClubId: clubId }));
-      runCloudTask((uid) => syncLeagueSettings(uid, { userClubId: clubId }, activeDb));
       if (authUser) {
         resolveAndSyncUserRole(authUser, clubId).catch(console.error);
       }
       const target = state.clubs.find((c) => c.id === clubId);
       if (target) {
-        pushToast('info', `Now managing ${target.name}`);
+        pushToast('info', `Now viewing ${target.name}`);
       }
     },
-    [activeDb, authUser, canManageSystem, pushToast, runCloudTask, state.clubs, userProfile?.assignedClubId]
+    [authUser, canManageSystem, pushToast, state.clubs, userProfile?.assignedClubId]
   );
 
   const buyOrClaimClub = useCallback(
@@ -1321,7 +1366,6 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         clubs: prev.clubs.map((c) => (c.id === clubId ? updatedClub : c)),
       }));
       runCloudTask(async (uid) => {
-        await syncLeagueSettings(uid, { userClubId: clubId }, activeDb);
         await syncClubOwnershipUpdate(uid, updatedClub, nextRevs, activeDb);
         syncTouchedClubsToPods([updatedClub], stateRef.current.players);
       });
@@ -1437,6 +1481,18 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
     [activeDb, activeShard.status, authUser, canManageSystem, state.players]
   );
 
+  const canModifyClubId = useCallback(
+    (clubId: string): boolean => {
+      if (canManageSystem || userRole === 'LEAGUE_ADMIN') return true;
+      if (!canManageClubOps) return false;
+      if (userProfile?.assignedClubId && userProfile.assignedClubId !== clubId) {
+        return false;
+      }
+      return true;
+    },
+    [canManageClubOps, canManageSystem, userProfile?.assignedClubId, userRole]
+  );
+
   const delegateClubCaptain = useCallback(
     (
       clubId: string,
@@ -1444,8 +1500,8 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       playerId: string,
       captainUid?: string | null
     ): ActionResult => {
-      if (!canManageClubOps && !canDeployLineups) {
-        const msg = 'Only Club Managers, Captains, or Admins can assign club captaincy.';
+      if (!canModifyClubId(clubId) && !canDeployLineups) {
+        const msg = 'Only the assigned Club Manager, Captain, or League Admin can assign club captaincy.';
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
@@ -1485,7 +1541,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, authUser?.uid, canDeployLineups, canManageClubOps, pushToast, runCloudTask, state.clubs, state.players, syncTouchedClubsToPods]
+    [activeDb, authUser?.uid, canDeployLineups, canModifyClubId, pushToast, runCloudTask, state.clubs, state.players, syncTouchedClubsToPods]
   );
 
   const adminAddPlayerToPool = useCallback(
@@ -1687,12 +1743,18 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (authUser) {
-        const alreadySignedHere = state.players.some(
-          (p) => p.clubId === targetClub.id && p.linkedUid === authUser.uid
+        const existingSignedPlayer = state.players.find(
+          (p) => p.clubId !== null && p.linkedUid === authUser.uid
         );
-        if (alreadySignedHere) {
-          const msg = `You are already signed into ${targetClub.name}'s squad.`;
-          pushToast('info', msg);
+        if (existingSignedPlayer) {
+          if (existingSignedPlayer.clubId === targetClub.id) {
+            const msg = `You are already signed into ${targetClub.name}'s squad.`;
+            pushToast('info', msg);
+            return { ok: false, message: msg };
+          }
+          const existingClub = state.clubs.find((c) => c.id === existingSignedPlayer.clubId);
+          const msg = `You are already signed into ${existingClub?.name || 'another club'}. Complete a transfer or release before joining ${targetClub.name}.`;
+          pushToast('error', msg);
           return { ok: false, message: msg };
         }
       }
@@ -1765,13 +1827,12 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       }));
       runCloudTask(async (uid) => {
         await syncAdminPlayerCreate(uid, newPlayer, updatedClub, nextRevs, activeDb);
-        await syncLeagueSettings(uid, { userClubId: targetClub.id }, activeDb);
       });
       if (authUser) {
         resolveAndSyncUserRole(authUser, targetClub.id).catch(console.error);
       }
 
-      const slotLabel = canJoinActive ? 'Active 5 Lineup' : 'Bench Reserve';
+      const slotLabel = canJoinActive ? `Active ${MAX_ACTIVE_SIZE} Lineup` : 'Bench Reserve';
       const msg = `${newPlayer.name} signed into ${targetClub.name} (${slotLabel}).`;
       pushToast('success', msg);
       return { ok: true, message: msg };
@@ -1875,15 +1936,15 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
 
   const setCaptain = useCallback(
     (clubId: string, playerId: string): ActionResult => {
-      if (!canManageClubOps) {
-        const msg = 'Spectator role is read-only.';
+      if (!canModifyClubId(clubId)) {
+        const msg = 'You can only manage captaincy for your own assigned club.';
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
       const club = state.clubs.find((c) => c.id === clubId);
       if (!club) return { ok: false, message: 'Club not found.' };
       if (!getClubRosterIds(club).includes(playerId)) {
-        return { ok: false, message: 'Captain must be one of this club’s 7 squad players.' };
+        return { ok: false, message: `Captain must be one of this club’s ${MAX_SQUAD_SIZE} squad players.` };
       }
       const benchIds = getClubBenchIds(club);
       const updatedClub: Club = {
@@ -1907,13 +1968,13 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs, state.players, syncTouchedClubsToPods]
+    [activeDb, canModifyClubId, pushToast, runCloudTask, state.clubs, state.players, syncTouchedClubsToPods]
   );
 
   const swapBenchWithActive = useCallback(
     (clubId: string, activePlayerId: string, benchPlayerId?: string): ActionResult => {
-      if (!canManageClubOps) {
-        const msg = 'Spectator role is read-only.';
+      if (!canModifyClubId(clubId)) {
+        const msg = 'You can only manage lineups for your own assigned club.';
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
@@ -1926,7 +1987,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, message: 'No player currently on the bench to swap.' };
       }
       if (!club.activePlayerIds.includes(activePlayerId)) {
-        return { ok: false, message: 'Selected player is not in the Active 5.' };
+        return { ok: false, message: `Selected player is not in the Active ${MAX_ACTIVE_SIZE}.` };
       }
 
       const nextActive = club.activePlayerIds.map((id) =>
@@ -1956,17 +2017,17 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
 
       const inP = state.players.find((p) => p.id === incomingFromBench);
       const outP = state.players.find((p) => p.id === activePlayerId);
-      const msg = `Swapped ${inP?.shortName || 'Bench'} into Active 5 for ${outP?.shortName || 'Active'}.`;
+      const msg = `Swapped ${inP?.shortName || 'Bench'} into Active ${MAX_ACTIVE_SIZE} for ${outP?.shortName || 'Active'}.`;
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs, state.players, syncTouchedClubsToPods]
+    [activeDb, canModifyClubId, pushToast, runCloudTask, state.clubs, state.players, syncTouchedClubsToPods]
   );
 
   const promoteBenchToActive = useCallback(
-    (clubId: string, benchPlayerId?: string): ActionResult => {
-      if (!canManageClubOps) {
-        const msg = 'Spectator role is read-only.';
+    (clubId: string, benchPlayerId?: string, activeCap?: number): ActionResult => {
+      if (!canModifyClubId(clubId)) {
+        const msg = 'You can only manage lineups for your own assigned club.';
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
@@ -1977,8 +2038,12 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       if (!club || !targetBenchId) {
         return { ok: false, message: 'No bench player available.' };
       }
-      if (club.activePlayerIds.length >= MAX_ACTIVE_SIZE) {
-        return { ok: false, message: 'Active 5 is full. Choose an Active player to swap with.' };
+      const effectiveCap = Math.max(
+        MAX_ACTIVE_SIZE,
+        Math.min(MAX_SQUAD_SIZE, activeCap ?? MAX_ACTIVE_SIZE)
+      );
+      if (club.activePlayerIds.length >= effectiveCap) {
+        return { ok: false, message: `Active ${effectiveCap} is full. Choose an Active player to swap with.` };
       }
       const nextActive = [...club.activePlayerIds, targetBenchId];
       const nextBenchIds = benchIds.filter((id) => id !== targetBenchId);
@@ -2000,22 +2065,75 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         await syncClubLineup(uid, updatedClub, nextRevs, activeDb);
         syncTouchedClubsToPods([updatedClub], stateRef.current.players);
       });
-      pushToast('success', 'Moved bench player into Active 5.');
-      return { ok: true, message: 'Moved bench player into Active 5.' };
+      const msg = `Moved bench player into Active ${effectiveCap}.`;
+      pushToast('success', msg);
+      return { ok: true, message: msg };
     },
-    [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs, syncTouchedClubsToPods]
+    [activeDb, canModifyClubId, pushToast, runCloudTask, state.clubs, syncTouchedClubsToPods]
+  );
+
+  const setClubMatchdaySplit = useCallback(
+    (clubId: string, formatSize: 5 | 6 | 7): ActionResult => {
+      if (!canModifyClubId(clubId)) {
+        const msg = 'You can only manage lineups for your own assigned club.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+      const club = state.clubs.find((c) => c.id === clubId);
+      if (!club) return { ok: false, message: 'Club not found.' };
+
+      const targetActiveCount = Math.max(5, Math.min(MAX_SQUAD_SIZE, formatSize));
+      const allIds = getClubRosterIds(club).slice(0, MAX_SQUAD_SIZE);
+      const nextActive = allIds.slice(0, targetActiveCount);
+      const nextBenchIds = allIds.slice(targetActiveCount, MAX_SQUAD_SIZE);
+
+      const unchanged =
+        nextActive.length === club.activePlayerIds.length &&
+        nextActive.every((id, idx) => club.activePlayerIds[idx] === id) &&
+        nextBenchIds.length === getClubBenchIds(club).length &&
+        nextBenchIds.every((id, idx) => getClubBenchIds(club)[idx] === id);
+
+      if (unchanged) {
+        return {
+          ok: true,
+          message: `${club.shortCode} is ready for ${targetActiveCount}v${targetActiveCount}.`,
+        };
+      }
+
+      const updatedClub: Club = {
+        ...club,
+        activePlayerIds: nextActive,
+        benchPlayerIds: nextBenchIds,
+        benchPlayerId: nextBenchIds[0] || null,
+      };
+      const nextRevs = bumpRevisions(revisionsRef.current, ['clubs']);
+      revisionsRef.current = nextRevs;
+      setState((prev) => ({
+        ...prev,
+        clubs: prev.clubs.map((c) => (c.id === clubId ? updatedClub : c)),
+      }));
+      runCloudTask(async (uid) => {
+        await syncClubLineup(uid, updatedClub, nextRevs, activeDb);
+        syncTouchedClubsToPods([updatedClub], stateRef.current.players);
+      });
+      const benchCap = Math.max(0, MAX_SQUAD_SIZE - targetActiveCount);
+      const msg = `${club.shortCode} lineup set to ${targetActiveCount}v${targetActiveCount} (${targetActiveCount} Active · ${benchCap} Bench).`;
+      pushToast('success', msg);
+      return { ok: true, message: msg };
+    },
+    [activeDb, canModifyClubId, pushToast, runCloudTask, state.clubs, syncTouchedClubsToPods]
   );
 
   const moveActiveToBench = useCallback(
     (clubId: string, activePlayerId: string): ActionResult => {
-      if (!canManageClubOps) {
-        const msg = 'Spectator role is read-only.';
+      if (!canModifyClubId(clubId)) {
+        const msg = 'You can only manage lineups for your own assigned club.';
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
       const club = state.clubs.find((c) => c.id === clubId);
       if (!club || !club.activePlayerIds.includes(activePlayerId)) {
-        return { ok: false, message: 'Player is not in Active 5.' };
+        return { ok: false, message: `Player is not in Active ${MAX_ACTIVE_SIZE}.` };
       }
       const benchIds = getClubBenchIds(club);
       if (benchIds.length >= MAX_BENCH_SIZE) {
@@ -2044,13 +2162,13 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       pushToast('info', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, canManageClubOps, pushToast, runCloudTask, state.clubs, state.players, swapBenchWithActive]
+    [activeDb, canModifyClubId, pushToast, runCloudTask, state.clubs, state.players, swapBenchWithActive]
   );
 
   const toggleListForSale = useCallback(
     (playerId: string, askingPrice?: number): ActionResult => {
-      if (!canManageClubOps) {
-        const msg = 'Spectator role is read-only.';
+      if (!canModifyClubId(userClub.id)) {
+        const msg = 'Only the assigned Club Manager or League Admin can list squad players.';
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
@@ -2088,7 +2206,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       pushToast('info', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, canManageClubOps, pushToast, runCloudTask, state.players, state.transferWindowOpen, userClub.id]
+    [activeDb, canModifyClubId, pushToast, runCloudTask, state.players, state.transferWindowOpen, userClub.id]
   );
 
   const removePlayerFromClubRoster = (club: Club, playerId: string, allPlayers: Player[]): Club => {
@@ -2169,7 +2287,10 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
             ...snapshotState,
             players: snapshotState.players.map((p) => ({
               ...p,
-              photoUrl: p.photoUrl && p.photoUrl.startsWith('https://') ? p.photoUrl : null,
+              photoUrl:
+                p.photoUrl && (p.photoUrl.startsWith('https://') || p.photoUrl.startsWith('gallery:'))
+                  ? p.photoUrl
+                  : null,
             })),
           };
           snapshotJson = JSON.stringify(liteSnapshot);
@@ -2234,8 +2355,8 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
 
   const quickReleasePlayer = useCallback(
     (playerId: string): ActionResult => {
-      if (!canManageClubOps) {
-        const msg = 'Spectator role is read-only.';
+      if (!canModifyClubId(userClub.id)) {
+        const msg = 'Only the assigned Club Manager or League Admin can release players.';
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
@@ -2339,13 +2460,18 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, canManageClubOps, makeLedgerTx, pushToast, runCloudTask, state.clubs, state.offers, state.players, state.transferWindowOpen, syncTouchedClubsToPods, userClub.id]
+    [activeDb, canModifyClubId, makeLedgerTx, pushToast, runCloudTask, state.clubs, state.offers, state.players, state.transferWindowOpen, syncTouchedClubsToPods, userClub.id]
   );
 
   const signFreeAgent = useCallback(
     (playerId: string): ActionResult => {
-      if (!canManageClubOps) {
-        const msg = 'Only Club Managers or Admins can sign free agents.';
+      if (userRole === 'SUPER_ADMIN') {
+        const msg = 'Master Admin cannot sign players as a Club Manager. Use Player Roster Admin to assign players.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+      if (!canModifyClubId(userClub.id)) {
+        const msg = 'Only an assigned Club Manager can sign free agents for their club.';
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
@@ -2455,7 +2581,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, auctions, canManageClubOps, makeLedgerTx, pushToast, runCloudTask, state.clubs, state.players, state.transferWindowOpen, syncTouchedClubsToPods, userClub.id]
+    [activeDb, auctions, canModifyClubId, makeLedgerTx, pushToast, runCloudTask, state.clubs, state.players, state.transferWindowOpen, syncTouchedClubsToPods, userClub.id, userRole]
   );
 
   const postPlayerAuction = useCallback(
@@ -2532,8 +2658,13 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
 
   const placeAuctionBid = useCallback(
     async (auctionId: string, bidAmount: number): Promise<ActionResult> => {
-      if (!canManageClubOps) {
-        const msg = 'Only Club Managers or Admins can place bids in Player Auctions.';
+      if (userRole === 'SUPER_ADMIN') {
+        const msg = 'Master Admin cannot place club bids in Player Auctions.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+      if (!canModifyClubId(userClub.id)) {
+        const msg = 'Only an assigned Club Manager can place bids in Player Auctions.';
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
@@ -2592,13 +2723,18 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, message: msg };
       }
     },
-    [auctions, authUser, canManageClubOps, pushToast, state.transferWindowOpen, userClub]
+    [auctions, authUser, canModifyClubId, pushToast, state.transferWindowOpen, userClub, userRole]
   );
 
   const buyNowAuction = useCallback(
     async (auctionId: string): Promise<ActionResult> => {
-      if (!canManageClubOps) {
-        const msg = 'Only Club Managers or Admins can use Buy Now.';
+      if (userRole === 'SUPER_ADMIN') {
+        const msg = 'Master Admin cannot trigger Buy Now as a Club Manager.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+      if (!canModifyClubId(userClub.id)) {
+        const msg = 'Only an assigned Club Manager can use Buy Now.';
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
@@ -2709,7 +2845,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, auctions, authUser, canManageClubOps, makeLedgerTx, pushToast, runCloudTask, state.players, state.transferWindowOpen, userClub]
+    [activeDb, auctions, authUser, canModifyClubId, makeLedgerTx, pushToast, runCloudTask, state.players, state.transferWindowOpen, userClub, userRole]
   );
 
   const closePlayerAuction = useCallback(
@@ -2840,8 +2976,13 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
         loanDurationMatchdays?: number | null;
       }
     ): ActionResult => {
-      if (!canManageClubOps) {
-        const msg = 'Spectator role is read-only.';
+      if (userRole === 'SUPER_ADMIN') {
+        const msg = 'Master Admin cannot send transfer offers as a Club Manager.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
+      }
+      if (!canModifyClubId(userClub.id)) {
+        const msg = 'Only an assigned Club Manager can submit transfer offers.';
         pushToast('error', msg);
         return { ok: false, message: msg };
       }
@@ -2963,19 +3104,21 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, auctions, authUser, canManageClubOps, pushToast, runCloudTask, state.clubs, state.offers, state.players, state.transferWindowOpen, userClub.id]
+    [activeDb, auctions, authUser, canModifyClubId, pushToast, runCloudTask, state.clubs, state.offers, state.players, state.transferWindowOpen, userClub.id, userRole]
   );
 
   const respondToOffer = useCallback(
     (offerId: string, decision: 'ACCEPTED' | 'REJECTED'): ActionResult => {
-      if (!canManageClubOps) {
-        const msg = 'Spectator role is read-only.';
-        pushToast('error', msg);
-        return { ok: false, message: msg };
-      }
       const offer = state.offers.find((o) => o.id === offerId);
       if (!offer || offer.status !== 'PENDING') {
         return { ok: false, message: 'Offer is no longer pending.' };
+      }
+      const isReceivingClub = offer.toClubId === userClub.id;
+      const isLeagueOverseer = canManageSystem || userRole === 'LEAGUE_ADMIN';
+      if (!canModifyClubId(offer.toClubId) || (!isLeagueOverseer && !isReceivingClub)) {
+        const msg = 'Only the receiving club’s manager or a League Admin can respond to this offer.';
+        pushToast('error', msg);
+        return { ok: false, message: msg };
       }
 
       if (decision === 'REJECTED') {
@@ -3184,7 +3327,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       pushToast('success', msg);
       return { ok: true, message: msg };
     },
-    [activeDb, canManageClubOps, makeLedgerTx, pushToast, runCloudTask, state.clubs, state.currentMatchday, state.offers, state.players, state.transferWindowOpen]
+    [activeDb, canManageSystem, canModifyClubId, makeLedgerTx, pushToast, runCloudTask, state.clubs, state.currentMatchday, state.offers, state.players, state.transferWindowOpen, userClub.id, userRole]
   );
 
   const returnLoanedPlayer = useCallback(
@@ -3813,6 +3956,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       swapBenchWithActive,
       promoteBenchToActive,
       moveActiveToBench,
+      setClubMatchdaySplit,
       toggleListForSale,
       quickReleasePlayer,
       signFreeAgent,
@@ -3896,6 +4040,7 @@ export function LeagueProvider({ children }: { children: React.ReactNode }) {
       swapBenchWithActive,
       promoteBenchToActive,
       moveActiveToBench,
+      setClubMatchdaySplit,
       toggleListForSale,
       quickReleasePlayer,
       signFreeAgent,
