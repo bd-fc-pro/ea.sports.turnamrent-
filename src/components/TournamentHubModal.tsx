@@ -51,16 +51,72 @@ import {
   downloadGroupStandingsPng,
 } from '../utils/broadcastGraphicsExport';
 import { getClubBrandAsset } from '../data/clubBranding';
+import { resolvePlayerPhotoUrl } from '../data/playerPhotoGallery';
 import { useLeague } from '../context/LeagueContext';
 import { useTournaments } from '../context/TournamentContext';
 import { ClubCrest } from './ClubCrest';
 import { ClubTieMatchCard } from './ClubTieMatchCard';
+import { KnockoutBracketTree } from './KnockoutBracketTree';
 import { ScoreReportModal } from './ScoreReportModal';
 import { TournamentCommandPanel } from './TournamentCommandPanel';
 import { Button, StatusBadge } from './ui/Primitives';
 
+function PlayerTableAvatar({
+  name,
+  photoUrl,
+  accentColor,
+  rank,
+}: {
+  name: string;
+  photoUrl: string | null;
+  accentColor: string;
+  rank?: number;
+}) {
+  const [failed, setFailed] = useState(false);
+  const initials = useMemo(() => {
+    const cleaned = name.replace(/[_-]+/g, ' ').trim();
+    const parts = cleaned.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    return cleaned.slice(0, 2).toUpperCase() || 'PL';
+  }, [name]);
+
+  return (
+    <div
+      className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full overflow-hidden shrink-0 flex items-center justify-center select-none ${
+        rank === 1
+          ? 'ring-2 ring-amber-400 shadow-xs'
+          : 'ring-1 ring-slate-200 dark:ring-white/15'
+      }`}
+      style={{
+        background:
+          !photoUrl || failed
+            ? `linear-gradient(135deg, ${accentColor}26, ${accentColor}52)`
+            : undefined,
+      }}
+    >
+      {photoUrl && !failed ? (
+        <img
+          src={photoUrl}
+          alt={name}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="w-full h-full object-cover object-top"
+        />
+      ) : (
+        <span
+          className="text-[10px] font-black tracking-tight"
+          style={{ color: accentColor }}
+        >
+          {initials}
+        </span>
+      )}
+    </div>
+  );
+}
+
 type HubTab = 'groups' | 'brackets' | 'clubs' | 'awards' | 'rules' | 'support' | 'manage';
-type BracketStageTab = 'R32' | 'R16' | 'QTR' | 'SEMI' | 'FINAL';
+type BracketStageTab = 'ALL' | 'R32' | 'R16' | 'QTR' | 'SEMI' | 'FINAL';
 
 export function TournamentHubModal() {
   const {
@@ -89,7 +145,8 @@ export function TournamentHubModal() {
     assignClubGroupManual,
     deployManualClubMatch,
     autoProgressStage,
-    assignPlayerToBracketSlot,
+    assignKnockoutBracketSlot,
+    saveMatchPlayerPairings,
     reportPlayerLeg,
     confirmOrDisputePlayerLeg,
     resolvePlayerLegAsAdmin,
@@ -110,7 +167,7 @@ export function TournamentHubModal() {
 
   const [tab, setTab] = useState<HubTab>('groups');
   const [selectedGroup, setSelectedGroup] = useState<string>('A');
-  const [bracketStage, setBracketStage] = useState<BracketStageTab>('QTR');
+  const [bracketStage, setBracketStage] = useState<BracketStageTab>('ALL');
   const [matchSearch, setMatchSearch] = useState('');
   const [inviteKeyInput, setInviteKeyInput] = useState('');
   const [selectedEnrollClubId, setSelectedEnrollClubId] = useState<string>('');
@@ -309,6 +366,26 @@ export function TournamentHubModal() {
     return map;
   }, [playerStandings]);
 
+  const playerPhotoLookup = useMemo(() => {
+    const byId = new Map<string, string | null>();
+    const byName = new Map<string, string | null>();
+    leagueState.players.forEach((p) => {
+      const resolved = resolvePlayerPhotoUrl(p.photoUrl);
+      byId.set(p.id, resolved);
+      if (p.linkedUid) byId.set(p.linkedUid, resolved);
+      byName.set(p.name.trim().toLowerCase(), resolved);
+      byName.set(p.shortName.trim().toLowerCase(), resolved);
+    });
+    return (playerId?: string | null, playerName?: string | null): string | null => {
+      if (playerId && byId.has(playerId)) return byId.get(playerId) || null;
+      if (playerName) {
+        const key = playerName.trim().toLowerCase();
+        if (byName.has(key)) return byName.get(key) || null;
+      }
+      return null;
+    };
+  }, [leagueState.players]);
+
   const rankedVisibleClubs = useMemo(() => {
     const groupRowByClubId = new Map<string, { points: number; gd: number; gf: number }>();
     Object.values(groupStandings).forEach((rows) => {
@@ -404,7 +481,7 @@ export function TournamentHubModal() {
 
   const availableBracketTabs = useMemo<BracketStageTab[]>(() => {
     const ko = selectedMatches.filter((m) => m.stage !== 'GROUP');
-    const stages: BracketStageTab[] = [];
+    const stages: BracketStageTab[] = ['ALL'];
     if (ko.some((m) => m.stage === 'R32')) stages.push('R32');
     if (ko.some((m) => m.stage === 'R16')) stages.push('R16');
     stages.push('QTR', 'SEMI', 'FINAL');
@@ -435,7 +512,18 @@ export function TournamentHubModal() {
   }, [normalizedSearch, selectedGroup, selectedMatches]);
 
   const bracketStageMatches = useMemo(() => {
+    const stageOrder: Record<string, number> = {
+      R32: 1,
+      R16: 2,
+      QTR: 3,
+      SEMI: 4,
+      FINAL: 5,
+      '3RD_PLACE': 6,
+    };
     const stageFilter = (m: TournamentMatchRecord) => {
+      if (m.stage === 'GROUP') return false;
+      if (!m.homeClubId || !m.awayClubId) return false;
+      if (bracketStage === 'ALL') return true;
       if (bracketStage === 'FINAL') {
         return m.stage === 'FINAL' || m.stage === '3RD_PLACE';
       }
@@ -448,10 +536,18 @@ export function TournamentHubModal() {
         return (
           m.matchCode.toLowerCase().includes(normalizedSearch) ||
           m.homeName.toLowerCase().includes(normalizedSearch) ||
-          m.awayName.toLowerCase().includes(normalizedSearch)
+          m.awayName.toLowerCase().includes(normalizedSearch) ||
+          (m.playerLegs || []).some(
+            (l) =>
+              l.homePlayerName.toLowerCase().includes(normalizedSearch) ||
+              l.awayPlayerName.toLowerCase().includes(normalizedSearch)
+          )
         );
       })
-      .sort((a, b) => a.matchIndex - b.matchIndex);
+      .sort((a, b) => {
+        const diff = (stageOrder[a.stage] || 99) - (stageOrder[b.stage] || 99);
+        return diff !== 0 ? diff : a.matchIndex - b.matchIndex;
+      });
   }, [bracketStage, normalizedSearch, selectedMatches]);
 
   if (!selectedTournament) return null;
@@ -541,189 +637,6 @@ export function TournamentHubModal() {
       setSavingMeta(false);
     }
   };
-
-  // Dual-Theme Professional Bracket Card
-  const renderBracketVisualCard = (m: TournamentMatchRecord, displayNumber: number) => {
-    const homePreset = getClubPreset(m.homeClubId);
-    const awayPreset = getClubPreset(m.awayClubId);
-    const homeKey = m.homeClubId || m.homeUid;
-    const awayKey = m.awayClubId || m.awayUid;
-    const homeWon =
-      m.status === 'completed' &&
-      Boolean(
-        m.winnerUid === homeKey ||
-          m.winnerUid === m.homeUid ||
-          (m.homeScore ?? 0) > (m.awayScore ?? 0)
-      );
-    const awayWon =
-      m.status === 'completed' &&
-      Boolean(
-        m.winnerUid === awayKey ||
-          m.winnerUid === m.awayUid ||
-          (m.awayScore ?? 0) > (m.homeScore ?? 0)
-      );
-    const doneLegs = (m.playerLegs || []).filter((l) => l.status === 'completed').length;
-    const totLegs = (m.playerLegs || []).length;
-
-    return (
-      <div
-        key={m.id}
-        className="nm-flat rounded-[22px] p-4 space-y-3 border border-amber-400/50 dark:border-amber-400/30"
-      >
-        <div className="flex items-center justify-between gap-2 text-[11px]">
-          <span className="font-black tracking-wide uppercase text-amber-700 dark:text-amber-300">
-            {m.stage === 'FINAL'
-              ? 'Grand Final'
-              : m.stage === '3RD_PLACE'
-              ? '3rd Place Bronze'
-              : `Match #${displayNumber}`}
-          </span>
-          <span className="font-mono font-bold text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 tabular-nums">
-            {m.status === 'completed'
-              ? 'Completed'
-              : totLegs > 0
-              ? `${doneLegs}/${totLegs} Legs`
-              : m.status}
-          </span>
-        </div>
-
-        {/* Home Club Slot */}
-        <div
-          className={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl transition-all ${
-            homeWon
-              ? 'bg-slate-900 dark:bg-slate-950 text-white ring-1 ring-amber-400/80 shadow-sm'
-              : 'nm-inset text-slate-800 dark:text-slate-100'
-          }`}
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span
-              className={`text-[9px] font-black uppercase tracking-wider shrink-0 ${
-                homeWon ? 'text-emerald-400' : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              HOME
-            </span>
-            <ClubCrest
-              clubId={m.homeClubId || homePreset.id}
-              shortCode={homePreset.shortCode}
-              accentColor={homePreset.accentColor}
-              size="sm"
-            />
-            <span className="text-xs font-black uppercase italic truncate">{m.homeName}</span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {homeWon && (
-              <span className="text-[9px] font-black uppercase tracking-wider text-amber-400 inline-flex items-center gap-1">
-                <Trophy className="w-3 h-3" />
-                WIN
-              </span>
-            )}
-            <span
-              className={`w-8 h-8 rounded-xl font-mono text-sm font-black tabular-nums flex items-center justify-center ${
-                homeWon
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'bg-white/80 dark:bg-white/10 text-slate-800 dark:text-slate-100'
-              }`}
-            >
-              {m.homeScore ?? '-'}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 px-2">
-          <div className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
-          <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-            VS
-          </span>
-          <div className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
-        </div>
-
-        {/* Away Club Slot */}
-        <div
-          className={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl transition-all ${
-            awayWon
-              ? 'bg-slate-900 dark:bg-slate-950 text-white ring-1 ring-amber-400/80 shadow-sm'
-              : 'nm-inset text-slate-800 dark:text-slate-100'
-          }`}
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span
-              className={`text-[9px] font-black uppercase tracking-wider shrink-0 ${
-                awayWon ? 'text-amber-300' : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              AWAY
-            </span>
-            <ClubCrest
-              clubId={m.awayClubId || awayPreset.id}
-              shortCode={awayPreset.shortCode}
-              accentColor={awayPreset.accentColor}
-              size="sm"
-            />
-            <span className="text-xs font-black uppercase italic truncate">{m.awayName}</span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {awayWon && (
-              <span className="text-[9px] font-black uppercase tracking-wider text-amber-400 inline-flex items-center gap-1">
-                <Trophy className="w-3 h-3" />
-                WIN
-              </span>
-            )}
-            <span
-              className={`w-8 h-8 rounded-xl font-mono text-sm font-black tabular-nums flex items-center justify-center ${
-                awayWon
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'bg-white/80 dark:bg-white/10 text-slate-800 dark:text-slate-100'
-              }`}
-            >
-              {m.awayScore ?? '-'}
-            </span>
-          </div>
-        </div>
-
-        {/* Admin manual bracket slot override */}
-        {isHost && approvedRegs.length > 0 && (
-          <div className="pt-2.5 border-t border-slate-200/80 dark:border-white/10 grid grid-cols-2 gap-2">
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                const picked = approvedRegs.find((r) => r.id === e.target.value);
-                if (picked) assignPlayerToBracketSlot(selectedTournament, m, 'home', picked);
-                e.currentTarget.value = '';
-              }}
-              className="h-9 px-2.5 rounded-xl nm-input text-[11px] font-semibold cursor-pointer"
-            >
-              <option value="">Set Home Club...</option>
-              {approvedRegs.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.inGameName}
-                </option>
-              ))}
-            </select>
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                const picked = approvedRegs.find((r) => r.id === e.target.value);
-                if (picked) assignPlayerToBracketSlot(selectedTournament, m, 'away', picked);
-                e.currentTarget.value = '';
-              }}
-              className="h-9 px-2.5 rounded-xl nm-input text-[11px] font-semibold cursor-pointer"
-            >
-              <option value="">Set Away Club...</option>
-              {approvedRegs.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.inGameName}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  const finalMatch = selectedMatches.find((m) => m.stage === 'FINAL') || null;
-  const thirdPlaceMatch = selectedMatches.find((m) => m.stage === '3RD_PLACE') || null;
 
   const disputedBadgeCount = selectedMatches.filter(
     (m) => m.status === 'disputed' || (m.playerLegs || []).some((l) => l.status === 'disputed')
@@ -1354,6 +1267,7 @@ export function TournamentHubModal() {
                       onReportLeg={reportPlayerLeg}
                       onConfirmOrDisputeLeg={confirmOrDisputePlayerLeg}
                       onResolveLegAsAdmin={resolvePlayerLegAsAdmin}
+                      onSavePlayerPairings={saveMatchPlayerPairings}
                       onOpenAggregateModal={(target, mode) =>
                         setReportTarget({ match: target, mode })
                       }
@@ -1366,12 +1280,34 @@ export function TournamentHubModal() {
         )}
 
         {/* ============================================================== */}
-        {/* TAB 2: BRACKETS (Quarter / Semi / Final + 3rd Place Bronze)    */}
+        {/* TAB 2: BRACKETS (Symmetrical QF -> SF -> Final Tree + Matches) */}
         {/* ============================================================== */}
         {!detailLoading && tab === 'brackets' && (
           <div className="space-y-6">
-            {/* Stage Selector + Search */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            {/* Symmetrical Visual Knockout Bracket Tree */}
+            <KnockoutBracketTree
+              tournament={selectedTournament}
+              matches={selectedMatches}
+              approvedRegs={approvedRegs}
+              allClubs={leagueState.clubs}
+              allPlayers={leagueState.players}
+              canManageBracket={isHost}
+              onAssignSlot={(stage, matchIndex, side, choice) =>
+                assignKnockoutBracketSlot(selectedTournament, stage, matchIndex, side, choice)
+              }
+              onSelectMatch={(target) => {
+                setBracketStage('ALL');
+                setMatchSearch('');
+                window.setTimeout(() => {
+                  document
+                    .getElementById(`ko-match-${target.id}`)
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }, 80);
+              }}
+            />
+
+            {/* Stage Filter + Search for Knockout Matches Below */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-2 border-t border-slate-200/80 dark:border-white/10">
               <div className="nm-inset rounded-2xl p-1.5 inline-flex items-center gap-1 overflow-x-auto no-scrollbar">
                 {availableBracketTabs.map((st) => (
                   <button
@@ -1384,7 +1320,9 @@ export function TournamentHubModal() {
                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
                     }`}
                   >
-                    {st === 'QTR'
+                    {st === 'ALL'
+                      ? 'All Knockout'
+                      : st === 'QTR'
                       ? 'Quarter-Finals'
                       : st === 'SEMI'
                       ? 'Semi-Finals'
@@ -1401,26 +1339,20 @@ export function TournamentHubModal() {
                   type="text"
                   value={matchSearch}
                   onChange={(e) => setMatchSearch(e.target.value)}
-                  placeholder="Search knockout match ID or club..."
+                  placeholder="Search knockout match ID, club, or player..."
                   className="w-full h-11 pl-10 pr-4 rounded-2xl nm-input text-xs font-semibold"
                 />
               </div>
             </div>
 
-            {/* Stage Heading */}
+            {/* Knockout Matches Section Header */}
             <div className="flex flex-wrap items-center justify-between gap-2 px-1">
               <div>
-                <h2 className="text-xl font-black tracking-tight text-slate-900 dark:text-white">
-                  {bracketStage === 'QTR'
-                    ? 'Quarter-Finals Bracket'
-                    : bracketStage === 'SEMI'
-                    ? 'Semi-Finals Bracket'
-                    : bracketStage === 'FINAL'
-                    ? 'Grand Final & 3rd Place Bronze'
-                    : `${bracketStage} Knockout`}
-                </h2>
+                <h3 className="text-base sm:text-lg font-black tracking-tight text-slate-900 dark:text-white">
+                  Knockout Tie Matches ({bracketStageMatches.length})
+                </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Aggregate score across {matchesPerTie} player matches decides who advances
+                  Matches appear automatically when two rival clubs are placed in a bracket pairing ({matchesPerTie} player matches). Higher earned points advances (goals break ties).
                 </p>
               </div>
               {knockoutReferee && (
@@ -1430,109 +1362,26 @@ export function TournamentHubModal() {
               )}
             </div>
 
-            {/* FINAL & 3RD PLACE VIEW */}
-            {bracketStage === 'FINAL' ? (
-              <div className="space-y-6">
-                {selectedTournament.championName && (
-                  <div className="rounded-[26px] p-6 bg-amber-50 dark:bg-amber-500/15 border border-amber-300 dark:border-amber-400/40 text-center space-y-1.5">
-                    <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
-                      <Trophy className="w-4 h-4 text-amber-500" />
-                      Tournament Champion
-                    </div>
-                    <div className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 dark:text-white">
-                      {selectedTournament.championName}
-                    </div>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                  <div className="space-y-3">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300 px-1">
-                      Grand Final
-                    </h3>
-                    {finalMatch ? (
-                      renderBracketVisualCard(finalMatch, 1)
-                    ) : (
-                      <div className="nm-flat rounded-[22px] p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                        Grand Final bracket not seeded yet. Advance from Semi-Finals in the Manage tab.
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="space-y-3">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-300 px-1">
-                      3rd Place Bronze Medal Battle
-                    </h3>
-                    {thirdPlaceMatch ? (
-                      renderBracketVisualCard(thirdPlaceMatch, 2)
-                    ) : (
-                      <div className="nm-flat rounded-[22px] p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                        3rd Place playoff will unlock automatically after Semi-Finals complete.
-                      </div>
-                    )}
-                  </div>
+            {/* Auto-Created Playable Knockout Match Cards */}
+            {bracketStageMatches.length === 0 ? (
+              <div className="nm-flat rounded-[26px] p-10 text-center space-y-2.5">
+                <div className="w-12 h-12 rounded-2xl nm-inset mx-auto flex items-center justify-center text-indigo-600 dark:text-[#ff7a45]">
+                  <GitBranch className="w-5 h-5" />
                 </div>
+                <div className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                  No rival knockout pairings ready yet
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                  {isHost
+                    ? 'Click any two rival club boxes in the Knockout Bracket Tree above to auto-create their playable Club-vs-Club match right here, or run Auto-Progression in Manage.'
+                    : 'Once two rival clubs are placed into any Quarter-Final, Semi-Final, or Final bracket slot above, their match will appear here.'}
+                </p>
               </div>
             ) : (
-              /* LEFT & RIGHT BRACKET 2-COLUMN GRID */
-              (() => {
-                const half = Math.ceil(bracketStageMatches.length / 2);
-                const leftMatches = bracketStageMatches.slice(0, half);
-                const rightMatches = bracketStageMatches.slice(half);
-
-                if (bracketStageMatches.length === 0) {
-                  return (
-                    <div className="nm-flat rounded-[26px] p-10 text-center space-y-3">
-                      <div className="w-12 h-12 rounded-2xl nm-inset mx-auto flex items-center justify-center text-indigo-600 dark:text-[#ff7a45]">
-                        <GitBranch className="w-5 h-5" />
-                      </div>
-                      <div className="text-base font-bold text-slate-900 dark:text-white">
-                        Knockout bracket not seeded yet
-                      </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                        Complete the Group Stage matches and run Auto-Progression in Manage to seed
-                        the Top 2 clubs from Groups A–D.
-                      </p>
-                      {isHost && (
-                        <div className="pt-1">
-                          <Button size="sm" variant="primary" onClick={() => setTab('manage')}>
-                            Open Manage Terminal
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                }
-
-                return (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                    <div className="space-y-3.5">
-                      <div className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 px-1">
-                        Left Bracket
-                      </div>
-                      {leftMatches.map((m, i) => renderBracketVisualCard(m, i + 1))}
-                    </div>
-                    <div className="space-y-3.5">
-                      <div className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 px-1">
-                        Right Bracket
-                      </div>
-                      {rightMatches.map((m, i) => renderBracketVisualCard(m, half + i + 1))}
-                    </div>
-                  </div>
-                );
-              })()
-            )}
-
-            {/* Full Expandable Knockout 2-Leg Fixtures */}
-            {bracketStageMatches.length > 0 && (
-              <div className="space-y-3.5 pt-4 border-t border-slate-200/80 dark:border-white/10">
-                <h3 className="text-base font-black tracking-tight text-slate-900 dark:text-white px-1">
-                  Knockout 2-Leg Fixtures ({bracketStageMatches.length})
-                </h3>
-                <div className="space-y-4">
-                  {bracketStageMatches.map((m) => (
+              <div className="space-y-4">
+                {bracketStageMatches.map((m) => (
+                  <div key={m.id} id={`ko-match-${m.id}`}>
                     <ClubTieMatchCard
-                      key={m.id}
                       match={m}
                       resultUploadAuthority={selectedTournament.resultUploadAuthority}
                       currentUid={authUser?.uid}
@@ -1541,12 +1390,13 @@ export function TournamentHubModal() {
                       onReportLeg={reportPlayerLeg}
                       onConfirmOrDisputeLeg={confirmOrDisputePlayerLeg}
                       onResolveLegAsAdmin={resolvePlayerLegAsAdmin}
+                      onSavePlayerPairings={saveMatchPlayerPairings}
                       onOpenAggregateModal={(target, mode) =>
                         setReportTarget({ match: target, mode })
                       }
                     />
-                  ))}
-                </div>
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -1662,14 +1512,41 @@ export function TournamentHubModal() {
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
                   {rankedVisibleClubs.map((club, rankIdx) => {
                     const preset = getClubPreset(club.clubId);
                     const rank = rankIdx + 1;
                     const isOpen = expandedClubId === club.clubId || rankedVisibleClubs.length <= 4;
 
+                    const clubTotals = club.unifiedPlayers.reduce(
+                      (acc, p) => ({
+                        played: acc.played + p.played,
+                        won: acc.won + p.won,
+                        drawn: acc.drawn + p.drawn,
+                        lost: acc.lost + p.lost,
+                        gf: acc.gf + p.gf,
+                        points: acc.points + p.points,
+                      }),
+                      { played: 0, won: 0, drawn: 0, lost: 0, gf: 0, points: 0 }
+                    );
+
                     return (
-                      <div key={club.clubId} className="nm-flat rounded-[24px] p-5 space-y-3.5">
+                      <div
+                        key={club.clubId}
+                        className="nm-flat rounded-[24px] overflow-hidden transition-shadow duration-200"
+                      >
+                        {/* Club Color Top Accent Hairline when expanded */}
+                        {isOpen && (
+                          <div
+                            className="h-[3px] w-full opacity-90"
+                            style={{
+                              background: `linear-gradient(90deg, ${preset.accentColor}, ${preset.accentColor}40 70%, transparent)`,
+                            }}
+                            aria-hidden="true"
+                          />
+                        )}
+
+                        {/* Club Accordion Header */}
                         <button
                           type="button"
                           onClick={() =>
@@ -1677,15 +1554,15 @@ export function TournamentHubModal() {
                               prev === club.clubId ? null : club.clubId
                             )
                           }
-                          className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+                          className="w-full px-4 sm:px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-slate-900/[0.02] dark:hover:bg-white/[0.02] transition-colors"
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <span
                               className={`w-7 h-7 rounded-xl font-mono text-xs font-black tabular-nums flex items-center justify-center shrink-0 ${
                                 rank === 1
-                                  ? 'bg-amber-400/20 text-amber-600 dark:text-amber-300 border border-amber-400/40'
+                                  ? 'bg-amber-400/20 text-amber-700 dark:text-amber-300 ring-1 ring-amber-400/50'
                                   : rank <= 3
-                                  ? 'bg-indigo-500/15 text-indigo-600 dark:bg-[#ff7a45]/15 dark:text-[#ff7a45]'
+                                  ? 'bg-indigo-500/12 text-indigo-600 dark:bg-[#ff7a45]/15 dark:text-[#ff7a45]'
                                   : 'bg-slate-200/70 dark:bg-white/[0.06] text-slate-500 dark:text-slate-400'
                               }`}
                             >
@@ -1698,11 +1575,13 @@ export function TournamentHubModal() {
                               size="sm"
                             />
                             <div className="min-w-0">
-                              <div className="text-sm font-black text-slate-900 dark:text-white truncate">
+                              <div className="text-sm font-black tracking-tight text-slate-900 dark:text-white truncate">
                                 {club.clubName}
                               </div>
-                              <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                                <span className="font-mono">OVR {club.ovr}</span>
+                              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                <span className="font-mono font-semibold tabular-nums">
+                                  OVR {club.ovr}
+                                </span>
                                 {club.groupName && (
                                   <>
                                     <span aria-hidden="true">·</span>
@@ -1711,71 +1590,154 @@ export function TournamentHubModal() {
                                     </span>
                                   </>
                                 )}
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums">
+                                  {club.unifiedPlayers.length} Players
+                                </span>
                               </div>
                             </div>
                           </div>
-                          <div className="flex items-center gap-2.5 shrink-0">
-                            <div className="text-right">
-                              <div className="text-sm font-mono font-black tabular-nums text-indigo-600 dark:text-[#ff7a45]">
+
+                          <div className="flex items-center gap-3 shrink-0">
+                            <div className="text-right tabular-nums">
+                              <div className="text-base font-mono font-black leading-none text-indigo-600 dark:text-[#ff7a45]">
                                 {club.totalClubPlayerPts}
                               </div>
-                              <div className="text-[10px] font-semibold text-slate-400">
-                                Player Pts
+                              <div className="text-[10px] font-mono font-bold text-slate-400 dark:text-slate-500 mt-0.5">
+                                PTS · {clubTotals.gf} G
                               </div>
                             </div>
-                            {isOpen ? (
-                              <ChevronUp className="w-4 h-4 text-slate-400" />
-                            ) : (
-                              <ChevronDown className="w-4 h-4 text-slate-400" />
-                            )}
+                            <ChevronDown
+                              className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${
+                                isOpen ? 'rotate-180 text-indigo-600 dark:text-[#ff7a45]' : ''
+                              }`}
+                            />
                           </div>
                         </button>
 
+                        {/* Expanded Club Squad Points Table */}
                         {isOpen && (
-                          <div className="pt-3 border-t border-slate-200/80 dark:border-white/10 space-y-1.5">
-                            <div className="grid grid-cols-[1fr_auto_auto_auto] gap-2 px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                              <span>Player</span>
-                              <span className="text-center w-16">P (W-D-L)</span>
-                              <span className="text-center w-11">Goals</span>
-                              <span className="text-right w-10">PTS</span>
-                            </div>
-
-                            {club.unifiedPlayers.map((p, pIdx) => (
-                              <div
-                                key={p.id}
-                                className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-2 px-3 py-2.5 rounded-xl nm-inset text-xs tabular-nums"
-                              >
-                                <div className="min-w-0 flex items-center gap-2">
-                                  <span className="font-mono text-[10px] font-black text-slate-400 w-4 shrink-0">
-                                    {pIdx + 1}.
-                                  </span>
-                                  <div className="min-w-0">
-                                    <div className="font-bold text-slate-900 dark:text-white truncate">
-                                      {p.name}
-                                    </div>
-                                    {p.ovr !== null && (
-                                      <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
-                                        OVR {p.ovr}
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                                <span className="text-[11px] font-mono text-slate-600 dark:text-slate-300 text-center w-16">
-                                  {p.played} ({p.won}-{p.drawn}-{p.lost})
-                                </span>
-                                <span className="text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-200 text-center w-11">
-                                  {p.gf}:{p.ga}
-                                </span>
-                                <span className="font-mono text-sm font-black text-indigo-600 dark:text-[#ff7a45] text-right w-10">
-                                  {p.points}
-                                </span>
-                              </div>
-                            ))}
-
-                            {club.unifiedPlayers.length === 0 && (
-                              <div className="text-xs text-slate-500 dark:text-slate-400 px-2 py-2">
+                          <div className="border-t border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-slate-950/45">
+                            {club.unifiedPlayers.length === 0 ? (
+                              <div className="text-xs text-slate-500 dark:text-slate-400 px-5 py-6 text-center">
                                 No squad players registered in this club yet.
                               </div>
+                            ) : (
+                              <>
+                                {/* Crisp Tabular Column Header */}
+                                <div className="grid grid-cols-[18px_minmax(0,1fr)_22px_20px_20px_20px_26px_30px] gap-x-1 sm:grid-cols-[22px_minmax(0,1fr)_26px_24px_24px_24px_30px_34px] sm:gap-x-1.5 items-center px-3 sm:px-4 py-2 text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 border-b border-slate-200/75 dark:border-white/[0.08] bg-slate-100/70 dark:bg-white/[0.025]">
+                                  <span>#</span>
+                                  <span>Player</span>
+                                  <span className="text-center" title="Played">
+                                    P
+                                  </span>
+                                  <span className="text-center" title="Won">
+                                    W
+                                  </span>
+                                  <span className="text-center" title="Drawn">
+                                    D
+                                  </span>
+                                  <span className="text-center" title="Lost">
+                                    L
+                                  </span>
+                                  <span className="text-center" title="Goals">
+                                    G
+                                  </span>
+                                  <span
+                                    className="text-right text-slate-700 dark:text-slate-200"
+                                    title="Points"
+                                  >
+                                    PTS
+                                  </span>
+                                </div>
+
+                                {/* Unified Clean Rows with Hairline Dividers */}
+                                <div className="divide-y divide-slate-200/65 dark:divide-white/[0.06] tabular-nums">
+                                  {club.unifiedPlayers.map((p, pIdx) => {
+                                    const isTopPlayer = pIdx === 0 && p.points > 0;
+                                    return (
+                                      <div
+                                        key={p.id}
+                                        className={`grid grid-cols-[18px_minmax(0,1fr)_22px_20px_20px_20px_26px_30px] gap-x-1 sm:grid-cols-[22px_minmax(0,1fr)_26px_24px_24px_24px_30px_34px] sm:gap-x-1.5 items-center px-3 sm:px-4 py-2.5 text-xs transition-colors ${
+                                          isTopPlayer
+                                            ? 'bg-amber-50/60 dark:bg-amber-500/[0.06]'
+                                            : 'hover:bg-white/80 dark:hover:bg-white/[0.03]'
+                                        }`}
+                                      >
+                                        <span
+                                          className={`font-mono text-[10.5px] font-black ${
+                                            isTopPlayer
+                                              ? 'text-amber-600 dark:text-amber-400'
+                                              : 'text-slate-400 dark:text-slate-500'
+                                          }`}
+                                        >
+                                          {pIdx + 1}
+                                        </span>
+
+                                        <div className="min-w-0 flex items-center gap-2">
+                                          <PlayerTableAvatar
+                                            name={p.name}
+                                            photoUrl={playerPhotoLookup(p.id, p.name)}
+                                            accentColor={preset.accentColor}
+                                            rank={isTopPlayer ? 1 : undefined}
+                                          />
+                                          <div className="min-w-0">
+                                            <div className="text-[11.5px] sm:text-xs font-bold text-slate-900 dark:text-white truncate leading-tight">
+                                              {p.name}
+                                            </div>
+                                            {p.ovr !== null && (
+                                              <div className="text-[9.5px] font-mono text-slate-400 dark:text-slate-500 leading-tight mt-0.5">
+                                                OVR {p.ovr}
+                                              </div>
+                                            )}
+                                          </div>
+                                        </div>
+
+                                        <span className="text-center font-mono text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                          {p.played}
+                                        </span>
+                                        <span className="text-center font-mono text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                                          {p.won}
+                                        </span>
+                                        <span className="text-center font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                          {p.drawn}
+                                        </span>
+                                        <span className="text-center font-mono text-[11px] font-bold text-rose-500 dark:text-rose-400">
+                                          {p.lost}
+                                        </span>
+                                        <span className="text-center font-mono text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                                          {p.gf}
+                                        </span>
+                                        <span className="text-right font-mono text-[13px] font-black text-indigo-600 dark:text-[#ff7a45]">
+                                          {p.points}
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+
+                                {/* Squad Totals Summary Footer */}
+                                <div className="grid grid-cols-[18px_minmax(0,1fr)_22px_20px_20px_20px_26px_30px] gap-x-1 sm:grid-cols-[22px_minmax(0,1fr)_26px_24px_24px_24px_30px_34px] sm:gap-x-1.5 items-center px-3 sm:px-4 py-2 text-[10.5px] font-mono font-black tabular-nums border-t border-slate-200/80 dark:border-white/10 bg-slate-100/80 dark:bg-white/[0.03] text-slate-600 dark:text-slate-300">
+                                  <span />
+                                  <span className="font-sans text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                    Squad Total
+                                  </span>
+                                  <span className="text-center">{clubTotals.played}</span>
+                                  <span className="text-center text-emerald-600 dark:text-emerald-400">
+                                    {clubTotals.won}
+                                  </span>
+                                  <span className="text-center">{clubTotals.drawn}</span>
+                                  <span className="text-center text-rose-500 dark:text-rose-400">
+                                    {clubTotals.lost}
+                                  </span>
+                                  <span className="text-center text-slate-900 dark:text-white">
+                                    {clubTotals.gf}
+                                  </span>
+                                  <span className="text-right text-indigo-600 dark:text-[#ff7a45]">
+                                    {clubTotals.points}
+                                  </span>
+                                </div>
+                              </>
                             )}
                           </div>
                         )}
@@ -1794,82 +1756,109 @@ export function TournamentHubModal() {
                 ) : (
                   <div className="px-2.5 sm:px-4 pt-3 pb-3.5 space-y-1.5">
                     {/* Column Header Row — Fits 100% on Mobile without Horizontal Scroll */}
-                    <div className="grid grid-cols-[20px_minmax(0,1fr)_18px_18px_18px_18px_26px_26px] gap-x-1 sm:grid-cols-[26px_minmax(0,1fr)_28px_28px_28px_28px_32px_36px_34px] sm:gap-x-1.5 md:grid-cols-[32px_minmax(0,1.2fr)_minmax(0,1fr)_32px_32px_32px_32px_36px_40px_42px] md:gap-x-2 items-center px-2 sm:px-3 py-1.5 text-[9.5px] sm:text-[10.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 border-b border-slate-200/80 dark:border-white/10">
+                    <div className="grid grid-cols-[20px_minmax(0,1fr)_20px_20px_20px_20px_26px_28px] gap-x-1 sm:grid-cols-[26px_minmax(0,1fr)_30px_30px_30px_30px_36px_38px] sm:gap-x-1.5 md:grid-cols-[32px_minmax(0,1.25fr)_minmax(0,0.95fr)_34px_34px_34px_34px_40px_44px] md:gap-x-2 items-center px-2 sm:px-3 py-1.5 text-[9.5px] sm:text-[10.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 border-b border-slate-200/80 dark:border-white/10">
                       <span>#</span>
                       <span>Player</span>
                       <span className="hidden md:block">Club</span>
-                      <span className="text-center">P</span>
-                      <span className="text-center">W</span>
-                      <span className="text-center">D</span>
-                      <span className="text-center">L</span>
-                      <span className="hidden sm:block text-center">GF</span>
-                      <span className="text-center">GD</span>
-                      <span className="text-right text-slate-700 dark:text-slate-200">PTS</span>
+                      <span className="text-center" title="Matches Played">
+                        P
+                      </span>
+                      <span className="text-center" title="Matches Won">
+                        W
+                      </span>
+                      <span className="text-center" title="Matches Drawn">
+                        D
+                      </span>
+                      <span className="text-center" title="Matches Lost">
+                        L
+                      </span>
+                      <span className="text-center" title="Total Goals Scored (no deductions)">
+                        G
+                      </span>
+                      <span className="text-right text-slate-700 dark:text-slate-200" title="Points Earned">
+                        PTS
+                      </span>
                     </div>
 
                     {/* Player Rows */}
                     <div className="divide-y divide-slate-200/60 dark:divide-white/[0.06] tabular-nums">
-                      {playerStandings.map((ps, idx) => (
-                        <div
-                          key={ps.playerId}
-                          className="grid grid-cols-[20px_minmax(0,1fr)_18px_18px_18px_18px_26px_26px] gap-x-1 sm:grid-cols-[26px_minmax(0,1fr)_28px_28px_28px_28px_32px_36px_34px] sm:gap-x-1.5 md:grid-cols-[32px_minmax(0,1.2fr)_minmax(0,1fr)_32px_32px_32px_32px_36px_40px_42px] md:gap-x-2 items-center px-2 sm:px-3 py-2 sm:py-2.5 hover:bg-slate-200/40 dark:hover:bg-white/[0.03] transition-colors rounded-xl"
-                        >
-                          <span
-                            className={`font-mono text-[10.5px] sm:text-xs font-black ${
-                              idx === 0
-                                ? 'text-amber-600 dark:text-amber-300'
-                                : idx < 3
-                                ? 'text-indigo-600 dark:text-[#ff7a45]'
-                                : 'text-slate-400 dark:text-slate-500'
-                            }`}
+                      {playerStandings.map((ps, idx) => {
+                        const clubPreset = getClubPreset(ps.clubId);
+                        const avatarUrl = playerPhotoLookup(ps.playerId, ps.playerName);
+                        return (
+                          <div
+                            key={ps.playerId}
+                            className="grid grid-cols-[20px_minmax(0,1fr)_20px_20px_20px_20px_26px_28px] gap-x-1 sm:grid-cols-[26px_minmax(0,1fr)_30px_30px_30px_30px_36px_38px] sm:gap-x-1.5 md:grid-cols-[32px_minmax(0,1.25fr)_minmax(0,0.95fr)_34px_34px_34px_34px_40px_44px] md:gap-x-2 items-center px-2 sm:px-3 py-2 sm:py-2.5 hover:bg-slate-200/40 dark:hover:bg-white/[0.03] transition-colors rounded-xl"
                           >
-                            {String(idx + 1).padStart(2, '0')}
-                          </span>
+                            <span
+                              className={`font-mono text-[10.5px] sm:text-xs font-black ${
+                                idx === 0
+                                  ? 'text-amber-600 dark:text-amber-300'
+                                  : idx < 3
+                                  ? 'text-indigo-600 dark:text-[#ff7a45]'
+                                  : 'text-slate-400 dark:text-slate-500'
+                              }`}
+                            >
+                              {String(idx + 1).padStart(2, '0')}
+                            </span>
 
-                          <div className="min-w-0">
-                            <div className="text-[11px] sm:text-xs font-bold text-slate-900 dark:text-white truncate leading-tight">
-                              {ps.playerName}
+                            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                              <PlayerTableAvatar
+                                name={ps.playerName}
+                                photoUrl={avatarUrl}
+                                accentColor={clubPreset.accentColor}
+                                rank={idx + 1}
+                              />
+                              <div className="min-w-0">
+                                <div className="text-[11px] sm:text-xs font-bold text-slate-900 dark:text-white truncate leading-tight">
+                                  {ps.playerName}
+                                </div>
+                                <div className="md:hidden text-[9.5px] font-medium text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
+                                  {ps.clubName}
+                                </div>
+                              </div>
                             </div>
-                            <div className="md:hidden text-[9.5px] font-medium text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
-                              {ps.clubName}
+
+                            <div className="hidden md:flex items-center gap-2 min-w-0">
+                              <ClubCrest
+                                clubId={ps.clubId}
+                                shortCode={clubPreset.shortCode}
+                                accentColor={clubPreset.accentColor}
+                                size="sm"
+                                className="!w-5 !h-5 !p-0.5 !rounded-md"
+                              />
+                              <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 truncate">
+                                {ps.clubName}
+                              </span>
                             </div>
+
+                            <span className="text-center font-mono text-[10.5px] sm:text-xs font-semibold text-slate-600 dark:text-slate-300">
+                              {ps.played}
+                            </span>
+                            <span className="text-center font-mono text-[10.5px] sm:text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                              {ps.won}
+                            </span>
+                            <span className="text-center font-mono text-[10.5px] sm:text-xs text-slate-500 dark:text-slate-400">
+                              {ps.drawn}
+                            </span>
+                            <span className="text-center font-mono text-[10.5px] sm:text-xs font-bold text-rose-600 dark:text-rose-400">
+                              {ps.lost}
+                            </span>
+                            <span className="text-center font-mono text-[10.5px] sm:text-xs font-bold text-slate-800 dark:text-slate-100">
+                              {ps.gf}
+                            </span>
+                            <span className="text-right font-mono text-xs sm:text-sm font-black text-indigo-600 dark:text-[#ff7a45]">
+                              {ps.points}
+                            </span>
                           </div>
+                        );
+                      })}
+                    </div>
 
-                          <span className="hidden md:block text-xs font-semibold text-slate-600 dark:text-slate-300 truncate">
-                            {ps.clubName}
-                          </span>
-
-                          <span className="text-center font-mono text-[10.5px] sm:text-xs text-slate-600 dark:text-slate-300">
-                            {ps.played}
-                          </span>
-                          <span className="text-center font-mono text-[10.5px] sm:text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                            {ps.won}
-                          </span>
-                          <span className="text-center font-mono text-[10.5px] sm:text-xs text-slate-500 dark:text-slate-400">
-                            {ps.drawn}
-                          </span>
-                          <span className="text-center font-mono text-[10.5px] sm:text-xs font-bold text-rose-600 dark:text-rose-400">
-                            {ps.lost}
-                          </span>
-                          <span className="hidden sm:block text-center font-mono text-xs font-semibold text-slate-700 dark:text-slate-200">
-                            {ps.gf}
-                          </span>
-                          <span
-                            className={`text-center font-mono text-[10.5px] sm:text-xs font-semibold ${
-                              ps.gd > 0
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : ps.gd < 0
-                                ? 'text-rose-600 dark:text-rose-400'
-                                : 'text-slate-500 dark:text-slate-400'
-                            }`}
-                          >
-                            {ps.gd > 0 ? `+${ps.gd}` : ps.gd}
-                          </span>
-                          <span className="text-right font-mono text-xs sm:text-sm font-black text-indigo-600 dark:text-[#ff7a45]">
-                            {ps.points}
-                          </span>
-                        </div>
-                      ))}
+                    {/* Table Scoring Legend */}
+                    <div className="pt-2 px-2 flex flex-wrap items-center justify-between gap-2 text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 border-t border-slate-200/70 dark:border-white/10">
+                      <span>P: Played · W: Won · D: Drawn · L: Lost · G: Total Goals (No Minus)</span>
+                      <span className="font-mono">Win: 3 pts · Draw: 1 pt · Loss: 0 pts</span>
                     </div>
                   </div>
                 )}

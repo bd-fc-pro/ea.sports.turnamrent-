@@ -67,6 +67,7 @@ import {
   fetchUserTournamentMatches,
   generateGroupStageFixtures,
   generateKnockoutBracketMatches,
+  getClubTieWinnerSide,
   launchFreshDemoTournament,
   loadSandboxStore,
   markNotificationAsRead,
@@ -83,9 +84,13 @@ import {
   subscribeGlobalAnnouncements,
   subscribeUserNotifications,
   TournamentSettingsPatch,
+  updateMatchPlayerPairings,
   updatePlayerLegResult,
   updateRegistrationDecision,
   updateTournamentSettings,
+  upsertKnockoutSlotClub,
+  type KnockoutSlotClubChoice,
+  type PlayerLegPairingUpdate,
 } from '../services/tournamentService';
 import { getDemoRosterForClub } from '../data/demoTournamentSeed';
 import { db as primaryDb } from '../lib/firebase';
@@ -178,6 +183,17 @@ interface TournamentContextValue {
     side: 'home' | 'away',
     reg: TournamentRegistrationRecord
   ) => Promise<void>;
+  assignKnockoutBracketSlot: (
+    tournament: TournamentRecord,
+    stage: 'QTR' | 'SEMI' | 'FINAL' | '3RD_PLACE',
+    matchIndex: number,
+    side: 'home' | 'away',
+    clubChoice: KnockoutSlotClubChoice | null
+  ) => Promise<boolean>;
+  saveMatchPlayerPairings: (
+    match: TournamentMatchRecord,
+    legUpdates: PlayerLegPairingUpdate[]
+  ) => Promise<boolean>;
   reportPlayerLeg: (
     match: TournamentMatchRecord,
     legId: string,
@@ -1079,10 +1095,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
 
       const rankedClubIds: string[] = [];
       if (finalMatch) {
-        const winnerIsHome =
-          finalMatch.winnerUid && finalMatch.winnerUid === finalMatch.homeUid
-            ? true
-            : (finalMatch.homeScore || 0) >= (finalMatch.awayScore || 0);
+        const winnerIsHome = getClubTieWinnerSide(finalMatch) !== 'away';
         const champClubId = winnerIsHome ? finalMatch.homeClubId : finalMatch.awayClubId;
         const runnerClubId = winnerIsHome ? finalMatch.awayClubId : finalMatch.homeClubId;
         if (champClubId) rankedClubIds.push(champClubId);
@@ -1093,10 +1106,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       }
 
       if (bronzeMatch) {
-        const thirdIsHome =
-          bronzeMatch.winnerUid && bronzeMatch.winnerUid === bronzeMatch.homeUid
-            ? true
-            : (bronzeMatch.homeScore || 0) >= (bronzeMatch.awayScore || 0);
+        const thirdIsHome = getClubTieWinnerSide(bronzeMatch) !== 'away';
         const thirdClubId = thirdIsHome ? bronzeMatch.homeClubId : bronzeMatch.awayClubId;
         if (thirdClubId) rankedClubIds.push(thirdClubId);
       }
@@ -1223,6 +1233,96 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       }
     },
     [leagueState.players, openTournamentHub, pushToast, refreshAllDetails]
+  );
+
+  const assignKnockoutBracketSlot = useCallback(
+    async (
+      tournament: TournamentRecord,
+      stage: 'QTR' | 'SEMI' | 'FINAL' | '3RD_PLACE',
+      matchIndex: number,
+      side: 'home' | 'away',
+      clubChoice: KnockoutSlotClubChoice | null
+    ): Promise<boolean> => {
+      const canManage = Boolean(
+        isPrivilegedAdmin ||
+          tournament.isSandbox ||
+          (authUser &&
+            (tournament.creatorUid === authUser.uid ||
+              tournament.tournamentAdminUids?.includes(authUser.uid)))
+      );
+      if (!canManage) {
+        pushToast('error', 'Only Admin, Master Admin, or the Tournament Host can edit bracket slots.');
+        return false;
+      }
+      try {
+        const result = await upsertKnockoutSlotClub(
+          primaryDb,
+          tournament,
+          selectedMatches,
+          stage,
+          matchIndex,
+          side,
+          clubChoice,
+          leagueState.players
+        );
+        if (tournament.isSandbox) setSandboxStoreTick((n) => n + 1);
+        await openTournamentHub(tournament.id);
+        await refreshAllDetails();
+        if (!clubChoice) {
+          pushToast('info', 'Bracket slot cleared.');
+        } else if (result?.homeClubId && result?.awayClubId) {
+          pushToast(
+            'success',
+            `${result.homeName} vs ${result.awayName} match created below with ${result.playerLegs?.length || 0} player legs!`
+          );
+        } else {
+          pushToast('success', `Placed ${clubChoice.name} in ${stage} bracket slot.`);
+        }
+        return true;
+      } catch (err) {
+        console.error(err);
+        pushToast(
+          'error',
+          err instanceof Error ? err.message : 'Could not update knockout bracket slot.'
+        );
+        return false;
+      }
+    },
+    [
+      authUser,
+      isPrivilegedAdmin,
+      leagueState.players,
+      openTournamentHub,
+      pushToast,
+      refreshAllDetails,
+      selectedMatches,
+    ]
+  );
+
+  const saveMatchPlayerPairings = useCallback(
+    async (
+      match: TournamentMatchRecord,
+      legUpdates: PlayerLegPairingUpdate[]
+    ): Promise<boolean> => {
+      if (legUpdates.length === 0) return true;
+      try {
+        const updated = await updateMatchPlayerPairings(primaryDb, match, legUpdates);
+        if (match.isSandbox) setSandboxStoreTick((n) => n + 1);
+        setSelectedMatches((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+        setAllMatchesIndex((prev) =>
+          prev.map((m) =>
+            m.id === updated.id && m.tournamentId === updated.tournamentId ? updated : m
+          )
+        );
+        pushToast('success', 'Match player pairings saved!');
+        return true;
+      } catch (err) {
+        console.error(err);
+        pushToast('error', 'Could not save match player pairings.');
+        return false;
+      }
+    },
+    [pushToast]
   );
 
   const reportPlayerLeg = useCallback(
@@ -2229,6 +2329,8 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       autoProgressStage,
       startKnockoutStage,
       assignPlayerToBracketSlot,
+      assignKnockoutBracketSlot,
+      saveMatchPlayerPairings,
       reportPlayerLeg,
       confirmOrDisputePlayerLeg,
       resolvePlayerLegAsAdmin,
@@ -2307,6 +2409,8 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       autoProgressStage,
       startKnockoutStage,
       assignPlayerToBracketSlot,
+      assignKnockoutBracketSlot,
+      saveMatchPlayerPairings,
       reportPlayerLeg,
       confirmOrDisputePlayerLeg,
       resolvePlayerLegAsAdmin,

@@ -168,6 +168,22 @@ service cloud.firestore {
         t.groupReferees[slot].uid == request.auth.uid;
     }
 
+    function isClubOfficialForClub(clubId) {
+      return isSignedIn() &&
+        clubId is string &&
+        isValidShortId(clubId) &&
+        (
+          (hasUserProfile() &&
+            userProfileData().role in ['CLUB_MANAGER', 'CAPTAIN'] &&
+            'assignedClubId' in userProfileData() &&
+            userProfileData().assignedClubId == clubId) ||
+          (exists(/databases/$(database)/documents/leagues/bd-fc-pro-global/clubs/$(clubId)) && (
+            get(/databases/$(database)/documents/leagues/bd-fc-pro-global/clubs/$(clubId)).data.ownerUid == request.auth.uid ||
+            get(/databases/$(database)/documents/leagues/bd-fc-pro-global/clubs/$(clubId)).data.captainUid == request.auth.uid
+          ))
+        );
+    }
+
     function isPublicTournament(tournamentId) {
       return tournamentData(tournamentId).entryType == 'public';
     }
@@ -1433,9 +1449,21 @@ service cloud.firestore {
             ((isReferee() || isGroupRefereeForMatch(tournamentId, existing())) &&
               existing().status != 'completed' &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'homeScore', 'awayScore', 'homeLegWins', 'awayLegWins', 'playerLegs',
+                'homeScore', 'awayScore', 'homeLegWins', 'awayLegWins', 'playerLegs', 'participantUids',
                 'penaltyWinnerUid', 'winnerUid', 'status', 'reportedByUid', 'disputeReason', 'proofSummary', 'updatedAt'
               ])) ||
+            (
+              existing().status != 'completed' &&
+              (
+                existing().homeUid == request.auth.uid ||
+                existing().awayUid == request.auth.uid ||
+                ('homeClubId' in existing() && isClubOfficialForClub(existing().homeClubId)) ||
+                ('awayClubId' in existing() && isClubOfficialForClub(existing().awayClubId))
+              ) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'playerLegs', 'participantUids', 'updatedAt'
+              ])
+            ) ||
             (
               existing().status != 'completed' &&
               (!('resultUploadAuthority' in tournamentData(tournamentId)) ||

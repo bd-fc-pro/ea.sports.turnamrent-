@@ -991,19 +991,126 @@ export function buildPlayerLegsForClubTie(params: {
   };
 }
 
+export interface ClubTiePointsSummary {
+  homePoints: number;
+  awayPoints: number;
+  homeLegWins: number;
+  awayLegWins: number;
+  draws: number;
+  completedLegs: number;
+  hasLegData: boolean;
+}
+
+export function computeClubTiePoints(
+  match: Pick<TournamentMatchRecord, 'playerLegs' | 'homeScore' | 'awayScore' | 'status'>
+): ClubTiePointsSummary {
+  const legs = match.playerLegs || [];
+  let homePoints = 0;
+  let awayPoints = 0;
+  let homeLegWins = 0;
+  let awayLegWins = 0;
+  let draws = 0;
+  let completedLegs = 0;
+
+  legs.forEach((leg) => {
+    if (leg.status !== 'completed') return;
+    completedLegs += 1;
+    const hs = Math.max(0, Math.min(30, leg.homeScore ?? 0));
+    const as = Math.max(0, Math.min(30, leg.awayScore ?? 0));
+    if (hs > as) {
+      homePoints += 3;
+      homeLegWins += 1;
+    } else if (as > hs) {
+      awayPoints += 3;
+      awayLegWins += 1;
+    } else {
+      homePoints += 1;
+      awayPoints += 1;
+      draws += 1;
+    }
+  });
+
+  if (
+    legs.length === 0 &&
+    match.status === 'completed' &&
+    match.homeScore != null &&
+    match.awayScore != null
+  ) {
+    if (match.homeScore > match.awayScore) {
+      homePoints = 3;
+    } else if (match.awayScore > match.homeScore) {
+      awayPoints = 3;
+    } else {
+      homePoints = 1;
+      awayPoints = 1;
+    }
+  }
+
+  return {
+    homePoints,
+    awayPoints,
+    homeLegWins,
+    awayLegWins,
+    draws,
+    completedLegs,
+    hasLegData: legs.length > 0,
+  };
+}
+
+export function getClubTieWinnerSide(match: TournamentMatchRecord): 'home' | 'away' | null {
+  if (match.status !== 'completed') return null;
+  const pts = computeClubTiePoints(match);
+
+  // Primary decider when player legs exist: higher earned club points (3 pts win, 1 pt draw)
+  if (pts.hasLegData && pts.completedLegs > 0) {
+    if (pts.homePoints > pts.awayPoints) return 'home';
+    if (pts.awayPoints > pts.homePoints) return 'away';
+  }
+
+  // Tiebreaker 1 (or primary for direct aggregate matches): aggregate goals
+  const homeGoals = match.homeScore ?? 0;
+  const awayGoals = match.awayScore ?? 0;
+  if (homeGoals > awayGoals) return 'home';
+  if (awayGoals > homeGoals) return 'away';
+
+  // Tiebreaker 2 (Knockout only): leg wins, penalty shootout winner, or explicit winnerUid
+  if (match.stage !== 'GROUP') {
+    if (pts.homeLegWins > pts.awayLegWins) return 'home';
+    if (pts.awayLegWins > pts.homeLegWins) return 'away';
+    const homeKey = match.homeClubId || match.homeUid;
+    const awayKey = match.awayClubId || match.awayUid;
+    const deciderUid = match.penaltyWinnerUid || match.winnerUid;
+    if (deciderUid && (deciderUid === homeKey || deciderUid === match.homeUid)) return 'home';
+    if (deciderUid && (deciderUid === awayKey || deciderUid === match.awayUid)) return 'away';
+  }
+
+  return null;
+}
+
 export function resolveMatchWinnerUid(
   match: TournamentMatchRecord,
   homeScore: number,
   awayScore: number,
   penaltyWinnerUid?: string | null,
   homeLegWins?: number | null,
-  awayLegWins?: number | null
+  awayLegWins?: number | null,
+  homePoints?: number | null,
+  awayPoints?: number | null
 ): string | null {
   const homeKey = match.homeClubId || match.homeUid || null;
   const awayKey = match.awayClubId || match.awayUid || null;
+
+  // Primary decider when leg points are provided: higher earned points wins the club tie
+  if (typeof homePoints === 'number' && typeof awayPoints === 'number') {
+    if (homePoints > awayPoints) return homeKey;
+    if (awayPoints > homePoints) return awayKey;
+  }
+
+  // Tiebreaker 1 (or direct aggregate): higher goals
   if (homeScore > awayScore) return homeKey;
   if (awayScore > homeScore) return awayKey;
-  // Tiebreakers (leg wins / penalty winner) apply strictly to Knockout stages; Group ties draw cleanly.
+
+  // Tiebreaker 2 (strictly Knockout): leg wins or penalty winner
   if (match.stage !== 'GROUP') {
     if (typeof homeLegWins === 'number' && typeof awayLegWins === 'number') {
       if (homeLegWins > awayLegWins) return homeKey;
@@ -1026,6 +1133,8 @@ export function recalculateClubMatchFromLegs(
   let awayGoals = 0;
   let homeLegWins = 0;
   let awayLegWins = 0;
+  let homePoints = 0;
+  let awayPoints = 0;
   let completedCount = 0;
   let reportedCount = 0;
   let disputedCount = 0;
@@ -1039,8 +1148,16 @@ export function recalculateClubMatchFromLegs(
       const as = Math.max(0, Math.min(30, leg.awayScore ?? 0));
       homeGoals += hs;
       awayGoals += as;
-      if (hs > as) homeLegWins += 1;
-      else if (as > hs) awayLegWins += 1;
+      if (hs > as) {
+        homeLegWins += 1;
+        homePoints += 3;
+      } else if (as > hs) {
+        awayLegWins += 1;
+        awayPoints += 3;
+      } else {
+        homePoints += 1;
+        awayPoints += 1;
+      }
     }
   });
 
@@ -1065,7 +1182,9 @@ export function recalculateClubMatchFromLegs(
           awayGoals,
           penaltyWinnerUid ?? match.penaltyWinnerUid,
           homeLegWins,
-          awayLegWins
+          awayLegWins,
+          homePoints,
+          awayPoints
         )
       : null;
 
@@ -1638,25 +1757,9 @@ function getClubSideFromMatch(
   match: TournamentMatchRecord,
   side: 'winner' | 'loser'
 ): { uid: string | null; name: string; clubId: string | null; ovr: number | null } | null {
-  if (match.status !== 'completed') return null;
-  const homeKey = match.homeClubId || match.homeUid;
-  const awayKey = match.awayClubId || match.awayUid;
-  const isKnockout = match.stage !== 'GROUP';
-  const homeWon =
-    Boolean(match.winnerUid && (match.winnerUid === homeKey || match.winnerUid === match.homeUid)) ||
-    (match.homeScore ?? 0) > (match.awayScore ?? 0) ||
-    (isKnockout &&
-      (match.homeScore ?? 0) === (match.awayScore ?? 0) &&
-      (match.homeLegWins ?? 0) > (match.awayLegWins ?? 0));
-  const awayWon =
-    Boolean(match.winnerUid && (match.winnerUid === awayKey || match.winnerUid === match.awayUid)) ||
-    (match.awayScore ?? 0) > (match.homeScore ?? 0) ||
-    (isKnockout &&
-      (match.homeScore ?? 0) === (match.awayScore ?? 0) &&
-      (match.awayLegWins ?? 0) > (match.homeLegWins ?? 0));
-
-  if (!homeWon && !awayWon) return null;
-  const pickHome = side === 'winner' ? homeWon : !homeWon;
+  const winnerSide = getClubTieWinnerSide(match);
+  if (!winnerSide) return null;
+  const pickHome = side === 'winner' ? winnerSide === 'home' : winnerSide === 'away';
   return pickHome
     ? {
         uid: match.homeUid || null,
@@ -2086,6 +2189,308 @@ export async function assignKnockoutSlot(
     await updateDoc(doc(db, 'tournaments', tournament.id, 'tMatches', match.id), firestorePatch);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `tournaments/${tournament.id}/tMatches/${match.id}`);
+  }
+}
+
+export interface KnockoutSlotClubChoice {
+  clubId: string;
+  name: string;
+  uid?: string | null;
+  ovr?: number | null;
+}
+
+export async function upsertKnockoutSlotClub(
+  db: Firestore,
+  tournament: TournamentRecord,
+  existingMatches: TournamentMatchRecord[],
+  stage: 'QTR' | 'SEMI' | 'FINAL' | '3RD_PLACE',
+  matchIndex: number,
+  side: 'home' | 'away',
+  clubChoice: KnockoutSlotClubChoice | null,
+  allPlayers: Player[] = []
+): Promise<TournamentMatchRecord | null> {
+  const existing =
+    existingMatches.find((m) => m.stage === stage && m.matchIndex === matchIndex) || null;
+
+  if (!existing && !clubChoice) {
+    return null;
+  }
+
+  const fallbackLabel =
+    stage === 'QTR'
+      ? 'Open Slot'
+      : stage === 'SEMI'
+      ? `Winner QF #${matchIndex * 2 + (side === 'home' ? 1 : 2)}`
+      : stage === 'FINAL'
+      ? side === 'home'
+        ? 'Winner Semi #1'
+        : 'Winner Semi #2'
+      : side === 'home'
+      ? 'Loser Semi #1'
+      : 'Loser Semi #2';
+
+  const nextHomeClubId =
+    side === 'home' ? clubChoice?.clubId || null : existing?.homeClubId || null;
+  const nextHomeName =
+    side === 'home'
+      ? truncateString(clubChoice?.name || fallbackLabel, 60)
+      : existing?.homeName || (stage === 'QTR' ? 'Open Slot' : `Winner ${stage} #1`);
+  const nextHomeUid =
+    side === 'home' ? clubChoice?.uid || null : existing?.homeUid || null;
+  const nextHomeOvr =
+    side === 'home' ? clubChoice?.ovr ?? null : existing?.homeOvr ?? null;
+
+  const nextAwayClubId =
+    side === 'away' ? clubChoice?.clubId || null : existing?.awayClubId || null;
+  const nextAwayName =
+    side === 'away'
+      ? truncateString(clubChoice?.name || fallbackLabel, 60)
+      : existing?.awayName || (stage === 'QTR' ? 'Open Slot' : `Winner ${stage} #2`);
+  const nextAwayUid =
+    side === 'away' ? clubChoice?.uid || null : existing?.awayUid || null;
+  const nextAwayOvr =
+    side === 'away' ? clubChoice?.ovr ?? null : existing?.awayOvr ?? null;
+
+  if (nextHomeClubId && nextAwayClubId && nextHomeClubId === nextAwayClubId) {
+    throw new Error('Cannot assign the same club to both sides of a knockout tie.');
+  }
+
+  const teamSize: TeamFormatSize = existing?.teamSize || tournament.teamSize || 6;
+  const legsPerPairing: 1 | 2 = (existing?.legsPerPairing || tournament.legsPerPairing) === 1 ? 1 : 2;
+
+  const bothReady = Boolean(nextHomeClubId && nextAwayClubId);
+  const legsBundle = bothReady
+    ? buildPlayerLegsForClubTie({
+        homeClubId: nextHomeClubId,
+        homeClubName: nextHomeName,
+        homeUid: nextHomeUid,
+        awayClubId: nextAwayClubId,
+        awayClubName: nextAwayName,
+        awayUid: nextAwayUid,
+        allPlayers,
+        teamSize,
+        legsPerPairing,
+        useDemoFallback: Boolean(tournament.isSandbox),
+      })
+    : {
+        playerLegs: [] as TournamentPlayerLeg[],
+        participantUids: [nextHomeUid, nextAwayUid].filter((u): u is string => Boolean(u)),
+      };
+
+  const roundOrder =
+    stage === 'QTR' ? 2 : stage === 'SEMI' ? 3 : 4;
+  const matchCode =
+    stage === '3RD_PLACE' ? 'BRONZE_M1' : `${stage}_M${matchIndex + 1}`;
+  const scheduledAt =
+    stage === '3RD_PLACE'
+      ? truncateString(`3rd Place Bronze (${teamSize}v${teamSize})`, 40)
+      : truncateString(`${stage} · Match #${matchIndex + 1} (${teamSize}v${teamSize})`, 40);
+
+  if (existing) {
+    const updatedMatch: TournamentMatchRecord = {
+      ...existing,
+      homeUid: nextHomeUid,
+      homeName: nextHomeName,
+      homeClubId: nextHomeClubId,
+      homeOvr: nextHomeOvr,
+      awayUid: nextAwayUid,
+      awayName: nextAwayName,
+      awayClubId: nextAwayClubId,
+      awayOvr: nextAwayOvr,
+      homeScore: null,
+      awayScore: null,
+      homeLegWins: 0,
+      awayLegWins: 0,
+      winnerUid: null,
+      penaltyWinnerUid: null,
+      status: 'scheduled',
+      disputeReason: null,
+      playerLegs: legsBundle.playerLegs,
+      participantUids: legsBundle.participantUids,
+    };
+
+    if (tournament.isSandbox) {
+      const store = loadSandboxStore();
+      store.matches[tournament.id] = (store.matches[tournament.id] || []).map((m) =>
+        m.id === existing.id ? updatedMatch : m
+      );
+      store.tournaments = store.tournaments.map((t) =>
+        t.id === tournament.id ? { ...t, knockoutInitialized: true } : t
+      );
+      saveSandboxStore(store);
+      return updatedMatch;
+    }
+
+    try {
+      await updateDoc(doc(db, 'tournaments', tournament.id, 'tMatches', existing.id), {
+        homeUid: updatedMatch.homeUid || null,
+        homeName: updatedMatch.homeName,
+        homeClubId: updatedMatch.homeClubId || null,
+        homeOvr: updatedMatch.homeOvr ?? null,
+        awayUid: updatedMatch.awayUid || null,
+        awayName: updatedMatch.awayName,
+        awayClubId: updatedMatch.awayClubId || null,
+        awayOvr: updatedMatch.awayOvr ?? null,
+        homeScore: null,
+        awayScore: null,
+        homeLegWins: 0,
+        awayLegWins: 0,
+        winnerUid: null,
+        penaltyWinnerUid: null,
+        status: 'scheduled',
+        disputeReason: null,
+        playerLegs: serializePlayerLegsForFirestore(legsBundle.playerLegs),
+        participantUids: legsBundle.participantUids.slice(0, 18),
+        updatedAt: serverTimestamp(),
+      });
+      return updatedMatch;
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `tournaments/${tournament.id}/tMatches/${existing.id}`
+      );
+    }
+  }
+
+  const newMatch: TournamentMatchRecord = {
+    id: sanitizeId(
+      `ko-${stage.toLowerCase()}-${matchIndex}-${Date.now().toString(36)}`,
+      BLUEPRINT_LIMITS.ID_MAX
+    ),
+    matchCode,
+    tournamentId: tournament.id,
+    tournamentTitle: tournament.title,
+    stage,
+    groupName: null,
+    roundOrder,
+    matchIndex,
+    teamSize,
+    legsPerPairing,
+    homeUid: nextHomeUid,
+    awayUid: nextAwayUid,
+    homeName: nextHomeName,
+    awayName: nextAwayName,
+    homeClubId: nextHomeClubId,
+    awayClubId: nextAwayClubId,
+    homeOvr: nextHomeOvr,
+    awayOvr: nextAwayOvr,
+    homeScore: null,
+    awayScore: null,
+    homeLegWins: 0,
+    awayLegWins: 0,
+    playerLegs: legsBundle.playerLegs,
+    participantUids: legsBundle.participantUids,
+    status: 'scheduled',
+    scheduledAt,
+    isSandbox: tournament.isSandbox,
+  };
+
+  if (tournament.isSandbox) {
+    const store = loadSandboxStore();
+    store.matches[tournament.id] = [...(store.matches[tournament.id] || []), newMatch];
+    store.tournaments = store.tournaments.map((t) =>
+      t.id === tournament.id
+        ? { ...t, status: t.status !== 'COMPLETED' ? 'ACTIVE' : t.status, knockoutInitialized: true }
+        : t
+    );
+    saveSandboxStore(store);
+    return newMatch;
+  }
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, 'tournaments', tournament.id, 'tMatches', newMatch.id),
+      serializeMatchForFirestore(newMatch)
+    );
+    if (!tournament.knockoutInitialized || tournament.status !== 'COMPLETED') {
+      batch.update(doc(db, 'tournaments', tournament.id), {
+        knockoutInitialized: true,
+        ...(tournament.status !== 'COMPLETED' ? { status: 'ACTIVE' } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return newMatch;
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `tournaments/${tournament.id}/tMatches/${newMatch.id}`
+    );
+  }
+}
+
+export interface PlayerLegPairingUpdate {
+  legId: string;
+  homePlayerId: string;
+  homePlayerName: string;
+  homePlayerUid: string | null;
+  awayPlayerId: string;
+  awayPlayerName: string;
+  awayPlayerUid: string | null;
+}
+
+export async function updateMatchPlayerPairings(
+  db: Firestore,
+  match: TournamentMatchRecord,
+  legUpdates: PlayerLegPairingUpdate[]
+): Promise<TournamentMatchRecord> {
+  const updateMap = new Map<string, PlayerLegPairingUpdate>();
+  legUpdates.forEach((u) => updateMap.set(u.legId, u));
+
+  const nextLegs: TournamentPlayerLeg[] = (match.playerLegs || []).map((leg) => {
+    const patch = updateMap.get(leg.id);
+    if (!patch || leg.status !== 'scheduled') return leg;
+    return {
+      ...leg,
+      homePlayerId: sanitizeId(patch.homePlayerId || leg.homePlayerId, BLUEPRINT_LIMITS.ID_MAX),
+      homePlayerName: truncateString(patch.homePlayerName || leg.homePlayerName, 40),
+      homePlayerUid: patch.homePlayerUid || null,
+      awayPlayerId: sanitizeId(patch.awayPlayerId || leg.awayPlayerId, BLUEPRINT_LIMITS.ID_MAX),
+      awayPlayerName: truncateString(patch.awayPlayerName || leg.awayPlayerName, 40),
+      awayPlayerUid: patch.awayPlayerUid || null,
+    };
+  });
+
+  const uidSet = new Set<string>();
+  if (match.homeUid) uidSet.add(match.homeUid);
+  if (match.awayUid) uidSet.add(match.awayUid);
+  nextLegs.forEach((leg) => {
+    if (leg.homePlayerUid) uidSet.add(leg.homePlayerUid);
+    if (leg.awayPlayerUid) uidSet.add(leg.awayPlayerUid);
+  });
+  const nextParticipantUids = Array.from(uidSet).slice(0, 18);
+
+  const updatedMatch: TournamentMatchRecord = {
+    ...match,
+    playerLegs: nextLegs,
+    participantUids: nextParticipantUids,
+  };
+
+  if (match.isSandbox) {
+    const store = loadSandboxStore();
+    store.matches[match.tournamentId] = (store.matches[match.tournamentId] || []).map((m) =>
+      m.id === match.id ? updatedMatch : m
+    );
+    saveSandboxStore(store);
+    return updatedMatch;
+  }
+
+  try {
+    await updateDoc(doc(db, 'tournaments', match.tournamentId, 'tMatches', match.id), {
+      playerLegs: serializePlayerLegsForFirestore(nextLegs),
+      participantUids: nextParticipantUids,
+      updatedAt: serverTimestamp(),
+    });
+    return updatedMatch;
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `tournaments/${match.tournamentId}/tMatches/${match.id}`
+    );
   }
 }
 
@@ -2789,21 +3194,17 @@ export function simulateSandboxCurrentStageMatches(
       };
     });
 
-    // Ensure knockout ties don't end in an unresolved deadlock during demo simulation
+    // Ensure knockout ties don't end in an unresolved points+goals deadlock during demo simulation
     let computed = recalculateClubMatchFromLegs(m, nextLegs);
     if (m.stage !== 'GROUP' && !computed.winnerUid && nextLegs.length > 0) {
       const last = nextLegs[nextLegs.length - 1];
+      const winningHomeScore = Math.max((last.homeScore ?? 0) + 1, (last.awayScore ?? 0) + 1);
       const bumpedLegs = nextLegs.map((l, i) =>
         i === nextLegs.length - 1
           ? {
               ...l,
-              homeScore: (last.homeScore ?? 0) + 1,
-              winnerSide:
-                (last.homeScore ?? 0) + 1 > (last.awayScore ?? 0)
-                  ? ('home' as const)
-                  : (last.awayScore ?? 0) > (last.homeScore ?? 0) + 1
-                  ? ('away' as const)
-                  : ('draw' as const),
+              homeScore: winningHomeScore,
+              winnerSide: 'home' as const,
             }
           : l
       );
@@ -3087,7 +3488,11 @@ export function computePlayerTournamentStandings(
   });
 
   return Array.from(byPlayer.values()).sort(
-    (a, b) => b.points - a.points || b.gd - a.gd || b.gf - a.gf || b.played - a.played
+    (a, b) =>
+      b.points - a.points ||
+      b.gf - a.gf ||
+      b.won - a.won ||
+      b.played - a.played
   );
 }
 

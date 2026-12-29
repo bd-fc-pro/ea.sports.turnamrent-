@@ -2,15 +2,19 @@ import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Check,
   ChevronDown,
   Copy,
   Gavel,
+  Lock,
   Minus,
   Pencil,
   Plus,
+  Save,
   Send,
   ShieldAlert,
+  Shuffle,
   Trophy,
 } from 'lucide-react';
 import {
@@ -19,10 +23,15 @@ import {
   TournamentMatchRecord,
   TournamentPlayerLeg,
 } from '../types/tournament';
+import {
+  computeClubTiePoints,
+  getClubTieWinnerSide,
+  PlayerLegPairingUpdate,
+} from '../services/tournamentService';
 import { useLeague } from '../context/LeagueContext';
 import { resolvePlayerPhotoUrl } from '../data/playerPhotoGallery';
 import { ClubCrest } from './ClubCrest';
-import { Button } from './ui/Primitives';
+import { Button, ModalShell } from './ui/Primitives';
 
 interface ClubTieMatchCardProps {
   match: TournamentMatchRecord;
@@ -52,6 +61,10 @@ interface ClubTieMatchCardProps {
     awayScore: number
   ) => Promise<boolean>;
   onOpenAggregateModal?: (match: TournamentMatchRecord, mode: 'report' | 'resolve') => void;
+  onSavePlayerPairings?: (
+    match: TournamentMatchRecord,
+    legUpdates: PlayerLegPairingUpdate[]
+  ) => Promise<boolean>;
 }
 
 interface LegEditorState {
@@ -132,12 +145,31 @@ export function ClubTieMatchCard({
   onConfirmOrDisputeLeg,
   onResolveLegAsAdmin,
   onOpenAggregateModal,
+  onSavePlayerPairings,
 }: ClubTieMatchCardProps) {
-  const { state } = useLeague();
+  const { state, userRole, userProfile } = useLeague();
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [editor, setEditor] = useState<LegEditorState | null>(null);
   const [busyLegId, setBusyLegId] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
+
+  // Home/Away Player Pairing Modal State
+  const [pairingModalOpen, setPairingModalOpen] = useState(false);
+  const [pairingTab, setPairingTab] = useState<'leg1' | 'leg2'>('leg1');
+  const [pairingDraft, setPairingDraft] = useState<
+    Record<
+      string,
+      {
+        homePlayerId: string;
+        homePlayerName: string;
+        homePlayerUid: string | null;
+        awayPlayerId: string;
+        awayPlayerName: string;
+        awayPlayerUid: string | null;
+      }
+    >
+  >({});
+  const [savingPairings, setSavingPairings] = useState(false);
 
   const homePreset = getClubPreset(match.homeClubId);
   const awayPreset = getClubPreset(match.awayClubId);
@@ -198,6 +230,13 @@ export function ClubTieMatchCard({
           }
         });
         const firstLeg = sortedLegs[0];
+        const secondLeg = sortedLegs[1];
+        const hasCustomSplitPairings = Boolean(
+          firstLeg &&
+            secondLeg &&
+            (firstLeg.homePlayerId !== secondLeg.homePlayerId ||
+              firstLeg.awayPlayerId !== secondLeg.awayPlayerId)
+        );
         return {
           pairNumber,
           legs: sortedLegs,
@@ -211,26 +250,273 @@ export function ClubTieMatchCard({
           pairAwayGoals,
           doneCount,
           allDone: sortedLegs.length > 0 && doneCount === sortedLegs.length,
+          hasCustomSplitPairings,
         };
       });
   }, [legs]);
 
-  const homeKey = match.homeClubId || match.homeUid;
-  const awayKey = match.awayClubId || match.awayUid;
-  const homeWon =
-    match.status === 'completed' &&
-    Boolean(
-      match.winnerUid === homeKey ||
-        match.winnerUid === match.homeUid ||
-        (match.homeScore ?? 0) > (match.awayScore ?? 0)
+  // Squad rosters for Home & Away pairing dropdowns (up to 7 club players + any existing leg players)
+  const { homeSquadOptions, awaySquadOptions } = useMemo(() => {
+    type SquadOption = { id: string; name: string; uid: string | null; ovr: number | null };
+
+    const buildClubOptions = (
+      clubId: string | null | undefined,
+      side: 'home' | 'away'
+    ): SquadOption[] => {
+      const map = new Map<string, SquadOption>();
+      if (clubId) {
+        state.players
+          .filter((p) => p.clubId === clubId)
+          .sort((a, b) => b.ovr - a.ovr)
+          .slice(0, 7)
+          .forEach((p) => {
+            map.set(p.id, {
+              id: p.id,
+              name: p.name,
+              uid: p.linkedUid || null,
+              ovr: p.ovr,
+            });
+          });
+      }
+      legs.forEach((leg) => {
+        const pid = side === 'home' ? leg.homePlayerId : leg.awayPlayerId;
+        const pname = side === 'home' ? leg.homePlayerName : leg.awayPlayerName;
+        const puid = side === 'home' ? leg.homePlayerUid || null : leg.awayPlayerUid || null;
+        if (pid && !map.has(pid)) {
+          map.set(pid, { id: pid, name: pname, uid: puid, ovr: null });
+        }
+      });
+      return Array.from(map.values());
+    };
+
+    return {
+      homeSquadOptions: buildClubOptions(match.homeClubId, 'home'),
+      awaySquadOptions: buildClubOptions(match.awayClubId, 'away'),
+    };
+  }, [legs, match.awayClubId, match.homeClubId, state.players]);
+
+  const homeClubRecord = useMemo(
+    () => state.clubs.find((c) => c.id === match.homeClubId) || null,
+    [match.homeClubId, state.clubs]
+  );
+  const awayClubRecord = useMemo(
+    () => state.clubs.find((c) => c.id === match.awayClubId) || null,
+    [match.awayClubId, state.clubs]
+  );
+
+  const isHomeClubLeader = Boolean(
+    currentUid &&
+      (match.homeUid === currentUid ||
+        homeClubRecord?.ownerUid === currentUid ||
+        homeClubRecord?.captainUid === currentUid ||
+        ((userRole === 'CLUB_MANAGER' || userRole === 'CAPTAIN') &&
+          Boolean(match.homeClubId) &&
+          userProfile?.assignedClubId === match.homeClubId))
+  );
+  const isAwayClubLeader = Boolean(
+    currentUid &&
+      (match.awayUid === currentUid ||
+        awayClubRecord?.ownerUid === currentUid ||
+        awayClubRecord?.captainUid === currentUid ||
+        ((userRole === 'CLUB_MANAGER' || userRole === 'CAPTAIN') &&
+          Boolean(match.awayClubId) &&
+          userProfile?.assignedClubId === match.awayClubId))
+  );
+
+  const canEditLeg1 = Boolean(canActAsAdminOrRef || isHomeClubLeader || match.isSandbox);
+  const canEditLeg2 = Boolean(canActAsAdminOrRef || isAwayClubLeader || match.isSandbox);
+  const leg1Items = useMemo(
+    () => legs.filter((l) => l.legNumber === 1).sort((a, b) => a.pairNumber - b.pairNumber),
+    [legs]
+  );
+  const leg2Items = useMemo(
+    () => legs.filter((l) => l.legNumber === 2).sort((a, b) => a.pairNumber - b.pairNumber),
+    [legs]
+  );
+  const hasEditableLeg1 = canEditLeg1 && leg1Items.some((l) => l.status === 'scheduled');
+  const hasEditableLeg2 = canEditLeg2 && leg2Items.some((l) => l.status === 'scheduled');
+  const canOpenPairingModal = Boolean(
+    onSavePlayerPairings &&
+      totalLegs > 0 &&
+      match.status !== 'completed' &&
+      (hasEditableLeg1 || hasEditableLeg2)
+  );
+
+  const openPairingModal = () => {
+    const initial: typeof pairingDraft = {};
+    legs.forEach((leg) => {
+      initial[leg.id] = {
+        homePlayerId: leg.homePlayerId,
+        homePlayerName: leg.homePlayerName,
+        homePlayerUid: leg.homePlayerUid || null,
+        awayPlayerId: leg.awayPlayerId,
+        awayPlayerName: leg.awayPlayerName,
+        awayPlayerUid: leg.awayPlayerUid || null,
+      };
+    });
+    setPairingDraft(initial);
+    setPairingTab(hasEditableLeg1 ? 'leg1' : 'leg2');
+    setPairingModalOpen(true);
+  };
+
+  const handlePairingSelect = (
+    targetLegId: string,
+    legNumber: 1 | 2,
+    side: 'home' | 'away',
+    selectedPlayerId: string
+  ) => {
+    const pool = side === 'home' ? homeSquadOptions : awaySquadOptions;
+    const chosen = pool.find((p) => p.id === selectedPlayerId);
+    if (!chosen) return;
+
+    setPairingDraft((prev) => {
+      const next = { ...prev };
+      const currentEntry = next[targetLegId];
+      if (!currentEntry) return prev;
+
+      const prevPlayer =
+        side === 'home'
+          ? {
+              id: currentEntry.homePlayerId,
+              name: currentEntry.homePlayerName,
+              uid: currentEntry.homePlayerUid,
+            }
+          : {
+              id: currentEntry.awayPlayerId,
+              name: currentEntry.awayPlayerName,
+              uid: currentEntry.awayPlayerUid,
+            };
+
+      // Auto-swap if chosen player is already assigned to another scheduled leg in the same round
+      const sameRoundScheduled = (legNumber === 1 ? leg1Items : leg2Items).filter(
+        (l) => l.id !== targetLegId && l.status === 'scheduled'
+      );
+      const duplicateLeg = sameRoundScheduled.find((l) => {
+        const entry = next[l.id];
+        if (!entry) return false;
+        return (side === 'home' ? entry.homePlayerId : entry.awayPlayerId) === chosen.id;
+      });
+
+      if (duplicateLeg && next[duplicateLeg.id]) {
+        next[duplicateLeg.id] = {
+          ...next[duplicateLeg.id],
+          ...(side === 'home'
+            ? {
+                homePlayerId: prevPlayer.id,
+                homePlayerName: prevPlayer.name,
+                homePlayerUid: prevPlayer.uid,
+              }
+            : {
+                awayPlayerId: prevPlayer.id,
+                awayPlayerName: prevPlayer.name,
+                awayPlayerUid: prevPlayer.uid,
+              }),
+        };
+      }
+
+      next[targetLegId] = {
+        ...currentEntry,
+        ...(side === 'home'
+          ? {
+              homePlayerId: chosen.id,
+              homePlayerName: chosen.name,
+              homePlayerUid: chosen.uid,
+            }
+          : {
+              awayPlayerId: chosen.id,
+              awayPlayerName: chosen.name,
+              awayPlayerUid: chosen.uid,
+            }),
+      };
+
+      return next;
+    });
+  };
+
+  const handleAutoPairActiveTab = () => {
+    const activeItems = pairingTab === 'leg1' ? leg1Items : leg2Items;
+    const isEditableTab = pairingTab === 'leg1' ? canEditLeg1 : canEditLeg2;
+    if (!isEditableTab) return;
+
+    const lockedHomeIds = new Set(
+      activeItems
+        .filter((l) => l.status !== 'scheduled')
+        .map((l) => pairingDraft[l.id]?.homePlayerId || l.homePlayerId)
     );
-  const awayWon =
-    match.status === 'completed' &&
-    Boolean(
-      match.winnerUid === awayKey ||
-        match.winnerUid === match.awayUid ||
-        (match.awayScore ?? 0) > (match.homeScore ?? 0)
+    const lockedAwayIds = new Set(
+      activeItems
+        .filter((l) => l.status !== 'scheduled')
+        .map((l) => pairingDraft[l.id]?.awayPlayerId || l.awayPlayerId)
     );
+
+    const freeHome = homeSquadOptions.filter((p) => !lockedHomeIds.has(p.id));
+    const freeAway = awaySquadOptions.filter((p) => !lockedAwayIds.has(p.id));
+    const scheduledItems = activeItems.filter((l) => l.status === 'scheduled');
+
+    setPairingDraft((prev) => {
+      const next = { ...prev };
+      scheduledItems.forEach((leg, idx) => {
+        const hp = freeHome[idx] || homeSquadOptions[idx % Math.max(1, homeSquadOptions.length)];
+        const ap = freeAway[idx] || awaySquadOptions[idx % Math.max(1, awaySquadOptions.length)];
+        if (hp && ap) {
+          next[leg.id] = {
+            homePlayerId: hp.id,
+            homePlayerName: hp.name,
+            homePlayerUid: hp.uid,
+            awayPlayerId: ap.id,
+            awayPlayerName: ap.name,
+            awayPlayerUid: ap.uid,
+          };
+        }
+      });
+      return next;
+    });
+  };
+
+  const handleSubmitPairings = async () => {
+    if (!onSavePlayerPairings) return;
+    const updates: PlayerLegPairingUpdate[] = [];
+    legs.forEach((leg) => {
+      if (leg.status !== 'scheduled') return;
+      const canEditThisLeg = leg.legNumber === 1 ? canEditLeg1 : canEditLeg2;
+      if (!canEditThisLeg) return;
+      const draft = pairingDraft[leg.id];
+      if (!draft) return;
+      updates.push({
+        legId: leg.id,
+        homePlayerId: draft.homePlayerId,
+        homePlayerName: draft.homePlayerName,
+        homePlayerUid: draft.homePlayerUid,
+        awayPlayerId: draft.awayPlayerId,
+        awayPlayerName: draft.awayPlayerName,
+        awayPlayerUid: draft.awayPlayerUid,
+      });
+    });
+
+    if (updates.length === 0) {
+      setPairingModalOpen(false);
+      return;
+    }
+
+    setSavingPairings(true);
+    try {
+      const ok = await onSavePlayerPairings(match, updates);
+      if (ok) {
+        setPairingModalOpen(false);
+      }
+    } finally {
+      setSavingPairings(false);
+    }
+  };
+
+  const tiePoints = useMemo(() => computeClubTiePoints(match), [match]);
+  const winnerSide = getClubTieWinnerSide(match);
+  const homeWon = winnerSide === 'home';
+  const awayWon = winnerSide === 'away';
+  const hasPointsScore = tiePoints.completedLegs > 0 || match.status === 'completed';
+  const homeLeadsPts = hasPointsScore && tiePoints.homePoints > tiePoints.awayPoints;
+  const awayLeadsPts = hasPointsScore && tiePoints.awayPoints > tiePoints.homePoints;
+  const isKnockout = match.stage !== 'GROUP';
 
   const stageLabel =
     match.stage === 'GROUP'
@@ -393,8 +679,20 @@ export function ClubTieMatchCard({
               >
                 {match.homeName}
               </div>
-              <div className="flex items-center justify-center gap-1 text-[11px] font-semibold">
+              <div className="flex flex-wrap items-center justify-center gap-1 text-[11px] font-semibold">
                 <span className="text-slate-400 dark:text-slate-500">Home</span>
+                <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
+                  ·
+                </span>
+                <span
+                  className={`font-mono tabular-nums font-extrabold ${
+                    homeLeadsPts
+                      ? 'text-indigo-600 dark:text-[#ff7a45]'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {tiePoints.homePoints} pts
+                </span>
                 {homeWon && (
                   <>
                     <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
@@ -402,7 +700,7 @@ export function ClubTieMatchCard({
                     </span>
                     <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400 font-bold">
                       <Trophy className="w-3 h-3" />
-                      Winner
+                      {isKnockout ? 'Advances' : 'Winner'}
                     </span>
                   </>
                 )}
@@ -410,40 +708,76 @@ export function ClubTieMatchCard({
             </div>
           </div>
 
-          {/* Center Aggregate Readout */}
-          <div className="flex flex-col items-center justify-center gap-2 px-1 sm:px-3">
-            <div className="flex items-center gap-2 sm:gap-2.5 font-mono text-3xl sm:text-4xl font-black tracking-tight tabular-nums leading-none">
-              <span
-                className={
-                  homeWon
-                    ? 'text-slate-950 dark:text-white'
-                    : awayWon
-                    ? 'text-slate-400 dark:text-slate-500'
-                    : match.homeScore != null
-                    ? 'text-slate-900 dark:text-slate-100'
-                    : 'text-slate-300 dark:text-slate-600'
-                }
-              >
-                {match.homeScore ?? '-'}
+          {/* Center Broadcast Readout: Goals + Earned Points */}
+          <div className="flex flex-col items-center justify-center gap-1.5 px-1 sm:px-3">
+            {/* Aggregate Goals */}
+            <div className="flex flex-col items-center">
+              <div className="flex items-center gap-2 sm:gap-2.5 font-mono text-3xl sm:text-4xl font-black tracking-tight tabular-nums leading-none">
+                <span
+                  className={
+                    homeWon
+                      ? 'text-slate-950 dark:text-white'
+                      : awayWon
+                      ? 'text-slate-400 dark:text-slate-500'
+                      : match.homeScore != null
+                      ? 'text-slate-900 dark:text-slate-100'
+                      : 'text-slate-300 dark:text-slate-600'
+                  }
+                >
+                  {match.homeScore ?? '-'}
+                </span>
+                <span className="text-slate-300 dark:text-slate-600 text-xl font-bold">:</span>
+                <span
+                  className={
+                    awayWon
+                      ? 'text-slate-950 dark:text-white'
+                      : homeWon
+                      ? 'text-slate-400 dark:text-slate-500'
+                      : match.awayScore != null
+                      ? 'text-slate-900 dark:text-slate-100'
+                      : 'text-slate-300 dark:text-slate-600'
+                  }
+                >
+                  {match.awayScore ?? '-'}
+                </span>
+              </div>
+              <span className="text-[9.5px] font-mono font-bold tracking-wider uppercase text-slate-400 dark:text-slate-500 mt-0.5">
+                Goals
               </span>
-              <span className="text-slate-300 dark:text-slate-600 text-xl font-bold">:</span>
+            </div>
+
+            {/* Earned Club Points Readout */}
+            <div className="flex items-center gap-1.5 font-mono text-xs sm:text-[13px] font-black tabular-nums leading-none pt-0.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                PTS
+              </span>
               <span
                 className={
-                  awayWon
-                    ? 'text-slate-950 dark:text-white'
-                    : homeWon
-                    ? 'text-slate-400 dark:text-slate-500'
-                    : match.awayScore != null
-                    ? 'text-slate-900 dark:text-slate-100'
+                  homeLeadsPts
+                    ? 'text-indigo-600 dark:text-[#ff7a45]'
+                    : hasPointsScore
+                    ? 'text-slate-700 dark:text-slate-200'
                     : 'text-slate-300 dark:text-slate-600'
                 }
               >
-                {match.awayScore ?? '-'}
+                {hasPointsScore ? tiePoints.homePoints : '-'}
+              </span>
+              <span className="text-slate-300 dark:text-slate-600 font-bold">:</span>
+              <span
+                className={
+                  awayLeadsPts
+                    ? 'text-indigo-600 dark:text-[#ff7a45]'
+                    : hasPointsScore
+                    ? 'text-slate-700 dark:text-slate-200'
+                    : 'text-slate-300 dark:text-slate-600'
+                }
+              >
+                {hasPointsScore ? tiePoints.awayPoints : '-'}
               </span>
             </div>
 
             {totalLegs > 0 && (
-              <div className="w-24 sm:w-28 h-1 rounded-full bg-slate-200/80 dark:bg-white/10 overflow-hidden">
+              <div className="w-24 sm:w-28 h-1 rounded-full bg-slate-200/80 dark:bg-white/10 overflow-hidden mt-0.5">
                 <div
                   className="h-full rounded-full bg-indigo-600 dark:bg-[#ff7a45] transition-all duration-300"
                   style={{ width: `${completionPct}%` }}
@@ -454,17 +788,17 @@ export function ClubTieMatchCard({
             <div className="text-center space-y-0.5">
               <div className="text-[11px] font-mono font-bold text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
                 {totalLegs > 0
-                  ? `AGG · ${completedLegs}/${totalLegs} Legs`
+                  ? `${completedLegs}/${totalLegs} Legs`
                   : match.status === 'completed'
-                  ? 'Final Aggregate'
+                  ? 'Final Score'
                   : 'Club Tie'}
               </div>
-              {totalLegs > 0 &&
-                ((match.homeLegWins ?? 0) > 0 || (match.awayLegWins ?? 0) > 0) && (
-                  <div className="text-[10.5px] font-mono text-slate-400 dark:text-slate-500 tabular-nums whitespace-nowrap">
-                    Legs Won {match.homeLegWins ?? 0}–{match.awayLegWins ?? 0}
-                  </div>
-                )}
+              {totalLegs > 0 && tiePoints.completedLegs > 0 && (
+                <div className="text-[10.5px] font-mono text-slate-400 dark:text-slate-500 tabular-nums whitespace-nowrap">
+                  W {tiePoints.homeLegWins}–{tiePoints.awayLegWins}
+                  {tiePoints.draws > 0 ? ` · D ${tiePoints.draws}` : ''}
+                </div>
+              )}
             </div>
           </div>
 
@@ -496,8 +830,20 @@ export function ClubTieMatchCard({
               >
                 {match.awayName}
               </div>
-              <div className="flex items-center justify-center gap-1 text-[11px] font-semibold">
+              <div className="flex flex-wrap items-center justify-center gap-1 text-[11px] font-semibold">
                 <span className="text-slate-400 dark:text-slate-500">Away</span>
+                <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
+                  ·
+                </span>
+                <span
+                  className={`font-mono tabular-nums font-extrabold ${
+                    awayLeadsPts
+                      ? 'text-indigo-600 dark:text-[#ff7a45]'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {tiePoints.awayPoints} pts
+                </span>
                 {awayWon && (
                   <>
                     <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
@@ -505,7 +851,7 @@ export function ClubTieMatchCard({
                     </span>
                     <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400 font-bold">
                       <Trophy className="w-3 h-3" />
-                      Winner
+                      {isKnockout ? 'Advances' : 'Winner'}
                     </span>
                   </>
                 )}
@@ -539,7 +885,13 @@ export function ClubTieMatchCard({
           </span>
         )}
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {canOpenPairingModal && (
+            <Button size="xs" variant="outline" onClick={openPairingModal}>
+              <ArrowLeftRight className="w-3 h-3" />
+              Set Pairings
+            </Button>
+          )}
           {canActAsAdminOrRef && onOpenAggregateModal && (
             <Button
               size="xs"
@@ -614,16 +966,24 @@ export function ClubTieMatchCard({
                     <div className="flex items-center justify-between gap-2 text-[11px]">
                       <div className="flex items-center gap-2 font-mono font-bold text-slate-500 dark:text-slate-400 tabular-nums">
                         <span className="text-slate-900 dark:text-white">
-                          Pair {String(pair.pairNumber).padStart(2, '0')}
+                          {pair.hasCustomSplitPairings
+                            ? `Board ${String(pair.pairNumber).padStart(2, '0')}`
+                            : `Pair ${String(pair.pairNumber).padStart(2, '0')}`}
                         </span>
                         <span aria-hidden="true">·</span>
                         <span>
-                          {pair.legs.length} {pair.legs.length === 1 ? 'Match' : 'Legs'}
+                          {pair.hasCustomSplitPairings
+                            ? 'Custom Home/Away Pairings'
+                            : `${pair.legs.length} ${pair.legs.length === 1 ? 'Match' : 'Legs'}`}
                         </span>
                       </div>
 
                       <div className="font-semibold truncate">
-                        {pairHomeWon ? (
+                        {pair.hasCustomSplitPairings ? (
+                          <span className="font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                            {pair.doneCount}/{pair.legs.length} Played
+                          </span>
+                        ) : pairHomeWon ? (
                           <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-bold">
                             <Trophy className="w-3 h-3 shrink-0" />
                             <span className="truncate max-w-[160px]">{pair.homePlayerName}</span>
@@ -643,7 +1003,8 @@ export function ClubTieMatchCard({
                       </div>
                     </div>
 
-                    {/* Player vs Player Scoreboard Row */}
+                    {/* Player vs Player Scoreboard Row (hidden when Leg 1 & Leg 2 use independent custom opponents) */}
+                    {!pair.hasCustomSplitPairings && (
                     <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2.5 sm:gap-4">
                       {/* Home Player */}
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -711,6 +1072,7 @@ export function ClubTieMatchCard({
                         />
                       </div>
                     </div>
+                    )}
                   </div>
 
                   {/* Leg 1 (Home) & Leg 2 (Away) Match Rows */}
@@ -1145,6 +1507,230 @@ export function ClubTieMatchCard({
         )}
       </AnimatePresence>
       </article>
+
+      {/* Match Home/Away Player Pairings Modal */}
+      <ModalShell
+        open={pairingModalOpen}
+        onClose={() => !savingPairings && setPairingModalOpen(false)}
+        title="Home & Away Player Pairings"
+        subtitle={`${match.homeName} vs ${match.awayName} · Choose which squad player faces which opponent in each club's home matches.`}
+        maxWidthClass="max-w-2xl"
+      >
+        <div className="space-y-4">
+          {/* Home Leg 1 vs Away Leg 2 Switcher */}
+          {leg2Items.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setPairingTab('leg1')}
+                className={`p-3 rounded-2xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                  pairingTab === 'leg1'
+                    ? 'bg-indigo-600/10 dark:bg-[#ff7a45]/15 border-indigo-500 dark:border-[#ff7a45]'
+                    : 'bg-slate-50 dark:bg-white/[0.03] border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <ClubCrest
+                    clubId={match.homeClubId || homePreset.id}
+                    shortCode={homePreset.shortCode}
+                    accentColor={homePreset.accentColor}
+                    size="sm"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-black text-slate-900 dark:text-white truncate">
+                      {match.homeName} Home (Leg 1)
+                    </div>
+                    <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                      {canEditLeg1 ? 'You can edit these pairings' : 'Managed by Home Captain/Manager'}
+                    </div>
+                  </div>
+                </div>
+                {!canEditLeg1 && <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPairingTab('leg2')}
+                className={`p-3 rounded-2xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                  pairingTab === 'leg2'
+                    ? 'bg-violet-600/10 dark:bg-[#ec4899]/15 border-violet-500 dark:border-[#ec4899]'
+                    : 'bg-slate-50 dark:bg-white/[0.03] border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <ClubCrest
+                    clubId={match.awayClubId || awayPreset.id}
+                    shortCode={awayPreset.shortCode}
+                    accentColor={awayPreset.accentColor}
+                    size="sm"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-black text-slate-900 dark:text-white truncate">
+                      {match.awayName} Home (Leg 2)
+                    </div>
+                    <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                      {canEditLeg2 ? 'You can edit these pairings' : 'Managed by Away Captain/Manager'}
+                    </div>
+                  </div>
+                </div>
+                {!canEditLeg2 && <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
+              </button>
+            </div>
+          )}
+
+          {/* Active Leg Tab Rows */}
+          {(() => {
+            const isLeg1 = pairingTab === 'leg1';
+            const activeItems = isLeg1 ? leg1Items : leg2Items;
+            const canEditActive = isLeg1 ? canEditLeg1 : canEditLeg2;
+            const hostClubName = isLeg1 ? match.homeName : match.awayName;
+            const visitorClubName = isLeg1 ? match.awayName : match.homeName;
+            const hostOptions = isLeg1 ? homeSquadOptions : awaySquadOptions;
+            const visitorOptions = isLeg1 ? awaySquadOptions : homeSquadOptions;
+            const hostSide: 'home' | 'away' = isLeg1 ? 'home' : 'away';
+            const visitorSide: 'home' | 'away' = isLeg1 ? 'away' : 'home';
+
+            return (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                    {hostClubName} Home Matches vs {visitorClubName}
+                  </div>
+                  {canEditActive && activeItems.some((l) => l.status === 'scheduled') && (
+                    <Button size="xs" variant="outline" onClick={handleAutoPairActiveTab}>
+                      <Shuffle className="w-3 h-3" />
+                      Auto-Match by OVR
+                    </Button>
+                  )}
+                </div>
+
+                <div className="max-h-[340px] overflow-y-auto pr-1 space-y-2.5">
+                  {activeItems.map((leg) => {
+                    const draft = pairingDraft[leg.id] || {
+                      homePlayerId: leg.homePlayerId,
+                      homePlayerName: leg.homePlayerName,
+                      homePlayerUid: leg.homePlayerUid || null,
+                      awayPlayerId: leg.awayPlayerId,
+                      awayPlayerName: leg.awayPlayerName,
+                      awayPlayerUid: leg.awayPlayerUid || null,
+                    };
+                    const isLocked = leg.status !== 'scheduled' || !canEditActive;
+                    const hostSelectedId = isLeg1 ? draft.homePlayerId : draft.awayPlayerId;
+                    const visitorSelectedId = isLeg1 ? draft.awayPlayerId : draft.homePlayerId;
+
+                    return (
+                      <div
+                        key={leg.id}
+                        className="p-3 rounded-2xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.025] space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-mono font-bold text-slate-500 dark:text-slate-400">
+                            Match #{String(leg.pairNumber).padStart(2, '0')} · {isLeg1 ? 'Leg 1' : 'Leg 2'}
+                          </span>
+                          {leg.status !== 'scheduled' ? (
+                            <span className="inline-flex items-center gap-1 font-bold text-amber-600 dark:text-amber-400">
+                              <Lock className="w-3 h-3" />
+                              Locked ({leg.status})
+                            </span>
+                          ) : !canEditActive ? (
+                            <span className="inline-flex items-center gap-1 font-semibold text-slate-400">
+                              <Lock className="w-3 h-3" />
+                              View Only
+                            </span>
+                          ) : (
+                            <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                              Editable
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-center gap-2">
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-[#ff7a45] block truncate">
+                              {hostClubName} (Host)
+                            </label>
+                            <select
+                              disabled={isLocked}
+                              value={hostSelectedId}
+                              onChange={(e) =>
+                                handlePairingSelect(leg.id, leg.legNumber, hostSide, e.target.value)
+                              }
+                              className="w-full h-10 px-2.5 rounded-xl nm-input text-xs font-bold disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              {hostOptions.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name}
+                                  {p.ovr ? ` (${p.ovr} OVR)` : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="text-center font-mono text-[11px] font-black text-slate-400 dark:text-slate-500 pt-3 hidden sm:block">
+                            VS
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block truncate">
+                              {visitorClubName} (Opponent)
+                            </label>
+                            <select
+                              disabled={isLocked}
+                              value={visitorSelectedId}
+                              onChange={(e) =>
+                                handlePairingSelect(
+                                  leg.id,
+                                  leg.legNumber,
+                                  visitorSide,
+                                  e.target.value
+                                )
+                              }
+                              className="w-full h-10 px-2.5 rounded-xl nm-input text-xs font-bold disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              {visitorOptions.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name}
+                                  {p.ovr ? ` (${p.ovr} OVR)` : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Footer Save / Cancel */}
+          <div className="pt-3 border-t border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              Selecting a player already used in this round automatically swaps slots.
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={savingPairings}
+                onClick={() => setPairingModalOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={savingPairings}
+                onClick={handleSubmitPairings}
+              >
+                <Save className="w-3.5 h-3.5" />
+                {savingPairings ? 'Saving...' : 'Save Pairings'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </ModalShell>
     </div>
   );
 }

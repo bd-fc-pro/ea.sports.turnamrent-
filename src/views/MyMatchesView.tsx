@@ -113,6 +113,7 @@ export function MyMatchesView() {
     reportPlayerLeg,
     confirmOrDisputePlayerLeg,
     resolvePlayerLegAsAdmin,
+    saveMatchPlayerPairings,
     decideRegistration,
     createClubTie,
     generateLeagueMatchdayTies,
@@ -1011,6 +1012,7 @@ export function MyMatchesView() {
                       onReportLeg={reportPlayerLeg}
                       onConfirmOrDisputeLeg={confirmOrDisputePlayerLeg}
                       onResolveLegAsAdmin={resolvePlayerLegAsAdmin}
+                      onSavePlayerPairings={saveMatchPlayerPairings}
                       onOpenAggregateModal={(target, mode) =>
                         setModalTarget({
                           kind: 'cup',
