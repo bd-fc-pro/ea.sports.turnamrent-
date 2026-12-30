@@ -39,6 +39,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+.font-arena-display {
+  font-family: "Outfit", var(--font-display);
+}
+
 /* =========================================================
    DUAL-MODE AMBIENT BACKGROUND
    ========================================================= */

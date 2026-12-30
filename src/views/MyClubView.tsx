@@ -9,7 +9,6 @@ import {
   Crown,
   Download,
   Inbox,
-  LogIn,
   Receipt,
   RotateCcw,
   Search,
@@ -36,8 +35,6 @@ import {
   getClubTotalSquadValue,
   getFormatLineupSplit,
   MatchdayFormatSize,
-  MAX_ACTIVE_SIZE,
-  MAX_BENCH_SIZE,
   MAX_SQUAD_SIZE,
   QUICK_RELEASE_RATE,
   STARTING_BUDGET,
@@ -170,11 +167,9 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
     canBeClubManager,
     canDeployLineups,
     canManageSystem,
-    setAuthModalOpen,
     setUserClubId,
     buyOrClaimClub,
     adminAssignClubManager,
-    signIntoClubAsPlayer,
     delegateClubCaptain,
     setCaptain,
     swapBenchWithActive,
@@ -223,23 +218,6 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
   const [captainPlayerInput, setCaptainPlayerInput] = useState<string>(
     userClub.captainId || userClub.activePlayerIds[0] || ''
   );
-
-  // Club Sign-In (Player Registration into Club's 7-Player Squad)
-  const [signInName, setSignInName] = useState<string>(
-    userProfile?.inGameName || authUser?.displayName || ''
-  );
-  const [signInOvr, setSignInOvr] = useState<number>(userProfile?.ovr || 104);
-  const [signInSlot, setSignInSlot] = useState<'AUTO' | 'ACTIVE' | 'BENCH'>('AUTO');
-
-  useEffect(() => {
-    const preferredName = userProfile?.inGameName || authUser?.displayName;
-    if (preferredName && !signInName) {
-      setSignInName(preferredName);
-    }
-    if (userProfile?.ovr) {
-      setSignInOvr(userProfile.ovr);
-    }
-  }, [authUser?.displayName, signInName, userProfile?.inGameName, userProfile?.ovr]);
 
   const displayedClub = useMemo(
     () => state.clubs.find((c) => c.id === (enteredClubId || selectedClubId)) || userClub,
@@ -349,25 +327,6 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
     ? state.players.find((p) => p.id === displayedClub.captainId) || null
     : null;
 
-  const userSignedInThisClub = useMemo(() => {
-    if (!authUser) return null;
-    return (
-      squadPlayers.find((p) => p.linkedUid === authUser.uid) || null
-    );
-  }, [authUser, squadPlayers]);
-
-  const handleClubSignInSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    signIntoClubAsPlayer({
-      clubId: displayedClub.id,
-      name: signInName,
-      position: 'ATT',
-      ovr: signInOvr,
-      nationality: 'BD',
-      slotPreference: signInSlot,
-    });
-  };
-
   const incomingOffers = state.offers.filter((o) => o.toClubId === displayedClub.id);
   const outgoingOffers = state.offers.filter((o) => o.fromClubId === displayedClub.id);
   const pendingIncomingCount = incomingOffers.filter((o) => o.status === 'PENDING').length;
@@ -445,8 +404,8 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                     16 Official Clubs
                   </h1>
                   <p className="text-xs text-slate-500 dark:text-slate-400 max-w-2xl">
-                    Click any club card to enter its dedicated club section—sign into the{' '}
-                    <strong>{MAX_SQUAD_SIZE}-player squad</strong> (5 Active + 2 Bench), manage lineups, or buy the club with{' '}
+                    Click any club card to enter its dedicated club section—manage your{' '}
+                    <strong>{MAX_SQUAD_SIZE}-player squad</strong>, sign players through the Transfer Market, or buy the club with{' '}
                     <strong className="font-mono text-emerald-600 dark:text-emerald-400">
                       {formatMoney(STARTING_BUDGET)}
                     </strong>
@@ -1055,7 +1014,7 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                       </div>
                       <div className="text-slate-500 dark:text-slate-400">
                         {squadPlayers.length === 0
-                          ? `Sign players below or buy with ${formatMoney(displayedClub.budget)} to appoint a Captain`
+                          ? `Sign players in the Transfer Market (${formatMoney(displayedClub.budget)} budget) to appoint a Captain`
                           : displayedClub.captainMode === 'MANAGER'
                           ? 'Club Manager leads on-pitch as Playing Captain [C]'
                           : 'Club Manager appointed a Squad Player as Captain [C]'}
@@ -1109,110 +1068,6 @@ export function MyClubView({ onNavigate }: MyClubViewProps) {
                     </div>
                   )}
                 </div>
-              </div>
-
-              {/* Club Sign-In Panel (Inside This Club Section) */}
-              <div className="pt-4 border-t border-slate-200/80 dark:border-white/10">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-3">
-                  <div>
-                    <div className="text-[10px] font-black uppercase tracking-widest text-emerald-600 dark:text-emerald-400">
-                      Club Sign-In · {squadCount}/{MAX_SQUAD_SIZE} Squad Slots
-                    </div>
-                    <h3 className="text-lg font-black uppercase italic tracking-tight text-slate-900 dark:text-white">
-                      Sign Into {displayedClub.name}
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Each club holds up to {MAX_SQUAD_SIZE} players total — 5v5 (5 Active + 2 Bench), 6v6 (6 Active + 1 Bench), or 7v7 (7 Active + 0 Bench).
-                    </p>
-                  </div>
-
-                  {!authUser && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setAuthModalOpen(true)}
-                    >
-                      <LogIn className="w-3.5 h-3.5" />
-                      Sign In Google / Email
-                    </Button>
-                  )}
-                </div>
-
-                {userSignedInThisClub ? (
-                  <div className="nm-inset rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                        <UserCheck className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <div className="text-sm font-black text-slate-900 dark:text-white">
-                          Signed In: {userSignedInThisClub.name} ({userSignedInThisClub.ovr} OVR)
-                        </div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400">
-                          Active in {displayedClub.name}’s {MAX_SQUAD_SIZE}-player squad.
-                        </div>
-                      </div>
-                    </div>
-                    <StatusBadge tone="emerald">Club Member</StatusBadge>
-                  </div>
-                ) : squadCount >= MAX_SQUAD_SIZE ? (
-                  <div className="nm-inset rounded-2xl p-4 text-xs font-semibold text-amber-600 dark:text-amber-300">
-                    {displayedClub.name}’s {MAX_SQUAD_SIZE}-player roster is currently full ({MAX_SQUAD_SIZE}/{MAX_SQUAD_SIZE}). Release or transfer a player to open a sign-in slot.
-                  </div>
-                ) : (
-                  <form
-                    onSubmit={handleClubSignInSubmit}
-                    className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end"
-                  >
-                    <div className="lg:col-span-5 space-y-1">
-                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Player In-Game Name
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        maxLength={50}
-                        value={signInName}
-                        onChange={(e) => setSignInName(e.target.value)}
-                        placeholder="e.g., BD_Striker"
-                        className="w-full h-11 px-3.5 rounded-xl nm-input text-xs font-bold"
-                      />
-                    </div>
-                    <div className="lg:col-span-2 space-y-1">
-                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Team OVR
-                      </label>
-                      <input
-                        type="number"
-                        min={50}
-                        max={130}
-                        value={signInOvr}
-                        onChange={(e) => setSignInOvr(Number(e.target.value))}
-                        className="w-full h-11 px-3 rounded-xl nm-input text-xs font-mono font-bold"
-                      />
-                    </div>
-                    <div className="lg:col-span-3 space-y-1">
-                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Squad Role
-                      </label>
-                      <select
-                        value={signInSlot}
-                        onChange={(e) => setSignInSlot(e.target.value as 'AUTO' | 'ACTIVE' | 'BENCH')}
-                        className="w-full h-11 px-3 rounded-xl nm-input text-xs font-bold cursor-pointer"
-                      >
-                        <option value="AUTO">Auto Slot</option>
-                        <option value="ACTIVE">Active {MAX_ACTIVE_SIZE}</option>
-                        <option value="BENCH">Bench {MAX_BENCH_SIZE}</option>
-                      </select>
-                    </div>
-                    <div className="lg:col-span-2">
-                      <Button type="submit" fullWidth size="md" variant="primary" className="h-11">
-                        <UserPlus className="w-4 h-4" />
-                        Sign In
-                      </Button>
-                    </div>
-                  </form>
-                )}
               </div>
 
               {/* Club Trophy Cabinet */}
